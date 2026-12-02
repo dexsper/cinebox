@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows the computer no longer goes to sleep and the screen no longer turns off in the middle of a film.
+
 ## [0.9.0] - 2026-11-18
 
 ### Added

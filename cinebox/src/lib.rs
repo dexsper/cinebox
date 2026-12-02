@@ -1,6 +1,7 @@
 //! Cinebox application (egui / eframe glow) for desktop and Android TV.
-
-#![forbid(unsafe_code)]
+//!
+//! `unsafe_code` is denied by the workspace lints; only OS bindings under
+//! `platform` opt in, one module each.
 
 rust_i18n::i18n!("locales", fallback = "en");
 

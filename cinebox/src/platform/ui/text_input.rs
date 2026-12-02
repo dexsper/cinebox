@@ -9,7 +9,7 @@
 use egui::text::{CCursor, CCursorRange};
 use egui::{Context, Event, Id, Key, Modifiers, RawInput, Response, TextEdit};
 
-use super::{FieldText, TextInputEvent, TextInputSpec, device};
+use crate::platform::{FieldText, TextInputEvent, TextInputSpec, device};
 
 #[derive(Clone, Default)]
 struct State {

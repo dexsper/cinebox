@@ -1,7 +1,9 @@
 //! What the Linux desktop does for the app.
 
+mod idle_inhibit;
+
 use super::Device;
-use super::idle_inhibit::IdleInhibit;
+use idle_inhibit::IdleInhibit;
 
 #[derive(Debug)]
 pub(crate) struct LinuxDevice {
