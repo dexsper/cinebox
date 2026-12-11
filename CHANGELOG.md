@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-12
+
+### Added
+
+- Cinebox runs on Android phones, not only on Android TV. The same APK picks the layout for the device: on a phone the sections sit in a bottom bar (a slim rail on the side in landscape), search sits in the title bar, and title, actor, torrent and first-run pages fit one column.
+- The player on a phone: a tap shows or hides the controls, a double tap on the left or right side seeks back or forward, buttons and the seek bar are sized for a finger, and the volume keys set the volume.
+- On a phone the screen follows the rotation setting and turns to landscape for playback. On Android 11 and newer the app stays clear of the status bar, the navigation bar and the camera cutout.
+
 ### Fixed
 
 - On Windows the computer no longer goes to sleep and the screen no longer turns off in the middle of a film.
@@ -210,7 +218,8 @@ First public release
 - Settings checks for the TMDB key, the parser, and TorrServer, plus a speed test and cache clear.
 - Portable data: `settings.json` and `cinebox.sqlite` sit next to the executable.
 
-[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/dexsper/cinebox/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dexsper/cinebox/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/dexsper/cinebox/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/dexsper/cinebox/compare/v0.7.2...v0.8.0
