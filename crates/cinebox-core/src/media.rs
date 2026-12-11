@@ -1,9 +1,15 @@
 //! Full media card and person page payloads.
 
+use std::ops::RangeInclusive;
+
 use crate::catalog::{CatalogItem, normalize_tmdb_path};
 use crate::ids::{MediaKind, TmdbId};
 use crate::typograph;
 use serde::{Deserialize, Serialize};
+
+/// Latin (basic, Latin-1, Extended-A and B, Extended Additional) and Cyrillic letters.
+const RELEASE_SCRIPTS: [RangeInclusive<char>; 4] =
+    ['A'..='z', '\u{00C0}'..='\u{024F}', '\u{1E00}'..='\u{1EFF}', '\u{0400}'..='\u{052F}'];
 
 /// YouTube (or other) trailer/teaser from TMDB `videos`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +42,9 @@ pub struct MediaDetails {
     pub kind: MediaKind,
     pub title: String,
     pub original_title: Option<String>,
+    /// The original title in Latin letters (TMDB romaji or romanization), if TMDB lists one.
+    #[serde(default)]
+    pub romanized_title: Option<String>,
     pub original_language: Option<String>,
     pub tagline: Option<String>,
     pub overview: Option<String>,
@@ -89,10 +98,19 @@ impl MediaDetails {
         self.genre_ids.contains(&ANIMATION)
     }
 
-    /// Default indexer query: original title (year is a separate Jackett param).
+    /// Default indexer query: the original title, or for an original in a script trackers do not name releases in
+    /// (Japanese, Korean, Chinese), its romanization or else the localized title. The year is a separate Jackett param.
     #[must_use]
     pub fn torrent_query(&self) -> String {
-        self.original_title.as_deref().filter(|s| !s.is_empty()).unwrap_or(&self.title).to_owned()
+        let original = self.original_title.as_deref().filter(|s| !s.is_empty()).unwrap_or(&self.title);
+        if is_release_script(original) {
+            return original.to_owned();
+        }
+
+        let fallbacks = [self.romanized_title.as_deref(), Some(self.title.as_str())];
+        let found = fallbacks.into_iter().flatten().find(|title| is_release_script(title));
+
+        found.unwrap_or(original).to_owned()
     }
 
     /// Poster / backdrop / credit / related paths for the image cache.
@@ -160,6 +178,15 @@ impl PersonDetails {
 
         *biography = typograph(biography);
     }
+}
+
+/// Whether every letter of `title` is Latin or Cyrillic. Release names carry such a title next to a Japanese,
+/// Korean or Chinese original (`Монолог фармацевта / Kusuriya no Hitorigoto`), so a query in the original
+/// script matches nothing.
+fn is_release_script(title: &str) -> bool {
+    let mut letters = title.chars().filter(|ch| ch.is_alphabetic());
+
+    letters.all(|ch| RELEASE_SCRIPTS.iter().any(|range| range.contains(&ch)))
 }
 
 fn push_path(paths: &mut Vec<String>, raw: Option<&str>) {
@@ -243,6 +270,7 @@ mod tests {
             kind: MediaKind::Movie,
             title: String::from("Dune"),
             original_title: None,
+            romanized_title: None,
             original_language: None,
             tagline: None,
             overview: None,
@@ -282,6 +310,7 @@ mod tests {
             kind: MediaKind::Movie,
             title: String::from("The \"Matrix\""),
             original_title: Some(String::from("The Matrix")),
+            romanized_title: None,
             original_language: None,
             tagline: Some(String::from("Welcome to the real world.")),
             overview: Some(String::from("A - B wait...")),

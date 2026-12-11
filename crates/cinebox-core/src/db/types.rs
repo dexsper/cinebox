@@ -268,6 +268,7 @@ mod tests {
             kind,
             title: String::from("T"),
             original_title: None,
+            romanized_title: None,
             original_language: None,
             tagline: None,
             overview: None,

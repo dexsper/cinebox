@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On Windows the computer no longer goes to sleep and the screen no longer turns off in the middle of a film.
+- Anime and other Japanese, Korean or Chinese titles find their releases again: the search uses the romaji or the translated title instead of the original in kanji or hangul, which trackers never put in release names.
 
 ## [0.9.0] - 2026-11-18
 

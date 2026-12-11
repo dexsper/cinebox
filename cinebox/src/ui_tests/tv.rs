@@ -1409,6 +1409,7 @@ fn dune() -> MediaDetails {
         kind: DUNE.kind,
         title: String::from("Dune"),
         original_title: None,
+        romanized_title: None,
         original_language: None,
         tagline: None,
         overview: None,

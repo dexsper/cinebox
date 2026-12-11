@@ -35,7 +35,9 @@ pub(crate) fn media_from_body(
     };
 
     let runtime = pick_runtime(&body);
+    let romanized = pick_romanized(&body);
     let certification = pick_certification(&body, language);
+
     let title = match kind {
         MediaKind::Movie => body.title.or(body.name),
         MediaKind::Tv => body.name.or(body.title),
@@ -100,6 +102,7 @@ pub(crate) fn media_from_body(
             kind,
             title,
             original_title: original,
+            romanized_title: romanized,
             original_language: nonempty(body.original_language),
             tagline: nonempty(body.tagline),
             overview: nonempty(body.overview),
@@ -190,6 +193,25 @@ fn pick_runtime(body: &MediaBody) -> Option<u32> {
         .or_else(|| body.episode_run_time.as_ref().and_then(|times| times.iter().copied().find(|mins| *mins > 0)))
         .or_else(|| body.last_episode_to_air.as_ref().and_then(|ep| ep.runtime.filter(|mins| *mins > 0)))
         .or_else(|| body.next_episode_to_air.as_ref().and_then(|ep| ep.runtime.filter(|mins| *mins > 0)))
+}
+
+/// A romaji or romanization of the original title, listed for a country the title comes from.
+fn pick_romanized(body: &MediaBody) -> Option<String> {
+    let origins = body.origin_country.as_deref().unwrap_or(&[]);
+    let is_origin = |code: &str| origins.iter().any(|origin| origin.eq_ignore_ascii_case(code));
+
+    let titles = body.alternative_titles.as_ref().and_then(|block| block.results.as_deref()).unwrap_or(&[]);
+    let romanized = titles.iter().filter(|alt| is_romanization(alt.kind.as_deref()));
+    let mut from_origin = romanized.filter(|alt| alt.iso_3166_1.as_deref().is_some_and(is_origin));
+
+    from_origin.find_map(|alt| nonempty_ref(alt.title.as_deref()))
+}
+
+fn is_romanization(kind: Option<&str>) -> bool {
+    let Some(kind) = kind else { return false };
+    let kind = kind.to_ascii_lowercase();
+
+    kind.contains("romaji") || kind.contains("roman")
 }
 
 fn names(iter: impl Iterator<Item = String>) -> Vec<String> {

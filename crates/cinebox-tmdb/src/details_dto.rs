@@ -93,6 +93,22 @@ pub(crate) struct MediaBody {
     pub(crate) similar: Option<ListBlock>,
     pub(crate) release_dates: Option<ReleaseDatesBlock>,
     pub(crate) content_ratings: Option<ContentRatingsBlock>,
+    pub(crate) alternative_titles: Option<AlternativeTitlesBlock>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AlternativeTitlesBlock {
+    /// TV shows list them under `results`, movies under `titles`.
+    #[serde(alias = "titles")]
+    pub(crate) results: Option<Vec<AlternativeTitle>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AlternativeTitle {
+    pub(crate) iso_3166_1: Option<String>,
+    pub(crate) title: Option<String>,
+    #[serde(rename = "type")]
+    pub(crate) kind: Option<String>,
 }
 
 #[derive(Deserialize)]
