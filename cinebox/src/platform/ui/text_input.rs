@@ -7,7 +7,7 @@
 //! (desktop) all of it is inert.
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Context, Event, Id, Key, Modifiers, RawInput, Response, TextEdit};
+use egui::{Align, Context, Event, Id, Key, Modifiers, RawInput, Response, TextEdit};
 
 use crate::platform::{FieldText, TextInputEvent, TextInputSpec, device};
 
@@ -21,6 +21,8 @@ struct State {
     keyboard_has: Option<FieldText>,
     /// The keyboard's latest edit, not yet put into the field.
     edited: Option<FieldText>,
+    /// The open field was scrolled into view above a keyboard this tall, in points.
+    revealed_above: f32,
 }
 
 fn state_id() -> Id {
@@ -46,8 +48,32 @@ pub(crate) fn field(response: &mut Response, spec: TextInputSpec, text: &mut Str
         response.mark_changed();
     }
 
+    reveal_above_keyboard(response);
+
     let shown = FieldText { text: text.clone(), selection: selection(&ctx, edit_id, text) };
     with_state(&ctx, |state| state.shown.push((edit_id, spec, shown)));
+}
+
+/// The keyboard rises a few frames after the field takes focus and may change
+/// height (rotation, another layout): each time, the open field scrolls back
+/// into what the keyboard leaves of the screen.
+fn reveal_above_keyboard(response: &Response) {
+    let ctx = &response.ctx;
+    let keyboard = crate::platform::keyboard_inset(ctx);
+    let edit_id = response.id;
+    let moved = with_state(ctx, |state| {
+        let is_revealed = (state.revealed_above - keyboard).abs() < 0.5;
+        if state.open != Some(edit_id) || keyboard <= 0.0 || is_revealed {
+            return false;
+        }
+
+        state.revealed_above = keyboard;
+        true
+    });
+
+    if moved {
+        response.scroll_to_me(Some(Align::Center));
+    }
 }
 
 fn take_edit(state: &mut State, edit_id: Id) -> Option<FieldText> {
@@ -95,6 +121,7 @@ pub(crate) fn sync(ctx: &Context) {
 
     if editing != was_open {
         with_state(ctx, |state| state.edited = None);
+        with_state(ctx, |state| state.revealed_above = 0.0);
         if editing.is_none() {
             with_state(ctx, |state| state.keyboard_has = None);
             device.stop_text_input();

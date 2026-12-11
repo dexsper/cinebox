@@ -1,7 +1,7 @@
 //! Shared styled controls for the settings drawer.
 
 use cinebox_core::SecretString;
-use egui::{Align, Atom, Layout, Rect, RichText, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Align, Atom, FontId, Layout, Rect, RichText, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use egui_async::Bind;
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
@@ -12,7 +12,7 @@ use rust_i18n::t;
 use super::catalog::Category;
 use super::speed::{self, SpeedMeter};
 use crate::i18n::errors::UserError;
-use crate::platform::TextPurpose;
+use crate::platform::{self, TextPurpose};
 use crate::services::jobs::JobError;
 use crate::theme::Theme;
 use crate::widgets::combo::Choices;
@@ -26,6 +26,10 @@ const TOGGLE_GAP: f32 = 12.0;
 const HINT_GAP: f32 = 3.0;
 const ROW_PAD_Y: f32 = 4.0;
 const ACTION_H: f32 = 36.0;
+/// Buttons a finger hits on a phone.
+const TOUCH_H: f32 = 44.0;
+const NAV_PAD: Vec2 = vec2(12.0, 10.0);
+const NAV_GAP: f32 = 12.0;
 
 /// A field's caption and hint, and the id its control keys its state with.
 #[derive(Clone, Copy)]
@@ -77,19 +81,27 @@ pub(super) fn wizard_row(ui: &mut Ui, theme: &Theme) -> bool {
 }
 
 fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), CATEGORY_H), Sense::hover());
+    let row_w = ui.available_width();
+    let is_compact = platform::compact(ui.ctx()).is_some();
+    let text_w = nav_text_width(ui, theme, row_w);
+    let height = if is_compact { nav_row_height(ui, theme, nav, text_w) } else { CATEGORY_H };
+    let (rect, _) = ui.allocate_exact_size(vec2(row_w, height), Sense::hover());
     if ui.rect_contains_pointer(rect) {
         ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), theme.widget_hover);
     }
 
-    let inner = rect.shrink2(vec2(12.0, 10.0));
+    let inner = rect.shrink2(NAV_PAD);
     let mut row = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
 
     row.style_mut().interaction.selectable_labels = false;
     icon_well(&mut row, theme, nav.icon);
 
-    row.add_space(12.0);
+    row.add_space(NAV_GAP);
     row.vertical(|text| {
+        if is_compact {
+            text.set_max_width(text_w);
+        }
+
         text.label(RichText::new(nav.title).font(theme.title_font(theme.text_section)).color(theme.title));
         text.label(RichText::new(nav.subtitle).size(theme.text_small).color(theme.muted));
     });
@@ -102,6 +114,31 @@ fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
     hit_on_top(ui, rect, nav.id)
 }
 
+/// Room for the title and subtitle between the icon well and the chevron.
+fn nav_text_width(ui: &Ui, theme: &Theme, row_w: f32) -> f32 {
+    let chevron = ICON_CHEVRON_RIGHT.codepoint.to_owned();
+    let chevron_font = FontId::new(theme.text_icon_lg, ICON_CHEVRON_RIGHT.font_family());
+    let chevron_w = ui.painter().layout_no_wrap(chevron, chevron_font, theme.muted).size().x;
+    let item_gap = ui.spacing().item_spacing.x;
+
+    (row_w - 2.0 * NAV_PAD.x - ICON_WELL - NAV_GAP - chevron_w - 2.0 * item_gap).max(1.0)
+}
+
+/// On a phone the title and subtitle wrap and the row grows to hold them.
+fn nav_row_height(ui: &Ui, theme: &Theme, nav: &NavRow<'_>, text_w: f32) -> f32 {
+    let title_font = theme.title_font(theme.text_section);
+    let title = ui.painter().layout(nav.title.to_owned(), title_font, theme.title, text_w);
+    let subtitle = ui.painter().layout(nav.subtitle.to_owned(), theme.ui_font(theme.text_small), theme.muted, text_w);
+    let text_h = title.size().y + ui.spacing().item_spacing.y + subtitle.size().y;
+
+    (text_h.max(ICON_WELL) + 2.0 * NAV_PAD.y).max(CATEGORY_H)
+}
+
+/// Taller on a phone, where a finger presses it.
+fn control_height(ui: &Ui, height: f32) -> f32 {
+    if platform::compact(ui.ctx()).is_some() { TOUCH_H } else { height }
+}
+
 fn icon_well(ui: &mut Ui, theme: &Theme, icon: MaterialIcon) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_WELL), Sense::hover());
     ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), theme.input_bg);
@@ -112,14 +149,16 @@ fn icon_well(ui: &mut Ui, theme: &Theme, icon: MaterialIcon) {
 }
 
 pub(super) fn nav_header(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    let back_side = control_height(ui, 32.0);
+    let row_h = control_height(ui, 36.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
 
     let back = crate::widgets::button::add(
         &mut row,
         theme,
         ICON_ARROW_BACK.rich_text().size(theme.text_icon_md).color(theme.title),
-        crate::widgets::button::Opts::secondary(vec2(32.0, 32.0)),
+        crate::widgets::button::Opts::secondary(vec2(back_side, back_side)),
     )
     .on_hover_text(t!("nav.back").as_ref())
     .clicked();
@@ -370,7 +409,7 @@ fn field_label(ui: &mut Ui, theme: &Theme, label: &str, hint: Option<&str>) {
 
 fn action_button(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str, primary: bool) -> bool {
     let width = ui.available_width();
-    let size = vec2(width, ACTION_H);
+    let size = vec2(width, control_height(ui, ACTION_H));
     let opts = action_opts(primary, size);
     let fg = action_fg(theme, primary);
 

@@ -1,22 +1,27 @@
+use std::borrow::Cow;
+
 use cinebox_core::{
     CacheHit, CacheKey, CatalogItem, CreditPerson, KIND_MEDIA, LibraryMark, MediaDetails, MediaKind, TmdbId,
     format_money, language_key, media_cache_id, media_ttl, tmdb_image_url,
 };
-use egui::{Atom, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Atom, Color32, Direction, Layout, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
+use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_LOCAL_MOVIES, ICON_PLAY_CIRCLE};
 use rust_i18n::t;
 
 use super::gate;
 use crate::app::nav::{MediaRef, NavAction};
 use crate::i18n::errors::UserError;
+use crate::platform::{self, Compact};
 use crate::screens::play::WatchCard;
 use crate::services::Services;
+use crate::services::images::ImageSlot;
 use crate::services::jobs;
 use crate::theme::Theme;
 use crate::widgets::button::ExpandingIcon;
 use crate::widgets::lists::{self, MenuPick};
 use crate::widgets::page_state::{ErrorChoice, error_page};
-use crate::widgets::poster::{TileLook, Wrap};
+use crate::widgets::poster::{ShelfFit, TileLook, Wrap};
 use crate::widgets::{self, flyout, focus, intro, poster, scroll, skeleton};
 
 use super::trailers::TrailersModal;
@@ -38,6 +43,30 @@ const HERO_OVERVIEW_SIZE: f32 = 18.0;
 const MIN_META_GAP: f32 = 12.0;
 /// Gap between the rating pill row and the runtime/genres line beneath it.
 const RATING_BITS_GAP: f32 = 8.0;
+
+/// The hero poster of an upright phone, beside a column of text about as wide.
+const NARROW_POSTER: Vec2 = vec2(120.0, 180.0);
+/// Between the hero's poster and its text column, and between stacked blocks.
+const NARROW_GAP: f32 = 16.0;
+/// Between the buttons under the hero on an upright phone.
+const NARROW_BUTTON_GAP: f32 = 12.0;
+/// Above and below the hero of a phone on its side, inside the page.
+const SHORT_HERO_ROOM: f32 = 24.0;
+/// A phone on its side never shrinks the poster below this, however short the screen.
+const SHORT_POSTER_MIN_H: f32 = 180.0;
+/// Poster height to width.
+const POSTER_ASPECT: f32 = 1.5;
+
+/// Cards across an upright phone in a row of people or titles; the part of
+/// the last one shows that the row scrolls.
+const NARROW_CARDS_SHOWN: f32 = 3.3;
+/// Between the cards of a row.
+const CARD_GAP: f32 = 12.0;
+/// Person card at the TV and desktop scale of 1.
+const PERSON_TILE_W: f32 = 100.0;
+const PERSON_PHOTO: Vec2 = vec2(100.0, 150.0);
+const CARD_CAPTION_GAP: f32 = 4.0;
+const CARD_LINE_GAP: f32 = 2.0;
 
 #[derive(Default)]
 pub(crate) struct MediaScreen {
@@ -73,29 +102,58 @@ struct HeroSizes {
 }
 
 impl HeroSizes {
-    fn at(theme: &Theme, from: IntroFrom, t: f32) -> Self {
-        let start = Self::start(theme, from);
-        let poster_width = intro::lerp(start.poster.x, theme.poster_w, t);
-        let poster_height = intro::lerp(start.poster.y, theme.poster_h, t);
+    fn at(theme: &Theme, from: IntroFrom, page: PageSize, t: f32) -> Self {
+        let start = Self::start(theme, from, page.compact);
+        let end = Self::end(theme, page);
+        let poster_width = intro::lerp(start.poster.x, end.poster.x, t);
+        let poster_height = intro::lerp(start.poster.y, end.poster.y, t);
         let poster = vec2(poster_width, poster_height);
 
-        Self {
-            poster,
-            title: intro::lerp(start.title, theme.text_hero, t),
-            head: intro::lerp(start.head, HERO_LABEL_SIZE, t),
+        Self { poster, title: intro::lerp(start.title, end.title, t), head: intro::lerp(start.head, end.head, t) }
+    }
+
+    /// The grown hero.
+    fn end(theme: &Theme, page: PageSize) -> Self {
+        let poster = hero_poster(theme, page.compact, page.height);
+        match page.compact {
+            None => Self { poster, title: theme.text_hero, head: HERO_LABEL_SIZE },
+            Some(Compact::Narrow) => Self { poster, title: theme.text_display, head: theme.text_small },
+            Some(Compact::Short) => Self { poster, title: theme.text_person, head: theme.text_section },
         }
     }
 
-    fn start(theme: &Theme, from: IntroFrom) -> Self {
+    fn start(theme: &Theme, from: IntroFrom, compact: Option<Compact>) -> Self {
         match from {
             IntroFrom::Tile => {
                 Self { poster: vec2(theme.tile_w, theme.tile_h), title: theme.text_small, head: theme.text_caption }
             }
-            IntroFrom::Torrents => Self {
-                poster: vec2(theme.explorer_poster_w, theme.explorer_poster_h),
-                title: theme.text_display,
-                head: theme.text_section,
-            },
+            IntroFrom::Torrents => {
+                let head = super::torrents::head_sizes(theme, compact);
+                Self { poster: head.poster, title: head.title, head: head.head }
+            }
+        }
+    }
+}
+
+/// The screen the page lays out for.
+#[derive(Clone, Copy)]
+struct PageSize {
+    compact: Option<Compact>,
+    /// Height of the page on screen.
+    height: f32,
+}
+
+/// The grown hero poster; on a phone on its side it fits the page's height
+/// `page_h` with the Watch button beside it. Also where the torrents page's
+/// own intro starts from.
+#[must_use]
+pub(crate) fn hero_poster(theme: &Theme, compact: Option<Compact>, page_h: f32) -> Vec2 {
+    match compact {
+        None => vec2(theme.poster_w, theme.poster_h),
+        Some(Compact::Narrow) => NARROW_POSTER,
+        Some(Compact::Short) => {
+            let height = (page_h - SHORT_HERO_ROOM).clamp(SHORT_POSTER_MIN_H, theme.poster_h);
+            vec2(height / POSTER_ASPECT, height)
         }
     }
 }
@@ -106,6 +164,7 @@ impl HeroSizes {
 struct PageLayout {
     sizes: HeroSizes,
     is_scroll_reset: bool,
+    compact: Option<Compact>,
 }
 
 /// What the page asked for this frame.
@@ -207,12 +266,7 @@ impl MediaScreen {
         });
         self.start_intro_if_pending(now);
 
-        let sizes = HeroSizes::at(theme, self.intro_from, intro::t(self.intro_at, now));
-        if intro::running(self.intro_at, now) {
-            ui.ctx().request_repaint();
-        }
-
-        let layout = PageLayout { sizes, is_scroll_reset: self.is_scroll_reset };
+        let layout = self.layout(ui, theme, now);
         if !hydrated {
             if let Some(item) = self.preview.as_ref() {
                 self.is_scroll_reset = false;
@@ -339,6 +393,18 @@ impl MediaScreen {
         }
     }
 
+    /// The page's sizes this frame, the hero's on their way in from the tile.
+    fn layout(&self, ui: &Ui, theme: &Theme, now: f64) -> PageLayout {
+        let compact = platform::compact(ui.ctx());
+        let page = PageSize { compact, height: ui.available_height() };
+        let sizes = HeroSizes::at(theme, self.intro_from, page, intro::t(self.intro_at, now));
+        if intro::running(self.intro_at, now) {
+            ui.ctx().request_repaint();
+        }
+
+        PageLayout { sizes, is_scroll_reset: self.is_scroll_reset, compact }
+    }
+
     fn start_intro_if_pending(&mut self, now: f64) {
         if self.pending_intro {
             self.intro_at = Some(now);
@@ -354,6 +420,10 @@ impl super::LiveTmdb for MediaScreen {
 }
 
 fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, layout: PageLayout) -> PageOut {
+    if layout.compact == Some(Compact::Narrow) {
+        return ready_narrow(ui, details, svc, theme, layout);
+    }
+
     let mut out = PageOut::default();
     let head = details.head_line();
     let card = Hero {
@@ -383,8 +453,11 @@ fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, lay
 
         if let Some(overview) = details.overview.as_deref() {
             ui.add_space(16.0);
+            // A phone on its side may be narrower than the overview's measure.
+            let room = ui.available_width();
+            let max_w = if layout.compact.is_some() { theme.overview_max_w.min(room) } else { theme.overview_max_w };
             ui.vertical(|ui| {
-                ui.set_max_width(theme.overview_max_w);
+                ui.set_max_width(max_w);
                 ui.label(
                     RichText::new(t!("media.in_detail").as_ref())
                         .font(theme.title_font(HERO_LABEL_SIZE))
@@ -489,6 +562,11 @@ fn hero_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
 }
 
 fn loading(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, item: &CatalogItem) {
+    if layout.compact == Some(Compact::Narrow) {
+        loading_narrow(ui, svc, theme, layout, item);
+        return;
+    }
+
     let year = item.year.map_or_else(|| String::from("—"), |year| year.to_string());
     let card = Hero {
         kind: item.kind,
@@ -554,6 +632,259 @@ fn loading(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, item:
             }
         });
     });
+}
+
+/// The page on an upright phone: the poster beside the title, everything
+/// else stacked at the full width under it.
+fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, layout: PageLayout) -> PageOut {
+    let mut out = PageOut::default();
+    let head = details.head_line();
+    let bits = crate::i18n::detail_bits(details);
+    let card = Hero {
+        kind: details.kind,
+        id: details.id,
+        poster_path: details.poster_path.as_deref(),
+        title: &details.title,
+        head: &head,
+        sizes: layout.sizes,
+    };
+
+    scroll_page(ui, details.kind, details.id, layout.is_scroll_reset, |ui| {
+        ui.add_space(NARROW_BUTTON_GAP);
+        narrow_hero(ui, svc, theme, &card, |ui| {
+            if bits.is_empty() {
+                return;
+            }
+
+            ui.add_space(RATING_BITS_GAP);
+            ui.label(RichText::new(bits.join(" | ")).size(theme.text_body).color(theme.title));
+        });
+
+        narrow_rating(ui, details, theme);
+        if let Some(tagline) = details.tagline.as_deref() {
+            ui.add_space(NARROW_BUTTON_GAP);
+            ui.label(RichText::new(tagline).size(theme.text_label).color(theme.title));
+        }
+
+        ui.add_space(NARROW_GAP);
+        narrow_buttons(ui, details, svc, theme, &mut out);
+
+        if let Some(overview) = details.overview.as_deref() {
+            ui.add_space(NARROW_GAP);
+            let heading = RichText::new(t!("media.in_detail").as_ref()).font(theme.title_font(theme.text_subtitle));
+            ui.label(heading.color(theme.title));
+            ui.label(RichText::new(overview).size(theme.text_label).color(theme.body));
+        }
+
+        ui.add_space(NARROW_GAP);
+        facts_grid(ui, details, theme);
+
+        let size = CardSize::narrow(theme, ui.available_width());
+        let directors = t!("media.directors");
+        let cast = t!("media.cast");
+        let people_rows = [
+            CardRow { title: directors.as_ref(), salt: "media-directors", items: &details.directors },
+            CardRow { title: cast.as_ref(), salt: "media-cast", items: &details.cast },
+        ];
+
+        for row in people_rows.iter().filter(|row| !row.items.is_empty()) {
+            row_title(ui, theme, row.title);
+            out.action = person_cards(ui, row, svc, theme, size).or(out.action.take());
+        }
+
+        let collection = t!("media.collection");
+        let recommendations = t!("media.recommendations");
+        let similar = t!("media.similar");
+        let title_rows = [
+            CardRow { title: collection.as_ref(), salt: "media-collection", items: &details.collection },
+            CardRow { title: recommendations.as_ref(), salt: "media-recommendations", items: &details.recommendations },
+            CardRow { title: similar.as_ref(), salt: "media-similar", items: &details.similar },
+        ];
+
+        for row in &title_rows {
+            out.action = shelf(ui, row, svc, theme).or(out.action.take());
+        }
+    });
+
+    out
+}
+
+/// [`loading`] in the layout of [`ready_narrow`].
+fn loading_narrow(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, item: &CatalogItem) {
+    const OVERVIEW_LINES: [f32; 3] = [1.0, 0.85, 0.7];
+    const CARDS: u8 = 4;
+
+    let year = item.year.map_or_else(|| String::from("—"), |year| year.to_string());
+    let card = Hero {
+        kind: item.kind,
+        id: item.id,
+        poster_path: item.poster_path.as_deref(),
+        title: &item.title,
+        head: &year,
+        sizes: layout.sizes,
+    };
+
+    let pulse = skeleton::pulse(ui);
+    scroll_page(ui, item.kind, item.id, layout.is_scroll_reset, |ui| {
+        ui.add_space(NARROW_BUTTON_GAP);
+        narrow_hero(ui, svc, theme, &card, |ui| {
+            ui.add_space(RATING_BITS_GAP);
+            let bits_w = ui.available_width() * 0.8;
+            skeleton::bar(ui, theme, bits_w, 14.0, pulse);
+        });
+
+        ui.add_space(NARROW_BUTTON_GAP);
+        let rating_h = widgets::rating::row_height(ui, theme);
+        ui.horizontal(|ui| {
+            skeleton::bar(ui, theme, 72.0, rating_h, pulse);
+            skeleton::bar(ui, theme, 48.0, rating_h, pulse);
+        });
+
+        let width = ui.available_width();
+        ui.add_space(NARROW_GAP);
+        skeleton::bar(ui, theme, width, WATCH_BTN_SIZE.y, pulse);
+        ui.add_space(NARROW_BUTTON_GAP);
+        skeleton::bar(ui, theme, width, WATCH_BTN_SIZE.y, pulse);
+
+        ui.add_space(NARROW_GAP);
+        skeleton::bar(ui, theme, 120.0, 16.0, pulse);
+        ui.add_space(8.0);
+        for share in OVERVIEW_LINES {
+            skeleton::bar(ui, theme, width * share, 14.0, pulse);
+            ui.add_space(6.0);
+        }
+
+        ui.add_space(NARROW_GAP);
+        ui.columns(2, |columns| {
+            for column in columns {
+                skeleton::bar(column, theme, 64.0, 13.0, pulse);
+                skeleton::bar(column, theme, 96.0, 16.0, pulse);
+            }
+        });
+
+        ui.add_space(NARROW_GAP);
+        skeleton::bar(ui, theme, 80.0, 16.0, pulse);
+        ui.add_space(8.0);
+
+        let size = CardSize::narrow(theme, width);
+        let pad = theme.ring_pad();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = CARD_GAP + pad * 2.0;
+            ui.add_space(pad);
+            for _ in 0..CARDS {
+                skeleton::poster(ui, theme, size.photo, pulse);
+            }
+        });
+    });
+}
+
+/// The poster with the head line and the title beside it, and under them
+/// what `meta` adds.
+fn narrow_hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, meta: impl FnOnce(&mut Ui)) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = NARROW_GAP;
+        let poster = poster::rounded_image(ui, hero.sizes.poster, theme, || {
+            svc.images.poster_path(hero.poster_path, svc.settings.tmdb.poster_size)
+        });
+        let marks = svc.tile_marks(hero.kind, hero.id);
+        poster::paint_marks(ui, poster, marks, theme, poster::UNSCALED);
+
+        let col_w = ui.available_width();
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            if !hero.head.is_empty() {
+                ui.label(RichText::new(hero.head).size(hero.sizes.head).color(theme.title));
+                ui.add_space(4.0);
+            }
+
+            ui.label(RichText::new(hero.title).font(theme.title_font(hero.sizes.title)).color(theme.title));
+            meta(ui);
+        });
+    });
+}
+
+/// The rating pills at the full width: beside the poster they would not fit.
+fn narrow_rating(ui: &mut Ui, details: &MediaDetails, theme: &Theme) {
+    let vote = details.vote.filter(|v| *v > 0.0);
+    let cert = details.certification.as_deref().filter(|s| !s.is_empty());
+    let status = crate::i18n::status_label(details);
+    if vote.is_none() && cert.is_none() && status.is_none() {
+        return;
+    }
+
+    ui.add_space(NARROW_BUTTON_GAP);
+    widgets::rating::row(ui, theme, vote, status.as_deref(), cert);
+}
+
+/// Watch across the page; Trailers and the lists button share the row under it.
+fn narrow_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, out: &mut PageOut) {
+    let width = ui.available_width();
+    let justified = Layout::centered_and_justified(Direction::LeftToRight);
+    let watch_size = vec2(width, WATCH_BTN_SIZE.y);
+    let watch = ui.allocate_ui_with_layout(watch_size, justified, |ui| watch_button(ui, theme)).inner;
+    if watch.clicked() {
+        out.action = Some(NavAction::WatchTorrents);
+    }
+
+    let mut members = vec![watch.id];
+    let has_trailers = !details.trailers.is_empty();
+    let count = if has_trailers { 2.0 } else { 1.0 };
+    let gaps = NARROW_BUTTON_GAP * (count - 1.0);
+    let button = vec2((width - gaps) / count, WATCH_BTN_SIZE.y);
+
+    ui.add_space(NARROW_BUTTON_GAP);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = NARROW_BUTTON_GAP;
+        if has_trailers {
+            let label = t!("media.trailers");
+            let (icon, tint) = (ICON_LOCAL_MOVIES, theme.title);
+            let face = ButtonFace { icon, label: label.as_ref(), tint, is_selected: false };
+            let trailers = ui.allocate_ui_with_layout(button, justified, |ui| labeled_button(ui, theme, &face)).inner;
+            out.open_trailers = trailers.clicked();
+            members.push(trailers.id);
+        }
+
+        let mark = svc.library_mark(details.kind, details.id);
+        let label = lists_label(mark);
+        let face = ButtonFace {
+            icon: lists::button_icon(mark),
+            label: label.as_ref(),
+            tint: lists_tint(theme, mark),
+            is_selected: !mark.is_empty(),
+        };
+        let lists = ui.allocate_ui_with_layout(button, justified, |ui| labeled_button(ui, theme, &face)).inner;
+        out.toggle_lists = lists.clicked();
+        out.lists_button = Some(lists.rect);
+        members.push(lists.id);
+    });
+
+    focus::group(ui.ctx(), members, watch.id);
+}
+
+/// What a button with an icon and a label shows.
+struct ButtonFace<'a> {
+    icon: MaterialIcon,
+    label: &'a str,
+    tint: Color32,
+    is_selected: bool,
+}
+
+/// On touch there is no hover to unfold an [`ExpandingIcon`], so the label shows from the start.
+fn labeled_button(ui: &mut Ui, theme: &Theme, face: &ButtonFace<'_>) -> egui::Response {
+    let atoms = (
+        Atom::grow(),
+        face.icon.rich_text().size(theme.text_cta_icon).color(face.tint),
+        RichText::new(face.label).size(theme.text_body).color(theme.title),
+        Atom::grow(),
+    );
+    let opts = widgets::button::Opts::secondary(vec2(0.0, WATCH_BTN_SIZE.y)).selected(face.is_selected);
+
+    widgets::button::add_named(ui, theme, atoms, opts, Some(face.label))
+}
+
+fn row_title(ui: &mut Ui, theme: &Theme, title: &str) {
+    ui.add_space(12.0);
+    ui.label(RichText::new(title).font(theme.title_font(theme.text_section)).color(theme.title));
 }
 
 struct Hero<'a> {
@@ -622,118 +953,214 @@ fn trailers_button(ui: &mut Ui, theme: &Theme) -> egui::Response {
 }
 
 fn lists_button(ui: &mut Ui, theme: &Theme, mark: LibraryMark) -> egui::Response {
-    let label = match mark.status {
-        Some(status) => crate::i18n::list_status_label(status),
-        None if mark.liked => t!("library.liked"),
-        None => t!("library.add"),
-    };
-    let tint = if mark.status.is_none() && mark.liked { theme.liked } else { theme.title };
+    let label = lists_label(mark);
     let button = ExpandingIcon {
         id_salt: "media-lists",
         icon: lists::button_icon(mark),
         label: label.as_ref(),
         height: WATCH_BTN_SIZE.y,
-        tint,
+        tint: lists_tint(theme, mark),
         selected: !mark.is_empty(),
     };
 
     widgets::button::expanding_icon(ui, theme, &button)
 }
 
+fn lists_label(mark: LibraryMark) -> Cow<'static, str> {
+    match mark.status {
+        Some(status) => crate::i18n::list_status_label(status),
+        None if mark.liked => t!("library.liked"),
+        None => t!("library.add"),
+    }
+}
+
+fn lists_tint(theme: &Theme, mark: LibraryMark) -> Color32 {
+    if mark.status.is_none() && mark.liked { theme.liked } else { theme.title }
+}
+
 fn facts(ui: &mut Ui, details: &MediaDetails, theme: &Theme) {
     ui.horizontal_wrapped(|ui| {
-        let release = details
-            .released
-            .as_deref()
-            .map(crate::i18n::format_release_date)
-            .or_else(|| details.year.map(|year| year.to_string()));
-
-        if let Some(release) = release {
-            fact(ui, t!("media.release").as_ref(), release, theme);
-        }
-
-        if let Some(budget) = details.budget {
-            fact(ui, t!("media.budget").as_ref(), format_money(budget), theme);
-        }
-
-        if !details.countries.is_empty() {
-            fact(ui, t!("media.countries").as_ref(), details.countries.join(", "), theme);
+        for (label, value) in fact_list(details) {
+            fact(ui, label.as_ref(), &value, theme);
         }
     });
 }
 
-fn fact(ui: &mut Ui, label: &str, value: String, theme: &Theme) {
+/// Release, budget and countries, those the title has.
+fn fact_list(details: &MediaDetails) -> Vec<(Cow<'static, str>, String)> {
+    let mut facts = Vec::new();
+    let release = details
+        .released
+        .as_deref()
+        .map(crate::i18n::format_release_date)
+        .or_else(|| details.year.map(|year| year.to_string()));
+
+    if let Some(release) = release {
+        facts.push((t!("media.release"), release));
+    }
+
+    if let Some(budget) = details.budget {
+        facts.push((t!("media.budget"), format_money(budget)));
+    }
+
+    if !details.countries.is_empty() {
+        facts.push((t!("media.countries"), details.countries.join(", ")));
+    }
+
+    facts
+}
+
+fn fact(ui: &mut Ui, label: &str, value: &str, theme: &Theme) {
     ui.vertical(|ui| {
-        ui.label(RichText::new(label).size(theme.text_small).color(theme.muted));
-        ui.label(RichText::new(value).size(theme.text_section).color(theme.title));
+        fact_lines(ui, label, value, theme);
     });
 
     ui.add_space(24.0);
 }
 
-fn people(ui: &mut Ui, row: &CardRow<'_, CreditPerson>, svc: &Services, theme: &Theme) -> Option<NavAction> {
-    const TILE_W: f32 = 100.0;
-    const PHOTO: Vec2 = vec2(100.0, 150.0);
-    const CAPTION_GAP: f32 = 4.0;
-    const LINE_GAP: f32 = 2.0;
+fn fact_lines(ui: &mut Ui, label: &str, value: &str, theme: &Theme) {
+    ui.label(RichText::new(label).size(theme.text_small).color(theme.muted));
+    ui.label(RichText::new(value).size(theme.text_section).color(theme.title));
+}
 
+/// Two facts to a row, each wrapping in its half.
+fn facts_grid(ui: &mut Ui, details: &MediaDetails, theme: &Theme) {
+    let facts = fact_list(details);
+    for pair in facts.chunks(2) {
+        ui.columns(2, |columns| {
+            for (column, (label, value)) in columns.iter_mut().zip(pair) {
+                fact_lines(column, label.as_ref(), value, theme);
+            }
+        });
+
+        ui.add_space(NARROW_BUTTON_GAP);
+    }
+}
+
+/// Sizes of the cards in a row of people or titles.
+#[derive(Clone, Copy)]
+struct CardSize {
+    /// Width of the picture and of the captions under it.
+    tile_w: f32,
+    photo: Vec2,
+    caption_gap: f32,
+    line_gap: f32,
+    name_size: f32,
+    role_size: f32,
+    /// Rows the caption under the name may take.
+    role_rows: u8,
+}
+
+impl CardSize {
+    /// A person card at the row's [`poster::card_scale`].
+    fn scaled(theme: &Theme, scale: f32) -> Self {
+        Self {
+            tile_w: PERSON_TILE_W * scale,
+            photo: PERSON_PHOTO * scale,
+            caption_gap: CARD_CAPTION_GAP * scale,
+            line_gap: CARD_LINE_GAP * scale,
+            name_size: theme.text_caption * scale,
+            role_size: theme.text_micro * scale,
+            role_rows: 2,
+        }
+    }
+
+    /// A person card, [`NARROW_CARDS_SHOWN`] of them across `row_w`, with
+    /// captions at their own size however small the picture gets.
+    fn narrow(theme: &Theme, row_w: f32) -> Self {
+        let pitch = row_w / NARROW_CARDS_SHOWN;
+        let tile_w = pitch - CARD_GAP - theme.ring_pad() * 2.0;
+        let photo = vec2(tile_w, tile_w * POSTER_ASPECT);
+
+        Self { tile_w, photo, ..Self::scaled(theme, 1.0) }
+    }
+
+    /// The card with the room its focus ring takes around the picture.
+    fn well(self, ui: &Ui, theme: &Theme) -> Vec2 {
+        let pad = theme.ring_pad();
+        let role_rows = f32::from(self.role_rows);
+        let (name_slot, role_slot) = ui.ctx().fonts_mut(|f| {
+            (
+                f.row_height(&theme.ui_font(self.name_size)) * 2.0,
+                f.row_height(&theme.ui_font(self.role_size)) * role_rows,
+            )
+        });
+
+        let height = pad + self.photo.y + self.caption_gap + name_slot + self.line_gap + role_slot;
+        vec2(self.tile_w + pad * 2.0, height)
+    }
+}
+
+/// What a card shows.
+struct CardFace<'a> {
+    image: ImageSlot<'a>,
+    name: &'a str,
+    role: &'a str,
+    /// Under the pointer or the D-pad.
+    is_lit: bool,
+}
+
+/// A card in `rect`, as [`CardSize::well`] sized it. Returns the picture's rect.
+fn paint_card(ui: &Ui, theme: &Theme, rect: Rect, size: &CardSize, face: &CardFace<'_>) -> Rect {
+    let pad = theme.ring_pad();
+    let name_wrap = Wrap { color: theme.title, font_size: size.name_size, width: size.tile_w, max_rows: 2 };
+    let name = poster::wrap_lines(ui, theme, face.name, name_wrap);
+    let role_rows = usize::from(size.role_rows);
+    let role_wrap = Wrap { color: theme.muted, font_size: size.role_size, max_rows: role_rows, ..name_wrap };
+    let role = poster::wrap_lines(ui, theme, face.role, role_wrap);
+
+    let name_h = name.size().y;
+    let photo_rect = Rect::from_min_size(rect.min + vec2(pad, pad), size.photo);
+
+    poster::paint_poster(ui, photo_rect, face.image, theme);
+    if face.is_lit {
+        poster::hover_ring(ui, photo_rect, theme);
+    }
+
+    let name_pos = pos2(photo_rect.left(), photo_rect.bottom() + size.caption_gap);
+    ui.painter().galley(name_pos, name, theme.title);
+    ui.painter().galley(name_pos + vec2(0.0, name_h + size.line_gap), role, theme.muted);
+
+    photo_rect
+}
+
+fn people(ui: &mut Ui, row: &CardRow<'_, CreditPerson>, svc: &Services, theme: &Theme) -> Option<NavAction> {
     ui.add_space(12.0);
     ui.label(RichText::new(row.title).font(theme.title_font(theme.text_section)).color(theme.title));
 
-    let scale = poster::card_scale(ui.available_width());
-    let tile_w = TILE_W * scale;
-    let photo = PHOTO * scale;
-    let caption_gap = CAPTION_GAP * scale;
-    let line_gap = LINE_GAP * scale;
-    let name_size = theme.text_caption * scale;
-    let role_size = theme.text_micro * scale;
-    let pad = theme.ring_pad();
-    let (name_slot, role_slot) = ui
-        .ctx()
-        .fonts_mut(|f| (f.row_height(&theme.ui_font(name_size)) * 2.0, f.row_height(&theme.ui_font(role_size)) * 2.0));
+    let size = CardSize::scaled(theme, poster::card_scale(ui.available_width()));
+    person_cards(ui, row, svc, theme, size)
+}
 
-    let well_w = tile_w + pad * 2.0;
-    let tile_h = pad + photo.y + caption_gap + name_slot + line_gap + role_slot;
+fn person_cards(
+    ui: &mut Ui,
+    row: &CardRow<'_, CreditPerson>,
+    svc: &Services,
+    theme: &Theme,
+    size: CardSize,
+) -> Option<NavAction> {
+    let well = size.well(ui, theme);
     let mut action = None;
 
     scroll::horizontal(ui, row.salt, |ui| {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.spacing_mut().item_spacing.x = CARD_GAP;
             for person in row.items {
-                let size = vec2(well_w, tile_h);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let (rect, response) = ui.allocate_exact_size(well, Sense::click());
                 let response = widgets::button::pointing(response);
+                if response.clicked() {
+                    action = Some(NavAction::OpenPerson { person: person.clone() });
+                }
 
                 if !poster::in_load_window(ui, rect) {
-                    if response.clicked() {
-                        action = Some(NavAction::OpenPerson { person: person.clone() });
-                    }
-
                     continue;
                 }
 
                 let url = tmdb_image_url(person.profile_path.as_deref(), "w185");
-                let tex = svc.images.slot(url.as_deref());
-                let name_wrap = Wrap { color: theme.title, font_size: name_size, width: tile_w, max_rows: 2 };
-                let name = poster::wrap_lines(ui, theme, &person.name, name_wrap);
-                let role_wrap = Wrap { color: theme.muted, font_size: role_size, ..name_wrap };
-                let role = poster::wrap_lines(ui, theme, &person.role, role_wrap);
-
-                let name_h = name.size().y;
-                let photo_rect = Rect::from_min_size(rect.min + vec2(pad, pad), photo);
-
-                poster::paint_poster(ui, photo_rect, tex, theme);
-                if focus::own_mark(&response) {
-                    poster::hover_ring(ui, photo_rect, theme);
-                }
-
-                let name_pos = pos2(photo_rect.left(), photo_rect.bottom() + caption_gap);
-                ui.painter().galley(name_pos, name, theme.title);
-                ui.painter().galley(name_pos + vec2(0.0, name_h + line_gap), role, theme.muted);
-
-                if response.clicked() {
-                    action = Some(NavAction::OpenPerson { person: person.clone() });
-                }
+                let image = svc.images.slot(url.as_deref());
+                let is_lit = focus::own_mark(&response);
+                let face = CardFace { image, name: &person.name, role: &person.role, is_lit };
+                paint_card(ui, theme, rect, &size, &face);
             }
         });
     });
@@ -749,12 +1176,13 @@ fn shelf(ui: &mut Ui, row: &CardRow<'_, CatalogItem>, svc: &Services, theme: &Th
     ui.add_space(12.0);
     ui.label(RichText::new(row.title).font(theme.title_font(theme.text_section)).color(theme.title));
 
-    let scale = poster::card_scale(ui.available_width());
+    // On a phone the tiles shrink to show that the row scrolls.
+    let ShelfFit { scale, gap } = poster::shelf_fit(ui.ctx(), theme, ui.available_width());
     let mut action = None;
 
     scroll::horizontal(ui, row.salt, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.spacing_mut().item_spacing.x = gap;
 
             for item in row.items {
                 let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale };

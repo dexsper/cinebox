@@ -19,6 +19,12 @@ pub trait Device: Send + Sync {
         EdgePixels::default()
     }
 
+    /// Physical pixels the on-screen keyboard covers at the window's bottom;
+    /// 0 while it is hidden.
+    fn keyboard_height(&self) -> u16 {
+        0
+    }
+
     /// The OS decides whether interface sounds are enabled.
     fn play_sound(&self, _sound: UiSound) {}
 

@@ -2,21 +2,35 @@
 
 use cinebox_core::tmdb_image_url;
 use cinebox_player::VideoOutput;
-use egui::{CentralPanel, Color32, Context, Frame, Margin, Rect, Ui, pos2};
+use egui::{CentralPanel, Color32, Context, Frame, Margin, Rect, Ui, UiBuilder, pos2};
 
 use super::App;
-use super::nav::{MediaRef, NavAction, Screen};
-use crate::platform;
+use super::nav::{MediaRef, NavAction, RailEntry, Screen};
+use crate::platform::{self, Compact};
 use crate::services::Services;
 use crate::services::images::ImageSlot;
 use crate::theme::{self, Theme};
-use crate::widgets::{backdrop, chrome, focus, rail};
+use crate::widgets::{backdrop, chrome, compact_nav, focus, rail};
 
 /// Navigation the window asked for this frame.
 pub(super) struct WindowActions {
     /// From the title bar, the side menu or the settings panel.
     pub chrome: Option<NavAction>,
     pub screen: Option<NavAction>,
+}
+
+/// Where the screen was laid out and what it asked for.
+struct Content {
+    rect: Rect,
+    action: Option<NavAction>,
+}
+
+/// A phone page's distance from the window's sides and bottom, in points.
+#[derive(Debug, Clone, Copy)]
+struct PageInset {
+    left: f32,
+    right: f32,
+    bottom: f32,
 }
 
 impl App {
@@ -52,12 +66,10 @@ impl App {
                 chrome::header(ui, theme, bar, &mut self.search_bar)
             };
 
-            let rail = if with_rail { rail::show(ui, rail_body, theme, screen.rail_entry()) } else { None };
+            let rail = if with_rail { navigation(ui, rail_body, theme, screen.rail_entry()) } else { None };
+            let content = self.content(ui, screen, theme, with_rail);
 
-            let margin = content_margin(ui.ctx(), screen, theme, with_rail);
-            let content = Frame::new().inner_margin(margin).show(ui, |ui| screen_ui(self, ui, screen, theme));
-
-            focus::set_content(ui.ctx(), content.response.rect - margin);
+            focus::set_content(ui.ctx(), content.rect);
             if !player_fullscreen && profile.is_desktop_window() {
                 chrome::resize_edges(ui, theme);
                 chrome::window_outline(ui, theme);
@@ -66,10 +78,30 @@ impl App {
             let settings = self.settings_screen.ui(ui, &mut self.services, theme);
             let rail = rail.map(NavAction::OpenRail);
 
-            actions = WindowActions { chrome: settings.or(rail).or(header), screen: content.inner };
+            actions = WindowActions { chrome: settings.or(rail).or(header), screen: content.action };
         });
 
         actions
+    }
+
+    /// The current screen inside the page margins.
+    fn content(&mut self, ui: &mut Ui, screen: Screen, theme: &Theme, with_rail: bool) -> Content {
+        let Some(compact) = platform::compact(ui.ctx()) else {
+            let margin = content_margin(ui.ctx(), screen, theme, with_rail);
+            let content = Frame::new().inner_margin(margin).show(ui, |ui| screen_ui(self, ui, screen, theme));
+
+            return Content { rect: content.response.rect - margin, action: content.inner };
+        };
+
+        // The keyboard can cover more than an egui `Margin` holds, so the page is cut to size instead.
+        let inset = compact_inset(ui.ctx(), screen, compact, with_rail);
+        let available = ui.available_rect_before_wrap();
+        let min = pos2(available.left() + inset.left, available.top());
+        let max = pos2(available.right() - inset.right, available.bottom() - inset.bottom);
+        let rect = Rect::from_min_max(min, max);
+        let action = ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| screen_ui(self, ui, screen, theme)).inner;
+
+        Content { rect, action }
     }
 
     /// Over a video layer the player paints its own background around the picture.
@@ -128,6 +160,32 @@ fn content_margin(ctx: &Context, screen: Screen, theme: &Theme, with_rail: bool)
         | Screen::Person { .. }
         | Screen::Torrents { .. } => Margin { left, right, top: 0, bottom: edge.bottom },
     }
+}
+
+/// The TV and desktop side rail, or on a phone its bottom bar or slim rail.
+fn navigation(ui: &Ui, body: Rect, theme: &Theme, active: Option<RailEntry>) -> Option<RailEntry> {
+    match platform::compact(ui.ctx()) {
+        None => rail::show(ui, body, theme, active),
+        Some(Compact::Narrow) => compact_nav::bottom_bar(ui, theme, active),
+        Some(Compact::Short) => compact_nav::slim_rail(ui, body, theme, active),
+    }
+}
+
+/// A phone's page keeps the small side padding, clears the slim rail or the
+/// bottom bar, and ends above the keyboard so a focused field scrolls into view.
+fn compact_inset(ctx: &Context, screen: Screen, compact: Compact, with_rail: bool) -> PageInset {
+    if matches!(screen, Screen::Player { .. }) {
+        return PageInset { left: 0.0, right: 0.0, bottom: 0.0 };
+    }
+
+    let edge = platform::edge_inset(ctx);
+    let pad = chrome::COMPACT_PAD;
+    let has_slim_rail = with_rail && compact == Compact::Short;
+    let has_bottom_bar = with_rail && compact == Compact::Narrow;
+    let left = if has_slim_rail { compact_nav::slim_width(ctx) + pad } else { edge.leftf() + pad };
+    let navigation = if has_bottom_bar { compact_nav::bar_reserve(ctx) } else { edge.bottomf() };
+
+    PageInset { left, right: edge.rightf() + pad, bottom: navigation.max(platform::keyboard_inset(ctx)) }
 }
 
 fn screen_ui(app: &mut App, ui: &mut Ui, screen: Screen, theme: &Theme) -> Option<NavAction> {

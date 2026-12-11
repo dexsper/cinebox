@@ -17,6 +17,8 @@ const BADGE_GAP: f32 = 16.0;
 pub(crate) const BADGE_BLOCK: f32 = BADGE + BADGE_GAP;
 const BUTTON_MIN_W: f32 = 140.0;
 const BUTTON_GAP: f32 = 8.0;
+/// A page button on a phone: a full tap target.
+const TOUCH_BUTTON_H: f32 = 44.0;
 
 pub(crate) struct PageAction<T> {
     pub icon: MaterialIcon,
@@ -141,6 +143,10 @@ fn icon_badge(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, accent: Color32) {
 /// Buttons side by side, centered. Each button's width is only known after
 /// it is laid out, so the row width is remembered from the previous frame.
 fn action_row<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>]) -> Option<T> {
+    if crate::platform::compact(ui.ctx()).is_some() {
+        return touch_actions(ui, theme, actions);
+    }
+
     let id = ui.id().with("page-actions");
     let remembered = ui.ctx().data(|d| d.get_temp::<f32>(id));
     let row_w = remembered.unwrap_or(ui.available_width());
@@ -161,6 +167,50 @@ fn action_row<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>]) ->
     let measured = row.response.rect.width() - indent;
     remember_row_width(ui, id, remembered, measured);
     picked
+}
+
+/// On a phone: tap-sized buttons in a centered row when it fits the width,
+/// otherwise stacked, each as wide as the page body.
+fn touch_actions<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>]) -> Option<T> {
+    let available = ui.available_width();
+    let spans = actions.iter().map(|action| {
+        let opts = touch_opts(action.tone, BUTTON_MIN_W);
+        button::icon_label_width(ui, theme, action.icon, &action.label, opts) + BUTTON_GAP
+    });
+    let row_w = spans.sum::<f32>() - BUTTON_GAP;
+    let mut picked = None;
+
+    if row_w <= available {
+        ui.horizontal(|ui| {
+            ui.add_space((available - row_w) / 2.0);
+            ui.spacing_mut().item_spacing.x = BUTTON_GAP;
+            for action in actions {
+                let opts = touch_opts(action.tone, BUTTON_MIN_W);
+                if button::icon_label(ui, theme, action.icon, &action.label, opts) {
+                    picked = Some(action.value);
+                }
+            }
+        });
+
+        return picked;
+    }
+
+    ui.spacing_mut().item_spacing.y = BUTTON_GAP;
+    for action in actions {
+        if button::icon_label(ui, theme, action.icon, &action.label, touch_opts(action.tone, available)) {
+            picked = Some(action.value);
+        }
+    }
+
+    picked
+}
+
+fn touch_opts(tone: Tone, min_w: f32) -> Opts {
+    let size = vec2(min_w, TOUCH_BUTTON_H);
+    match tone {
+        Tone::Primary => Opts::primary(size),
+        Tone::Secondary => Opts::secondary(size),
+    }
 }
 
 fn remember_row_width(ui: &Ui, id: Id, remembered: Option<f32>, measured: f32) {

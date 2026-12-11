@@ -2,8 +2,8 @@
 
 use cinebox_player::{SEEK_SECS, format_clock};
 use egui::{
-    Align, Area, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, Order, Rect, Response, RichText, Sense,
-    Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Align2, Area, Color32, CornerRadius, FontId, Frame, Id, Label, Layout, Margin, Order, Rect, Response,
+    RichText, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
@@ -13,8 +13,9 @@ use egui_material_icons::icons::{
 };
 use rust_i18n::t;
 
+use super::input::{SEEK_RUN_SECS, SeekRun, Third};
 use crate::theme::{self, Theme};
-use crate::widgets::{backdrop, focus};
+use crate::widgets::{backdrop, flyout, focus};
 
 /// Seconds the overlay stays fully visible after the last input.
 pub(super) const HOLD: f64 = 3.0;
@@ -26,6 +27,20 @@ const BTN: f32 = 44.0;
 const BTN_GAP: f32 = 8.0;
 const SEEK_H: f32 = 18.0;
 const SEEK_TRACK_H: f32 = 4.0;
+/// In hand: buttons and the seek bar's grip sized for a finger, the track as thin.
+const TOUCH_BTN: f32 = 48.0;
+const TOUCH_SEEK_H: f32 = 32.0;
+/// The footer grows by what the touch sizes add.
+const TOUCH_FOOTER_H: f32 = FOOTER_H + (TOUCH_BTN - BTN) + (TOUCH_SEEK_H - SEEK_H);
+/// The seek indicator of a double tap: its distance from the video's side.
+const SEEK_RUN_INSET: f32 = 0.17;
+/// Seconds the seek indicator takes to fade after the run's last seek.
+const SEEK_RUN_FADE: f64 = 0.25;
+/// Between the sheet and the screen edge on a phone.
+const SHEET_GAP: f32 = 8.0;
+const SHEET_STROKE: f32 = 1.0;
+/// The seek indicator's disc.
+const SEEK_RUN_RADIUS: f32 = 44.0;
 
 /// Auto-hide tracker: any input resets the clock, the overlay fades after
 /// [`HOLD`] seconds over [`FADE`] seconds.
@@ -81,6 +96,8 @@ pub(super) struct FooterView {
     pub can_fullscreen: bool,
     /// The arrows scrub the seek bar while it has focus.
     pub is_directional: bool,
+    /// Fingers: bigger buttons and seek grip.
+    pub is_touch: bool,
 }
 
 /// Clicks and rects reported by one footer frame.
@@ -98,6 +115,8 @@ pub(super) struct FooterOut {
     pub is_volume_hovered: bool,
     pub is_fullscreen_clicked: bool,
     pub seek_rect: Rect,
+    /// The controls, from the clock down; `Rect::NOTHING` while hidden.
+    pub rect: Rect,
     pub playlist_rect: Rect,
     pub settings_rect: Rect,
     pub volume_rect: Rect,
@@ -119,6 +138,7 @@ impl FooterOut {
             is_volume_hovered: false,
             is_fullscreen_clicked: false,
             seek_rect: Rect::NOTHING,
+            rect: Rect::NOTHING,
             playlist_rect: Rect::NOTHING,
             settings_rect: Rect::NOTHING,
             volume_rect: Rect::NOTHING,
@@ -165,9 +185,11 @@ pub(super) fn footer(ctx: &egui::Context, theme: &Theme, video: Rect, view: &Foo
 
     // The scrim runs to the screen edges; the controls keep clear of them.
     let safe = video - crate::platform::edge_inset(ctx);
-    let top = safe.bottom() - FOOTER_H;
+    let footer_h = if view.is_touch { TOUCH_FOOTER_H } else { FOOTER_H };
+    let top = safe.bottom() - footer_h;
     let rect = Rect::from_min_max(pos2(video.left(), top), video.right_bottom());
     let controls = Rect::from_x_y_ranges(safe.x_range(), top..=safe.bottom());
+    out.rect = controls;
 
     Area::new(Id::new("player-footer")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
         ui.set_opacity(alpha);
@@ -199,7 +221,8 @@ fn clock_row(ui: &mut Ui, theme: &Theme, view: &FooterView) {
 
 fn seek_bar(ui: &mut Ui, theme: &Theme, view: &FooterView, out: &mut FooterOut) {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, SEEK_H), Sense::click_and_drag());
+    let height = if view.is_touch { TOUCH_SEEK_H } else { SEEK_H };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     let response = crate::widgets::button::pointing(response);
     out.seek_rect = rect;
 
@@ -248,50 +271,72 @@ fn arrow_seek(ui: &Ui) -> Option<f64> {
 }
 
 fn buttons_row(ui: &mut Ui, theme: &Theme, view: &FooterView, out: &mut FooterOut) {
-    let row_h = BTN + 4.0;
+    let btn = if view.is_touch { TOUCH_BTN } else { BTN };
+    let row_h = btn + 4.0;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
 
-    right_cluster(ui, theme, view, row, out);
+    let right_left = right_cluster(ui, theme, view, row, out);
+    let row = Row { rect: row, btn, right_left };
     center_cluster(ui, theme, view, row, out);
 }
 
-fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: &mut FooterOut) {
+/// The buttons' row, their size and where the right cluster begins.
+#[derive(Clone, Copy)]
+struct Row {
+    rect: Rect,
+    btn: f32,
+    right_left: f32,
+}
+
+fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Row, out: &mut FooterOut) {
     let has_file_skip = view.file_count > 1;
     let count: u8 = if has_file_skip { 5 } else { 3 };
-    let width = f32::from(count) * BTN + f32::from(count - 1) * BTN_GAP;
-    let cluster = Rect::from_center_size(row.center(), vec2(width, row.height()));
+    let width = f32::from(count) * row.btn + f32::from(count - 1) * BTN_GAP;
+    let mut cluster = Rect::from_center_size(row.rect.center(), vec2(width, row.rect.height()));
+
+    // A phone turning upright passes through frames too narrow for both clusters.
+    let overlap = cluster.right() + BTN_GAP - row.right_left;
+    if view.is_touch && overlap > 0.0 {
+        cluster = cluster.translate(vec2(-overlap, 0.0));
+    }
 
     let mut center = ui.new_child(UiBuilder::new().max_rect(cluster).layout(Layout::left_to_right(Align::Center)));
     center.spacing_mut().item_spacing.x = BTN_GAP;
+    let on = BtnLook { size: Vec2::splat(row.btn), is_enabled: true };
 
     if has_file_skip {
-        let prev = icon_btn(&mut center, theme, ICON_SKIP_PREVIOUS, t!("nav.back").as_ref(), view.file_index > 0);
+        let look = BtnLook { is_enabled: view.file_index > 0, ..on };
+        let prev = icon_btn(&mut center, theme, ICON_SKIP_PREVIOUS, t!("nav.back").as_ref(), look);
         out.is_prev_clicked = prev.clicked();
     }
 
-    let rewind = icon_btn(&mut center, theme, ICON_REPLAY_10, "−10s", true);
+    let rewind = icon_btn(&mut center, theme, ICON_REPLAY_10, "−10s", on);
     if rewind.clicked() {
         out.seek_rel = Some(-SEEK_SECS);
     }
 
     let icon = if view.is_paused { ICON_PLAY_ARROW } else { ICON_PAUSE };
     let hint = if view.is_paused { t!("player.play") } else { t!("player.pause") };
-    let play = icon_btn(&mut center, theme, icon, hint.as_ref(), true);
+    let play = icon_btn(&mut center, theme, icon, hint.as_ref(), on);
     out.is_pause_toggled = play.clicked();
     out.play_id = play.id;
 
-    let forward = icon_btn(&mut center, theme, ICON_FORWARD_10, "+10s", true);
+    let forward = icon_btn(&mut center, theme, ICON_FORWARD_10, "+10s", on);
     if forward.clicked() {
         out.seek_rel = Some(SEEK_SECS);
     }
 
     if has_file_skip {
-        let next = icon_btn(&mut center, theme, ICON_SKIP_NEXT, t!("player.next").as_ref(), view.has_next);
+        let look = BtnLook { is_enabled: view.has_next, ..on };
+        let next = icon_btn(&mut center, theme, ICON_SKIP_NEXT, t!("player.next").as_ref(), look);
         out.is_next_clicked = next.clicked();
     }
 }
 
-fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: &mut FooterOut) {
+/// Returns the left edge of the buttons it drew.
+fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: &mut FooterOut) -> f32 {
+    let side = if view.is_touch { TOUCH_BTN } else { BTN };
+    let on = BtnLook { size: Vec2::splat(side), is_enabled: true };
     let mut right = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
     right.spacing_mut().item_spacing.x = BTN_GAP;
 
@@ -301,33 +346,35 @@ fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: 
         } else {
             (ICON_FULLSCREEN, t!("player.fullscreen"))
         };
-        let fullscreen = icon_btn(&mut right, theme, fullscreen_icon, fullscreen_hint.as_ref(), true);
+        let fullscreen = icon_btn(&mut right, theme, fullscreen_icon, fullscreen_hint.as_ref(), on);
         out.is_fullscreen_clicked = fullscreen.clicked();
     }
 
     if view.has_volume_control {
-        let volume = icon_btn(&mut right, theme, volume_icon(view), t!("player.volume").as_ref(), true);
+        let volume = icon_btn(&mut right, theme, volume_icon(view), t!("player.volume").as_ref(), on);
         out.is_volume_clicked = volume.clicked();
         out.is_volume_hovered = volume.hovered();
         out.volume_rect = volume.rect;
     }
 
-    let settings = icon_btn(&mut right, theme, ICON_SETTINGS, t!("nav.settings").as_ref(), true);
+    let settings = icon_btn(&mut right, theme, ICON_SETTINGS, t!("nav.settings").as_ref(), on);
     out.is_settings_clicked = settings.clicked();
     out.settings_rect = settings.rect;
 
     let playlist = if view.file_count > 1 {
-        Some(icon_btn(&mut right, theme, ICON_PLAYLIST_PLAY, t!("player.playlist").as_ref(), true))
+        Some(icon_btn(&mut right, theme, ICON_PLAYLIST_PLAY, t!("player.playlist").as_ref(), on))
     } else {
         None
     };
 
     let Some(playlist) = playlist else {
-        return;
+        return right.min_rect().left();
     };
 
     out.is_playlist_clicked = playlist.clicked();
     out.playlist_rect = playlist.rect;
+
+    right.min_rect().left()
 }
 
 fn volume_icon(view: &FooterView) -> MaterialIcon {
@@ -342,7 +389,15 @@ fn volume_icon(view: &FooterView) -> MaterialIcon {
     ICON_VOLUME_UP
 }
 
-fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, is_enabled: bool) -> Response {
+/// A footer button's size and whether it takes clicks.
+#[derive(Clone, Copy)]
+struct BtnLook {
+    size: Vec2,
+    is_enabled: bool,
+}
+
+fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: BtnLook) -> Response {
+    let BtnLook { size, is_enabled } = look;
     let response = ui
         .scope(|ui| {
             let hover = theme.chrome_btn_hover;
@@ -359,7 +414,7 @@ fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, is_enabl
                 egui::Button::new(icon.rich_text().size(theme.text_cta_icon).color(theme.title))
                     .stroke(Stroke::NONE)
                     .corner_radius(8)
-                    .min_size(Vec2::splat(BTN)),
+                    .min_size(size),
             )
         })
         .inner;
@@ -369,6 +424,76 @@ fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, is_enabl
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, is_response_enabled, hint));
 
     crate::widgets::button::pointing(response).on_hover_text(hint)
+}
+
+/// In hand the player's popups hang as a sheet down the right of the screen,
+/// as tall as it is clear of the system bars and the cutout; the caller
+/// scrolls what does not fit.
+pub(super) fn side_sheet(
+    ctx: &egui::Context,
+    theme: &Theme,
+    placement: flyout::Placement,
+    content: impl FnOnce(&mut Ui, &Theme),
+) -> flyout::FlyoutOut {
+    let flyout::Placement { id, anchor, width } = placement;
+    let safe = (ctx.content_rect() - crate::platform::edge_inset(ctx)).shrink(SHEET_GAP);
+    let frame_w = 2.0 * (f32::from(flyout::PAD) + SHEET_STROKE);
+    let outer_w = (width + frame_w).min(safe.width());
+    let inner = vec2(outer_w - frame_w, safe.height() - frame_w);
+
+    let response = Area::new(Id::new(id))
+        .order(Order::Foreground)
+        .fixed_pos(pos2(safe.right() - outer_w, safe.top()))
+        .constrain(false)
+        .show(ctx, |ui| {
+            focus::trap(ui);
+            Frame::new()
+                .fill(theme.panel_elevated)
+                .stroke(Stroke::new(SHEET_STROKE, theme.window_edge))
+                .corner_radius(theme.rounding(theme.radius_dialog))
+                .inner_margin(Margin::same(flyout::PAD))
+                .show(ui, |ui| {
+                    ui.set_min_size(inner);
+                    ui.set_max_size(inner);
+                    content(ui, theme);
+                });
+        })
+        .response;
+
+    let rect = response.rect;
+    let dismissed = flyout::pressed_outside(ctx, rect, anchor);
+
+    flyout::FlyoutOut { rect, dismissed }
+}
+
+/// The seconds a run of double taps has sought, over the side it sought from.
+pub(super) fn seek_run(ui: &Ui, theme: &Theme, video: Rect, run: SeekRun, now: f64) {
+    let since = now - run.at;
+    let alpha = theme::fraction((SEEK_RUN_SECS + SEEK_RUN_FADE - since) / SEEK_RUN_FADE);
+    if alpha <= 0.0 {
+        return;
+    }
+
+    ui.ctx().request_repaint();
+    let inset = video.width() * SEEK_RUN_INSET;
+    let (x, icon) = match run.third {
+        Third::Left => (video.left() + inset, ICON_REPLAY_10),
+        Third::Middle | Third::Right => (video.right() - inset, ICON_FORWARD_10),
+    };
+
+    let painter = ui.painter();
+    let center = pos2(x, video.center().y);
+    painter.circle_filled(center, SEEK_RUN_RADIUS, theme.badge_bg.gamma_multiply(alpha));
+
+    let icon_font = FontId::new(theme.text_cta_icon, icon.font_family());
+    let label_y = center.y + SEEK_RUN_RADIUS * 0.45;
+    let icon_pos = pos2(x, center.y - SEEK_RUN_RADIUS * 0.15);
+    let color = theme.title.gamma_multiply(alpha);
+    painter.text(icon_pos, Align2::CENTER_CENTER, icon.codepoint, icon_font, color);
+
+    let secs = format!("{:+}s", run.secs.round());
+    let label = secs.replace('-', "−");
+    painter.text(pos2(x, label_y), Align2::CENTER_CENTER, label, theme.ui_font(theme.text_small), color);
 }
 
 /// Bottom scrim: transparent at the top edge, dark at the bottom.

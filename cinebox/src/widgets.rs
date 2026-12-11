@@ -3,6 +3,7 @@ pub(crate) mod button;
 pub(crate) mod chips;
 pub(crate) mod chrome;
 pub(crate) mod combo;
+pub(crate) mod compact_nav;
 pub(crate) mod drawer;
 pub(crate) mod field;
 pub(crate) mod flyout;
@@ -83,10 +84,20 @@ fn in_remaining<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
 fn body_slot(ui: &mut Ui, id: egui::Id, pane_w: f32) -> egui::Rect {
     let width = PAGE_COPY_MAX_W.min(pane_w);
     let last = ui.ctx().data(|data| data.get_temp::<Vec2>(id));
-    let size = last.unwrap_or(vec2(width, PAGE_BODY_FALLBACK_H));
+    let size = fit_slot(ui.ctx(), last.unwrap_or(vec2(width, PAGE_BODY_FALLBACK_H)), width);
     let (slot, _) = ui.allocate_exact_size(size, Sense::hover());
 
     slot
+}
+
+/// On a phone a body measured wider than the pane would widen the next
+/// frame's slot past the screen, and its text would wrap off both edges.
+fn fit_slot(ctx: &egui::Context, size: Vec2, width: f32) -> Vec2 {
+    if crate::platform::compact(ctx).is_none() {
+        return size;
+    }
+
+    vec2(size.x.min(width), size.y)
 }
 
 fn remember_body_size(ui: &Ui, id: egui::Id) {

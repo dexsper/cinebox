@@ -15,7 +15,7 @@ use crate::services::Services;
 use crate::services::jobs::JobError;
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
-use crate::widgets::poster::{self, TileLook};
+use crate::widgets::poster::{self, GridFit, TileLook};
 use crate::widgets::{self, scroll};
 
 /// Infinite poster grid over one TMDB list.
@@ -197,6 +197,10 @@ pub(super) fn tile_grid<'a>(
     theme: &Theme,
     items: impl IntoIterator<Item = &'a CatalogItem>,
 ) -> Option<NavAction> {
+    if let Some(fit) = poster::grid_fit(ui.ctx(), theme, ui.available_width()) {
+        return fitted_grid(ui, svc, theme, items, fit);
+    }
+
     let scale = poster::card_scale(ui.available_width());
     let posters = svc.posters();
     let mut action = None;
@@ -209,6 +213,36 @@ pub(super) fn tile_grid<'a>(
             if let Some(nav) = poster::catalog_tile(ui, theme, item, posters, look) {
                 action = Some(nav);
             }
+        }
+    });
+
+    action
+}
+
+/// A phone's grid: rows of exactly `fit.columns` tiles that end flush with
+/// the width, laid out row by row so rounding never wraps a tile early.
+pub(super) fn fitted_grid<'a>(
+    ui: &mut Ui,
+    svc: &Services,
+    theme: &Theme,
+    items: impl IntoIterator<Item = &'a CatalogItem>,
+    fit: GridFit,
+) -> Option<NavAction> {
+    let posters = svc.posters();
+    let mut items = items.into_iter().peekable();
+    let mut action = None;
+
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(fit.gap, fit.row_gap);
+        while items.peek().is_some() {
+            ui.horizontal(|ui| {
+                for item in items.by_ref().take(usize::from(fit.columns)) {
+                    let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale: fit.scale };
+                    if let Some(nav) = poster::catalog_tile(ui, theme, item, posters, look) {
+                        action = Some(nav);
+                    }
+                }
+            });
         }
     });
 

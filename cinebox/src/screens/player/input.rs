@@ -1,5 +1,7 @@
 //! Keyboard shortcuts, escape handling, and OS fullscreen bookkeeping.
 
+use std::time::Duration;
+
 use cinebox_player::SEEK_SECS;
 use egui::{Id, Key, Response, Ui, Vec2, ViewportCommand};
 
@@ -95,6 +97,11 @@ impl PlayerScreen {
     }
 
     pub(super) fn update_activity(&mut self, ui: &Ui, now: f64) {
+        if platform::profile(ui.ctx()).is_handheld() {
+            self.update_touch_activity(ui, now);
+            return;
+        }
+
         let has_interacted = ui.input(|i| {
             i.pointer.delta() != Vec2::ZERO
                 || i.pointer.any_down()
@@ -105,6 +112,43 @@ impl PlayerScreen {
         if has_interacted {
             self.activity.poke(now);
         }
+    }
+
+    /// On touch a finger resting on the video says nothing: a tap shows or
+    /// hides the controls. A touch keeps them up only while they show.
+    fn update_touch_activity(&mut self, ui: &Ui, now: f64) {
+        let is_shown = self.activity.visual_t(now) > 0.0;
+        let has_touched = ui.input(|i| i.pointer.any_down() || i.events.iter().any(is_activity_key));
+        if is_shown && has_touched {
+            self.activity.poke(now);
+        }
+    }
+
+    /// A tap on the video this frame, or a single tap's wait running out.
+    /// `tap_x` is where the tap landed as a share of the video's width.
+    /// Returns the seek a double tap asks for.
+    pub(super) fn video_tap(&mut self, ctx: &egui::Context, now: f64, tap_x: Option<f32>) -> Option<f64> {
+        let action = self.taps.take(now, tap_x);
+        if let Some(wait) = self.taps.wait_left(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
+
+        match action? {
+            TapAction::Controls => {
+                self.toggle_controls(now);
+                None
+            }
+            TapAction::Seek(secs) => Some(secs),
+        }
+    }
+
+    fn toggle_controls(&mut self, now: f64) {
+        if self.activity.visual_t(now) > 0.0 {
+            self.activity.hide();
+            return;
+        }
+
+        self.activity.poke(now);
     }
 
     pub(super) fn set_fullscreen(&mut self, ctx: &egui::Context, is_on: bool) {
@@ -166,6 +210,111 @@ fn is_activity_key(event: &egui::Event) -> bool {
 /// The video surface; on TV it is the D-pad's resting place.
 pub(super) fn video_id() -> Id {
     Id::new("player-video")
+}
+
+/// Seconds a second tap may follow the first and still make a double tap.
+const DOUBLE_TAP_SECS: f64 = 0.3;
+/// Seconds after a seek by double tap in which each further tap on that side seeks again.
+pub(super) const SEEK_RUN_SECS: f64 = 0.7;
+
+/// Where on the video a tap landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Third {
+    Left,
+    Middle,
+    Right,
+}
+
+impl Third {
+    fn of(x_share: f32) -> Self {
+        if x_share < 1.0 / 3.0 {
+            return Self::Left;
+        }
+
+        if x_share > 2.0 / 3.0 {
+            return Self::Right;
+        }
+
+        Self::Middle
+    }
+
+    /// The seek a double tap here asks for; none in the middle.
+    fn seek(self) -> Option<f64> {
+        match self {
+            Self::Left => Some(-SEEK_SECS),
+            Self::Middle => None,
+            Self::Right => Some(SEEK_SECS),
+        }
+    }
+}
+
+/// The run of seeks by double tap on one side, for the indicator.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SeekRun {
+    pub at: f64,
+    pub third: Third,
+    /// Signed sum of the run's seeks.
+    pub secs: f64,
+}
+
+/// What the taps on the video settled on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TapAction {
+    Controls,
+    Seek(f64),
+}
+
+/// Taps on a touch screen's video. A tap on a side waits out
+/// [`DOUBLE_TAP_SECS`] before it counts as a single tap, so that a double tap
+/// there seeks without flashing the controls first.
+#[derive(Debug, Default)]
+pub(super) struct Taps {
+    /// A tap on a side still waiting to know whether a second follows.
+    pending: Option<(f64, Third)>,
+    pub run: Option<SeekRun>,
+}
+
+impl Taps {
+    fn take(&mut self, now: f64, tap_x: Option<f32>) -> Option<TapAction> {
+        let Some(x_share) = tap_x else { return self.expire(now) };
+
+        let third = Third::of(x_share);
+        let Some(secs) = third.seek() else {
+            self.pending = None;
+            return Some(TapAction::Controls);
+        };
+
+        let is_run = self.run.is_some_and(|run| run.third == third && now - run.at <= SEEK_RUN_SECS);
+        let is_double = self.pending.is_some_and(|(at, first)| first == third && now - at <= DOUBLE_TAP_SECS);
+        if is_run || is_double {
+            let before = self.run.filter(|_| is_run).map_or(0.0, |run| run.secs);
+            self.pending = None;
+            self.run = Some(SeekRun { at: now, third, secs: before + secs });
+            return Some(TapAction::Seek(secs));
+        }
+
+        // A tap elsewhere settles the one before it as a single tap.
+        let settled = self.pending.replace((now, third));
+
+        settled.map(|_| TapAction::Controls)
+    }
+
+    fn expire(&mut self, now: f64) -> Option<TapAction> {
+        let (at, _) = self.pending?;
+        if now - at <= DOUBLE_TAP_SECS {
+            return None;
+        }
+
+        self.pending = None;
+        Some(TapAction::Controls)
+    }
+
+    /// Seconds until the waiting tap counts as a single tap.
+    fn wait_left(&self, now: f64) -> Option<f64> {
+        let (at, _) = self.pending?;
+
+        Some((DOUBLE_TAP_SECS - (now - at)).max(0.0))
+    }
 }
 
 #[cfg(test)]

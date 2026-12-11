@@ -8,6 +8,7 @@ use rust_i18n::t;
 
 use super::gate;
 use crate::app::nav::NavAction;
+use crate::platform;
 use crate::screens::paged::{GridView, PagedGrid};
 use crate::services::Services;
 use crate::services::jobs;
@@ -194,7 +195,11 @@ impl super::LiveTmdb for DiscoverScreen {
     }
 }
 
+/// The filters button sits at the title's right end; on a phone, where the
+/// title takes the width, it leads the chip strip instead.
 fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: &mut Overlay, theme: &Theme) {
+    let is_compact = platform::compact(ui.ctx()).is_some();
+
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(
@@ -206,9 +211,13 @@ fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: 
                 .color(theme.muted),
         );
 
+        if is_compact {
+            return;
+        }
+
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let count = filters.drawer_count();
-            if filters_button(ui, theme, drawer.is_open(), count) {
+            if filters_button(ui, theme, drawer.is_open(), count, FILTERS_BTN_W) {
                 drawer.toggle(ui.input(|i| i.time));
             }
         });
@@ -218,6 +227,14 @@ fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: 
     scroll::horizontal(ui, ("discover-strip", section.as_key()), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            if is_compact {
+                if filters_button(ui, theme, drawer.is_open(), filters.drawer_count(), button::CHIP_MIN_W) {
+                    drawer.toggle(ui.input(|i| i.time));
+                }
+
+                ui.separator();
+            }
+
             if section.kinds().len() > 1 {
                 kind_chips(ui, theme, section, &mut filters.kind);
                 ui.separator();
@@ -291,11 +308,11 @@ fn removable_chip(ui: &mut Ui, theme: &Theme, label: &str) -> bool {
     button::icon_label(ui, theme, ICON_CLOSE, label, opts)
 }
 
-fn filters_button(ui: &mut Ui, theme: &Theme, open: bool, count: usize) -> bool {
+fn filters_button(ui: &mut Ui, theme: &Theme, open: bool, count: usize, min_w: f32) -> bool {
     let title = t!("discover.filters");
     let label = if count > 0 { format!("{title} ({count})") } else { title.into_owned() };
 
-    let size = vec2(FILTERS_BTN_W, combo::HEIGHT);
+    let size = vec2(min_w, combo::HEIGHT);
     let pad_y = button::icon_label_pad_y(ui, theme, ICON_FILTER_LIST, combo::HEIGHT);
     let opts = Opts::secondary(size).selected(open || count > 0).pad_y(pad_y);
 

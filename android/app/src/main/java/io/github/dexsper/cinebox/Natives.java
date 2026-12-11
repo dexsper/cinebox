@@ -25,6 +25,9 @@ final class Natives {
     /** The video player has something new to show. */
     static native void onPlayerChanged();
 
-    /** Physical pixels of the window covered by system bars or a display cutout, per edge. */
-    static native void onInsetsChanged(int left, int top, int right, int bottom);
+    /**
+     * Physical pixels of the window covered by system bars or a display cutout, per edge, and by the
+     * on-screen keyboard at the bottom.
+     */
+    static native void onInsetsChanged(int left, int top, int right, int bottom, int keyboard);
 }

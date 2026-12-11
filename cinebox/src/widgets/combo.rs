@@ -5,10 +5,16 @@ use egui::{Color32, ComboBox, CursorIcon, Margin, RichText, Stroke, TextStyle, U
 
 use super::button::{self, PAD_X, PAD_Y};
 
+use crate::platform;
 use crate::theme::Theme;
 use crate::widgets::focus;
 
 pub(crate) const HEIGHT: f32 = button::CONTROL_H;
+const MENU_MARGIN: i8 = 8;
+/// An option row on a phone: a full tap target.
+const TOUCH_ROW_H: f32 = 44.0;
+/// The open list keeps this far from the screen's edges.
+const SCREEN_GAP: f32 = 8.0;
 
 /// What a dropdown offers and how each option reads.
 pub(crate) struct Choices<'a, T, L> {
@@ -16,9 +22,21 @@ pub(crate) struct Choices<'a, T, L> {
     pub label: L,
 }
 
+/// The closed box: its state's id and its height.
+#[derive(Clone, Copy)]
+pub(crate) struct Closed<'a> {
+    pub id: &'a str,
+    pub height: f32,
+}
+
 pub(crate) fn apply_visuals(ui: &mut Ui, theme: &Theme) {
-    ui.spacing_mut().interact_size.y = HEIGHT;
-    ui.spacing_mut().button_padding = vec2(PAD_X, pad_y(ui));
+    apply_sized_visuals(ui, theme, HEIGHT);
+}
+
+/// [`apply_visuals`] for a closed box `height` tall.
+fn apply_sized_visuals(ui: &mut Ui, theme: &Theme, height: f32) {
+    ui.spacing_mut().interact_size.y = height;
+    ui.spacing_mut().button_padding = vec2(PAD_X, pad_y(ui, height));
     ui.style_mut().interaction.selectable_labels = false;
 
     let radius = theme.rounding(theme.radius_card);
@@ -44,14 +62,17 @@ pub(crate) fn apply_visuals(ui: &mut Ui, theme: &Theme) {
     widgets.open.corner_radius = radius;
 }
 
-/// Vertical padding that keeps the closed combo exactly [`HEIGHT`] tall:
-/// `max(text row, arrow icon) + 2 * PAD_Y` would overshoot it.
-fn pad_y(ui: &Ui) -> f32 {
+/// Vertical padding that keeps the closed combo exactly `height` tall:
+/// `max(text row, arrow icon) + 2 * PAD_Y` would overshoot [`HEIGHT`]. A taller
+/// box splits its extra height between both pads, since egui adds the rest
+/// below the text.
+fn pad_y(ui: &Ui, height: f32) -> f32 {
     let text_font = TextStyle::Button.resolve(ui.style());
     let text_h = ui.ctx().fonts_mut(|f| f.row_height(&text_font));
     let content_h = text_h.max(ui.spacing().icon_width);
+    let max_pad = PAD_Y + (height - HEIGHT) / 2.0;
 
-    ((HEIGHT - content_h) / 2.0).clamp(0.0, PAD_Y)
+    ((height - content_h) / 2.0).clamp(0.0, max_pad)
 }
 
 /// The closed combo's width for the longest of `labels`, so it fits every choice and keeps its size on a new one.
@@ -87,8 +108,32 @@ pub(crate) fn popup_style(theme: &Theme) -> StyleModifier {
         style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
         style.spacing.item_spacing.y = 4.0;
         style.spacing.button_padding = vec2(PAD_X, PAD_Y);
-        style.spacing.menu_margin = Margin::symmetric(8, 8);
+        style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     })
+}
+
+/// On a phone the options are tap-sized and the list fits the screen above
+/// or below the box, scrolling when there are more; elsewhere as styled.
+pub(crate) fn fit_popup(ui: &Ui, theme: &Theme, combo: ComboBox) -> ComboBox {
+    let ctx = ui.ctx();
+    if platform::compact(ctx).is_none() {
+        return combo.popup_style(popup_style(theme));
+    }
+
+    let edge = platform::edge_inset(ctx);
+    let covered = platform::keyboard_inset(ctx).max(edge.bottomf());
+    let usable_h = ctx.content_rect().height() - edge.topf() - covered;
+    let menu_margin = f32::from(MENU_MARGIN) * 2.0;
+    let room = (usable_h - HEIGHT) / 2.0 - menu_margin - SCREEN_GAP;
+    let height = ui.spacing().combo_height.min(room).max(TOUCH_ROW_H);
+
+    let base = popup_style(theme);
+    let style = StyleModifier::new(move |style| {
+        base.apply(style);
+        style.spacing.interact_size.y = TOUCH_ROW_H;
+    });
+
+    combo.popup_style(style).height(height)
 }
 
 pub(crate) fn show<T: Copy + PartialEq + std::fmt::Display>(
@@ -108,30 +153,39 @@ pub(crate) fn show_with<T: Copy + PartialEq>(
     value: &mut T,
     choices: Choices<'_, T, impl Fn(T) -> String>,
 ) -> bool {
+    show_sized(ui, theme, Closed { id, height: HEIGHT }, value, choices)
+}
+
+/// [`show_with`] for a closed box of another height, as beside tap-sized buttons.
+pub(crate) fn show_sized<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    theme: &Theme,
+    closed: Closed<'_>,
+    value: &mut T,
+    choices: Choices<'_, T, impl Fn(T) -> String>,
+) -> bool {
+    let Closed { id, height } = closed;
     let Choices { options, label } = choices;
     let mut changed = false;
     let width = ui.available_width();
     let selected = RichText::new(label(*value)).color(theme.label);
 
     ui.scope(|ui| {
-        apply_visuals(ui, theme);
-        let combo = ComboBox::from_id_salt(id)
-            .width(width)
-            .selected_text(selected)
-            .popup_style(popup_style(theme))
-            .show_ui(ui, |ui| {
-                focus::trap(ui);
-                let opening = focus::focused_layer(ui.ctx()) != Some(ui.layer_id());
-                for opt in options {
-                    let current = *value == *opt;
-                    let clicked = ui.selectable_value(value, *opt, label(*opt));
-                    focus::track(&clicked);
-                    if opening && current {
-                        focus::enter_popup(&clicked);
-                    }
-                    changed |= clicked.changed();
+        apply_sized_visuals(ui, theme, height);
+        let unstyled = ComboBox::from_id_salt(id).width(width).selected_text(selected);
+        let combo = fit_popup(ui, theme, unstyled).show_ui(ui, |ui| {
+            focus::trap(ui);
+            let opening = focus::focused_layer(ui.ctx()) != Some(ui.layer_id());
+            for opt in options {
+                let current = *value == *opt;
+                let clicked = ui.selectable_value(value, *opt, label(*opt));
+                focus::track(&clicked);
+                if opening && current {
+                    focus::enter_popup(&clicked);
                 }
-            });
+                changed |= clicked.changed();
+            }
+        });
         button::pointing(combo.response);
     });
 

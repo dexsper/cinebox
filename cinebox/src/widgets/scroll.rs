@@ -9,6 +9,8 @@ use egui::{
     ScrollArea, Shape, Ui, UiKind, Vec2, Vec2b, pos2, vec2,
 };
 
+use crate::platform;
+
 const FRICTION: f32 = 4.2;
 const MIN_SPEED: f32 = 22.0;
 const WHEEL_GAIN: f32 = 10.0;
@@ -26,6 +28,10 @@ const BOTTOM_FADE_BANDS: u8 = 12;
 pub(crate) const SCROLL_GUTTER: i8 = 10;
 
 const EDGE_EPS: f32 = 0.5;
+/// How far a finger on a shelf travels before its drag picks an axis.
+const AXIS_SLOP: f32 = 8.0;
+/// egui's id suffix of the drag-to-scroll area inside a `ScrollArea`.
+const DRAG_AREA: &str = "area";
 
 #[derive(Clone, Copy, Debug)]
 struct Coast {
@@ -44,6 +50,17 @@ struct Coast {
     max_offset: Vec2,
     /// How tall the area came out last frame.
     height: f32,
+    /// The egui `ScrollArea` this coast drives.
+    area: Id,
+    shelf_drag: ShelfDrag,
+}
+
+/// Whether the finger dragging a shelf has picked an axis yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShelfDrag {
+    Undecided,
+    /// The finger moved sideways, so the drag is the shelf's own.
+    Sideways,
 }
 
 impl Default for Coast {
@@ -59,6 +76,8 @@ impl Default for Coast {
             dragging: false,
             max_offset: Vec2::splat(f32::INFINITY),
             height: 0.0,
+            area: Id::NULL,
+            shelf_drag: ShelfDrag::Undecided,
         }
     }
 }
@@ -134,8 +153,8 @@ fn gutter_margin(enabled: Vec2b) -> Margin {
     }
 }
 
-fn source() -> ScrollSource {
-    ScrollSource { scroll_bar: true, drag: DragScroll::Always, mouse_wheel: false }
+fn source(drag: DragScroll) -> ScrollSource {
+    ScrollSource { scroll_bar: true, drag, mouse_wheel: false }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -323,11 +342,14 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
         coast.clamp_edges(enabled);
     }
 
+    let is_touch_shelf = !enabled[1] && platform::profile(ui.ctx()).is_handheld();
+    let drag = if is_touch_shelf { shelf_drag(ui.ctx(), &mut coast) } else { DragScroll::Always };
+
     let origin = ui.cursor().min;
     let mut area = ScrollArea::new(enabled)
         .id_salt(salt)
         .auto_shrink(auto_shrink)
-        .scroll_source(source())
+        .scroll_source(source(drag))
         .scroll_bar_visibility(bar_visibility(ui, enabled, origin, coast.height))
         .content_margin(gutter_margin(enabled));
 
@@ -383,6 +405,7 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     }
 
     coast.dragging = dragging;
+    coast.area = output.id;
     coast.rect = hit;
     coast.view = output.inner_rect;
     coast.vertical = enabled[1];
@@ -529,8 +552,48 @@ fn hit_rect(inner: Rect, content: Vec2, enabled: Vec2b) -> Rect {
     Rect::from_min_size(inner.min, size)
 }
 
+/// A finger never moves straight, and egui gives the drag to the shelf under
+/// it on touch-down. So the shelf holds still until the finger has gone
+/// [`AXIS_SLOP`], keeps a mostly sideways drag, and hands the rest to the page
+/// around it. [`DragScroll::Never`] while the shelf must not move.
+fn shelf_drag(ctx: &Context, coast: &mut Coast) -> DragScroll {
+    if !ctx.is_being_dragged(coast.area.with(DRAG_AREA)) {
+        coast.shelf_drag = ShelfDrag::Undecided;
+        return DragScroll::Always;
+    }
+
+    if coast.shelf_drag == ShelfDrag::Sideways {
+        return DragScroll::Always;
+    }
+
+    let travel = ctx.input(|i| Some(i.pointer.latest_pos()? - i.pointer.press_origin()?));
+    let Some(travel) = travel.filter(|travel| travel.length() >= AXIS_SLOP) else { return DragScroll::Never };
+
+    if travel.x.abs() >= travel.y.abs() {
+        coast.shelf_drag = ShelfDrag::Sideways;
+        return DragScroll::Always;
+    }
+
+    hand_drag_to_page(ctx);
+
+    DragScroll::Never
+}
+
+/// Moves the current drag to the innermost page around the area being built,
+/// or ends it when no page there can scroll.
+fn hand_drag_to_page(ctx: &Context) {
+    let areas = enclosing(ctx);
+    let page = innermost_page(ctx, &areas).map(|page| coast_of(ctx, page));
+    let Some(page) = page.filter(|page| page.max_offset.y > EDGE_EPS) else {
+        ctx.stop_dragging();
+        return;
+    };
+
+    ctx.set_dragged_id(page.area.with(DRAG_AREA));
+}
+
 fn is_scroll_dragging(ui: &Ui, scroll_id: Id) -> bool {
-    ui.ctx().is_being_dragged(scroll_id.with("area"))
+    ui.ctx().is_being_dragged(scroll_id.with(DRAG_AREA))
         || ui.ctx().is_being_dragged(scroll_id.with(0_usize))
         || ui.ctx().is_being_dragged(scroll_id.with(1_usize))
 }

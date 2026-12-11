@@ -1,11 +1,14 @@
 //! Non-blocking toasts. Colors come from [`crate::theme::Theme`].
 
-use egui::{Align2, Area, Color32, Frame, Id, Order, RichText, Sense, Vec2};
+use egui::{Align2, Area, Color32, Frame, Id, Order, RichText, Sense, Vec2, vec2};
 
 use crate::theme::{self, Theme};
 
 const HOLD_SECS: f64 = 4.0;
 const FADE_SECS: f64 = 0.4;
+/// Distance from the screen's edges, beyond what the system covers.
+const EDGE_GAP: f32 = 16.0;
+const MAX_W: f32 = 360.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToastKind {
@@ -67,14 +70,14 @@ impl Toasts {
             return;
         }
 
-        let edge = crate::platform::edge_inset(ctx);
-        let gap = Vec2::splat(16.0) + edge.right_bottom();
+        let gap = offset(ctx);
+        let max_w = max_width(ctx);
         Area::new(Id::new("cinebox-toasts"))
             .anchor(Align2::RIGHT_BOTTOM, -gap)
             .order(Order::Foreground)
             .interactable(true)
             .show(ctx, |ui| {
-                ui.set_max_width(360.0);
+                ui.set_max_width(max_w);
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let mut dismiss = None;
                 for toast in self.items.iter().rev() {
@@ -111,6 +114,32 @@ impl Toasts {
             ctx.request_repaint();
         }
     }
+}
+
+/// From the bottom-right corner; on a phone also above the bottom bar and the keyboard.
+fn offset(ctx: &egui::Context) -> Vec2 {
+    let edge = crate::platform::edge_inset(ctx);
+    let gap = Vec2::splat(EDGE_GAP) + edge.right_bottom();
+    if crate::platform::compact(ctx).is_none() {
+        return gap;
+    }
+
+    let bar = crate::widgets::compact_nav::bottom_cover(ctx);
+    let covered = bar.max(crate::platform::keyboard_inset(ctx)).max(edge.bottomf());
+
+    vec2(gap.x, EDGE_GAP + covered)
+}
+
+/// A phone's toasts stay inside the screen's width.
+fn max_width(ctx: &egui::Context) -> f32 {
+    if crate::platform::compact(ctx).is_none() {
+        return MAX_W;
+    }
+
+    let edge = crate::platform::edge_inset(ctx);
+    let room = ctx.content_rect().width() - edge.leftf() - edge.rightf() - EDGE_GAP * 2.0;
+
+    MAX_W.min(room)
 }
 
 fn kind_color(kind: ToastKind, theme: &Theme) -> Color32 {

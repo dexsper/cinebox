@@ -1,12 +1,13 @@
 //! Trailer picker modal on the media card.
 
 use cinebox_core::Trailer;
-use egui::{Frame, Id, Modal, RichText, Vec2};
+use egui::{Frame, Id, Margin, Modal, RichText, Vec2};
 use egui_async::Bind;
 use rust_i18n::t;
 use tracing::warn;
 
 use crate::i18n::errors::UserError;
+use crate::platform::{self, Compact};
 use crate::screens::play::{PlayRequest, PlaySource, WatchCard};
 use crate::services::Services;
 use crate::services::jobs::{self, JobError};
@@ -129,8 +130,10 @@ impl TrailersModal {
             ctx.request_repaint();
         }
 
-        let screen = ctx.content_rect().size();
-        let size = trailers_modal_size(screen);
+        let compact = platform::compact(ctx);
+        let frame_margin = modal_margin(ctx, compact);
+        let size = modal_size(ctx, compact, frame_margin);
+        let radius = if compact.is_some() { 0.0 } else { theme.radius_dialog };
         let (pick, retry, should_close) = {
             let mut pick = None;
             let mut retry = false;
@@ -144,8 +147,8 @@ impl TrailersModal {
                 .backdrop_color(theme.overlay)
                 .frame(
                     Frame::new()
-                        .inner_margin(egui::Margin::same(20))
-                        .corner_radius(theme.rounding(theme.radius_dialog))
+                        .inner_margin(frame_margin)
+                        .corner_radius(theme.rounding(radius))
                         .fill(theme.panel_elevated),
                 )
                 .show(ctx, |ui| {
@@ -161,7 +164,8 @@ impl TrailersModal {
                     match phase {
                         TrailersPhase::List => {
                             if let Some(card) = card {
-                                let list = TrailerList { poster_path: card.poster_path.as_deref(), items, picked };
+                                let poster_path = card.poster_path.as_deref();
+                                let list = TrailerList { poster_path, items, picked, compact };
                                 pick = trailer_list(ui, &list, svc, theme);
                             }
                         }
@@ -254,11 +258,12 @@ struct TrailerList<'a> {
     items: &'a [Trailer],
     /// The trailer picked before, which gets the focus back.
     picked: Option<usize>,
+    compact: Option<Compact>,
 }
 
 /// The index of the trailer picked this frame.
 fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme: &Theme) -> Option<usize> {
-    let &TrailerList { poster_path, items, picked } = list;
+    let &TrailerList { poster_path, items, picked, compact } = list;
 
     if items.is_empty() {
         ui.label(RichText::new(t!("common.failed").as_ref()).color(theme.muted));
@@ -277,7 +282,7 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
             let shown = Frame::new().fill(bg).corner_radius(6).inner_margin(12.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
-                    poster::rounded_image(ui, Vec2::new(theme.still_w, theme.still_h), theme, || {
+                    poster::rounded_image(ui, still_size(theme, compact), theme, || {
                         svc.images.poster_path(poster_path, svc.settings.tmdb.poster_size)
                     });
 
@@ -302,6 +307,39 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
 
     pick
 }
+
+/// On a phone the list fills the screen; its content keeps clear of the system bars and the cutout.
+fn modal_margin(ctx: &egui::Context, compact: Option<Compact>) -> Margin {
+    if compact.is_none() {
+        return Margin::same(20);
+    }
+
+    platform::edge_inset(ctx) + COMPACT_PAD
+}
+
+fn modal_size(ctx: &egui::Context, compact: Option<Compact>, margin: Margin) -> Vec2 {
+    let screen = ctx.content_rect().size();
+    if compact.is_none() {
+        return trailers_modal_size(screen);
+    }
+
+    screen - margin.sum()
+}
+
+/// The trailer's picture; a phone leaves the name beside it room.
+fn still_size(theme: &Theme, compact: Option<Compact>) -> Vec2 {
+    let still = Vec2::new(theme.still_w, theme.still_h);
+    if compact.is_some() {
+        return still * COMPACT_STILL_SCALE;
+    }
+
+    still
+}
+
+/// Around the full-screen list on a phone.
+const COMPACT_PAD: i8 = 16;
+/// The share of the still a phone shows, as the player's playlist does.
+const COMPACT_STILL_SCALE: f32 = 0.66;
 
 const TRAILERS_MODAL_MIN_W: f32 = 720.0;
 const TRAILERS_MODAL_MIN_H: f32 = 480.0;

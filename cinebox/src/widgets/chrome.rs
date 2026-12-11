@@ -11,11 +11,18 @@ use rust_i18n::t;
 
 use crate::app::nav::{NavAction, Screen};
 use crate::theme::Theme;
-use crate::widgets::search::{self, SearchBar};
+use crate::widgets::search::{self, SearchBar, SquareButton};
 use crate::widgets::{button, focus};
 
 const RESIZE_GRIP: f32 = 6.0;
 const SEARCH_INSET: f32 = 8.0;
+/// Phone title bar height below the status bar: room for tap-sized buttons.
+const COMPACT_BAR_H: f32 = 52.0;
+/// Height of the search field, and the side of the square buttons beside it.
+const COMPACT_SEARCH_H: f32 = 40.0;
+const SETTINGS_ID: &str = "cinebox-header-settings";
+/// Side padding of a phone's pages, which the search field lines up with.
+pub(crate) const COMPACT_PAD: f32 = 12.0;
 
 /// What the title bar shows around the search field this frame.
 #[derive(Debug, Clone, Copy)]
@@ -41,6 +48,10 @@ enum ChromeLook {
 }
 
 pub(crate) fn header(ui: &mut Ui, theme: &Theme, header: Header, search: &mut SearchBar) -> Option<NavAction> {
+    if crate::platform::compact(ui.ctx()).is_some() {
+        return compact_header(ui, theme, header.is_settings_open, search);
+    }
+
     let Header { screen, is_settings_open: settings_open, back_x } = header;
     let mut action = None;
     let profile = crate::platform::profile(ui.ctx());
@@ -90,7 +101,43 @@ pub(crate) fn header(ui: &mut Ui, theme: &Theme, header: Header, search: &mut Se
 /// Height of the bar [`header`] draws; the rail and drawers start below it.
 #[must_use]
 pub(crate) fn bar_height(ctx: &egui::Context, theme: &Theme) -> f32 {
-    theme.title_bar_h + crate::platform::edge_inset(ctx).topf()
+    let bar_h = if crate::platform::compact(ctx).is_some() { COMPACT_BAR_H } else { theme.title_bar_h };
+    bar_h + crate::platform::edge_inset(ctx).topf()
+}
+
+/// A phone's title bar: the system has Back, so the search field runs from
+/// the page's left padding to the settings button. Created in the same order
+/// as [`header`]: settings, then the field and its microphone.
+fn compact_header(ui: &mut Ui, theme: &Theme, is_settings_open: bool, search: &mut SearchBar) -> Option<NavAction> {
+    let ctx = ui.ctx().clone();
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), bar_height(&ctx, theme)), Sense::hover());
+    let edge = crate::platform::edge_inset(&ctx);
+    let controls = bar - Margin { left: edge.left, right: edge.right, top: edge.top, bottom: 0 };
+
+    ui.painter().rect_filled(bar, 0.0, theme.chrome_bg);
+    ui.painter().hline(bar.x_range(), bar.bottom() - 1.0, egui::Stroke::new(1.0, theme.window_edge));
+
+    let field_top = controls.center().y - COMPACT_SEARCH_H * 0.5;
+    let side = Vec2::splat(COMPACT_SEARCH_H);
+    let settings_min = pos2(controls.right() - COMPACT_PAD - side.x, field_top);
+    let settings_rect = Rect::from_min_size(settings_min, side);
+    let hint = t!("nav.settings");
+    let id = Id::new(SETTINGS_ID);
+    let square = SquareButton { id, icon: ICON_SETTINGS, hint: hint.as_ref(), is_lit: is_settings_open };
+    let settings = search::square_button(ui, theme, settings_rect, square);
+
+    let mut action = settings.clicked().then_some(NavAction::OpenSettings);
+
+    let field_min = pos2(controls.left() + COMPACT_PAD, field_top);
+    let field_max = pos2(settings_rect.left() - search::MIC_GAP, field_top + COMPACT_SEARCH_H);
+    if let Some(nav) = search.show(ui, theme, Rect::from_min_max(field_min, field_max)) {
+        action = Some(nav);
+    }
+
+    let [field, mic] = search::stop_ids();
+    focus::group(&ctx, vec![field, mic, settings.id], field);
+
+    action
 }
 
 /// Back button at the leading edge, or centered on `center_x` when a rail sits below.

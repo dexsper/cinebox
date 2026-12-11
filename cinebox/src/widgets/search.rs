@@ -6,6 +6,7 @@ use egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Key, LayerId, Layout, Margin, Order, Rect, Sense, Stroke,
     StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
+use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_MIC, ICON_SCHEDULE, ICON_SEARCH};
 use rust_i18n::t;
 
@@ -22,12 +23,53 @@ const HISTORY_PAD_BOTTOM: f32 = 8.0;
 const HISTORY_GAP: f32 = 2.0;
 const ROW_PAD_X: f32 = 6.0;
 const ROW_ICON_GAP: f32 = 8.0;
-const MIC_GAP: f32 = 6.0;
+/// Between the field and the square buttons beside it.
+pub(crate) const MIC_GAP: f32 = 6.0;
 const LISTEN_PULSE_SECS: f64 = 1.6;
+/// A history row on a phone: a full tap target.
+const TOUCH_ROW_H: f32 = 44.0;
+/// The open history keeps this far above the keyboard or the screen's bottom.
+const HISTORY_FLOOR_GAP: f32 = 8.0;
 
 const EDIT_ID: &str = "cinebox-header-search";
 const MIC_ID: &str = "cinebox-search-voice";
 const FIELD_LAYER_ID: &str = "cinebox-header-search-layer";
+
+/// Row height and type sizes of the field and its history.
+#[derive(Clone, Copy)]
+struct Sizes {
+    row_h: f32,
+    field_font: f32,
+    row_font: f32,
+}
+
+impl Sizes {
+    /// A phone gets tap-sized rows and larger type; elsewhere the theme's.
+    fn of(ctx: &egui::Context, theme: &Theme) -> Self {
+        if platform::compact(ctx).is_none() {
+            return Self { row_h: theme.search_h, field_font: theme.text_search, row_font: theme.text_body };
+        }
+
+        Self { row_h: TOUCH_ROW_H, field_font: theme.text_label, row_font: theme.text_label }
+    }
+}
+
+/// A square button beside the field, drawn like the microphone.
+#[derive(Clone, Copy)]
+pub(crate) struct SquareButton<'a> {
+    pub id: Id,
+    pub icon: MaterialIcon,
+    pub hint: &'a str,
+    /// Stays highlighted, as while the page it opens is shown.
+    pub is_lit: bool,
+}
+
+/// Fill and glyph color of a square button beside the field.
+#[derive(Clone, Copy)]
+struct SquareColors {
+    fill: Color32,
+    icon: Color32,
+}
 
 #[derive(Default)]
 pub(crate) struct SearchBar {
@@ -189,8 +231,10 @@ impl SearchBar {
         field: Rect,
         picked: &mut Option<String>,
     ) -> Option<NavAction> {
-        let history = self.history.clone();
-        let body_h = history_body_h(history.len(), theme.search_h);
+        let sizes = Sizes::of(ui.ctx(), theme);
+        let shown = shown_rows(ui.ctx(), field, sizes.row_h, self.history.len());
+        let history: Vec<String> = self.history.iter().take(shown).cloned().collect();
+        let body_h = history_body_h(history.len(), sizes.row_h);
         let size = vec2(field.width(), field.height() + body_h);
         let (combined, _) = ui.allocate_exact_size(size, Sense::hover());
 
@@ -215,7 +259,7 @@ impl SearchBar {
             ui.set_width(rows.width());
             ui.spacing_mut().item_spacing.y = HISTORY_GAP;
             for query in &history {
-                if history_row(ui, theme, query) {
+                if history_row(ui, theme, query, sizes) {
                     *picked = Some(query.clone());
                 }
             }
@@ -264,13 +308,14 @@ impl SearchBar {
         }
 
         let mut submitted = None;
+        let field_font = Sizes::of(ui.ctx(), theme).field_font;
         ui.scope_builder(UiBuilder::new().max_rect(edit_rect).layout(Layout::left_to_right(Align::Center)), |ui| {
             ui.spacing_mut().interact_size.y = rect.height();
             let hint = if self.listening { t!("search.listening") } else { t!("search.placeholder") };
             let mut edit = ui.add(
                 TextEdit::singleline(&mut self.query)
                     .id(Id::new(EDIT_ID))
-                    .font(theme.ui_font(theme.text_search))
+                    .font(theme.ui_font(field_font))
                     .interactive(gate.interactive)
                     .desired_width(f32::INFINITY)
                     .vertical_align(Align::Center)
@@ -346,6 +391,20 @@ fn history_body_h(count: usize, row_h: f32) -> f32 {
     rows + gaps + HISTORY_PAD + HISTORY_PAD_BOTTOM
 }
 
+/// How many of `count` history rows fit under `field`. On a phone the list
+/// ends above the keyboard, so every row shown can be tapped; elsewhere all fit.
+fn shown_rows(ctx: &egui::Context, field: Rect, row_h: f32, count: usize) -> usize {
+    if platform::compact(ctx).is_none() {
+        return count;
+    }
+
+    let covered = platform::keyboard_inset(ctx).max(platform::edge_inset(ctx).bottomf());
+    let floor = ctx.content_rect().bottom() - covered - HISTORY_FLOOR_GAP;
+    let room = floor - field.bottom();
+
+    (1..=count).take_while(|rows| history_body_h(*rows, row_h) <= room).count()
+}
+
 /// Clickable only with a pointer; a remote reaches the bar as a whole.
 fn search_icon(ui: &mut Ui, theme: &Theme, rect: Rect, directional: bool) -> bool {
     paint_search_icon(ui, theme, rect);
@@ -393,38 +452,53 @@ fn mic_button(ui: &mut Ui, theme: &Theme, rect: Rect, listening: bool) -> bool {
     let info = || WidgetInfo::selected(WidgetType::Button, true, listening, hint.as_ref());
     response.widget_info(info);
 
-    let (fill, icon_color) = mic_colors(ui, theme, &response, listening);
-
-    let radius = theme.rounding(theme.radius_card);
-    let edge = Stroke::new(1.0, theme.window_edge);
-    ui.painter().rect(rect, radius, fill, edge, StrokeKind::Inside);
-
-    let font = FontId::new(theme.text_icon, ICON_MIC.font_family());
-    let glyph = ICON_MIC.codepoint;
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, font, icon_color);
+    let colors = mic_colors(ui, theme, &response, listening);
+    paint_square(ui, theme, rect, ICON_MIC, colors);
 
     response.on_hover_text(hint.as_ref()).clicked()
 }
 
+#[must_use]
+pub(crate) fn square_button(ui: &mut Ui, theme: &Theme, rect: Rect, square: SquareButton<'_>) -> egui::Response {
+    let response = button::click_rect(ui, square.id, rect);
+    let enabled = response.enabled();
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, square.hint));
+
+    let is_lit = square.is_lit || focus::lit(&response);
+    let fill = if is_lit { theme.widget_hover } else { theme.input_bg };
+    paint_square(ui, theme, rect, square.icon, SquareColors { fill, icon: theme.muted_bright });
+
+    response.on_hover_text(square.hint)
+}
+
+fn paint_square(ui: &Ui, theme: &Theme, rect: Rect, icon: MaterialIcon, colors: SquareColors) {
+    let radius = theme.rounding(theme.radius_card);
+    let edge = Stroke::new(1.0, theme.window_edge);
+    ui.painter().rect(rect, radius, colors.fill, edge, StrokeKind::Inside);
+
+    let font = FontId::new(theme.text_icon, icon.font_family());
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon.codepoint, font, colors.icon);
+}
+
 /// While listening the button glows in the accent color, breathing so it
 /// reads as live.
-fn mic_colors(ui: &Ui, theme: &Theme, response: &egui::Response, listening: bool) -> (Color32, Color32) {
+fn mic_colors(ui: &Ui, theme: &Theme, response: &egui::Response, listening: bool) -> SquareColors {
     if listening {
         let phase = ui.input(|i| i.time) * std::f64::consts::TAU / LISTEN_PULSE_SECS;
         let breath = 0.75 + 0.25 * theme::narrow(phase.cos());
         ui.ctx().request_repaint();
-        return (theme.btn_primary_bg.gamma_multiply(breath), theme.btn_primary_fg);
+        return SquareColors { fill: theme.btn_primary_bg.gamma_multiply(breath), icon: theme.btn_primary_fg };
     }
 
     if focus::lit(response) {
-        return (theme.widget_hover, theme.muted_bright);
+        return SquareColors { fill: theme.widget_hover, icon: theme.muted_bright };
     }
 
-    (theme.input_bg, theme.muted_bright)
+    SquareColors { fill: theme.input_bg, icon: theme.muted_bright }
 }
 
-fn history_row(ui: &mut Ui, theme: &Theme, query: &str) -> bool {
-    let size = vec2(ui.available_width(), theme.search_h);
+fn history_row(ui: &mut Ui, theme: &Theme, query: &str, sizes: Sizes) -> bool {
+    let size = vec2(ui.available_width(), sizes.row_h);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.id().with(query);
     let response = pointing(ui.interact(rect, id, Sense::click()));
@@ -433,7 +507,7 @@ fn history_row(ui: &mut Ui, theme: &Theme, query: &str) -> bool {
 
     let icon_font = FontId::new(theme.text_icon, ICON_SCHEDULE.font_family());
     let icon = ui.painter().layout_no_wrap(ICON_SCHEDULE.codepoint.to_owned(), icon_font, theme.muted);
-    let text = ui.painter().layout_no_wrap(query.to_owned(), theme.ui_font(theme.text_body), theme.title);
+    let text = ui.painter().layout_no_wrap(query.to_owned(), theme.ui_font(sizes.row_font), theme.title);
 
     let center_y = rect.center().y;
     let icon_pos = pos2(rect.left() + ROW_PAD_X, center_y - icon.mesh_bounds.center().y);

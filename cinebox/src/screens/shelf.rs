@@ -49,16 +49,16 @@ pub(crate) fn shelf(ui: &mut Ui, shelf: &Shelf<'_>, svc: &Services, theme: &Them
 }
 
 fn tile_row(ui: &mut Ui, id: ShelfId, items: &[CatalogItem], svc: &Services, theme: &Theme) -> Option<NavAction> {
-    let scale = poster::card_scale(ui.available_width());
+    let fit = poster::shelf_fit(ui.ctx(), theme, ui.available_width());
     let posters = svc.posters();
     let mut action = None;
 
     scroll::horizontal(ui, ("shelf", id.as_key()), |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.spacing_mut().item_spacing.x = fit.gap;
 
             for item in items {
-                let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale };
+                let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale: fit.scale };
                 if let Some(nav) = poster::catalog_tile(ui, theme, item, posters, look) {
                     action = Some(nav);
                 }

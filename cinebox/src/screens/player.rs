@@ -203,6 +203,8 @@ pub(crate) struct PlayerScreen {
     skip_save_job: Bind<(), JobError>,
     video_cb: Option<VideoCallback>,
     session: session::MediaSession,
+    /// Taps on the video on a touch screen.
+    taps: input::Taps,
 }
 
 impl Default for PlayerScreen {
@@ -227,6 +229,7 @@ impl Default for PlayerScreen {
             skip_save_job: Bind::new(true),
             video_cb: None,
             session: session::MediaSession::default(),
+            taps: input::Taps::default(),
         }
     }
 }
@@ -531,10 +534,19 @@ impl PlayerScreen {
         }
 
         let is_video_clicked = view.error.is_none() && !was_popup_open && response.clicked();
-        let click = if is_video_clicked { self.video_click(&ctx, &response, rect) } else { VideoClick::default() };
+        let is_touch = crate::platform::profile(&ctx).is_handheld();
+        let click = match (is_touch, is_video_clicked) {
+            (true, _) => self.touch_click(&ctx, &response, rect, is_video_clicked),
+            (false, true) => self.video_click(&ctx, &response, rect),
+            (false, false) => VideoClick::default(),
+        };
 
         if was_popup_open {
             self.activity.poke(now);
+        }
+
+        if let Some(run) = self.taps.run {
+            overlay::seek_run(ui, theme, rect, run, now);
         }
 
         let alpha = self.activity.visual_t(now);
@@ -552,7 +564,9 @@ impl PlayerScreen {
         self.popups(&ctx, svc, theme, &footer);
         self.tick_skip(svc, &ctx, &view, now);
 
-        let banner = skip_overlay::show(&self.skip_state, &ctx, theme, rect, footer.seek_rect);
+        // On touch the banner keeps clear of the whole footer, whose buttons a finger aims at.
+        let floor = if is_touch { footer.rect } else { footer.seek_rect };
+        let banner = skip_overlay::show(&self.skip_state, &ctx, theme, rect, floor);
         self.answer_skip_banner(svc, &ctx, &view, &banner);
         self.apply_footer(svc, &ctx, &footer, &click);
 
@@ -578,6 +592,17 @@ impl PlayerScreen {
         }
     }
 
+    /// On touch: a tap toggles the controls once a double tap is ruled out,
+    /// and a double tap on a side seeks.
+    fn touch_click(&mut self, ctx: &egui::Context, response: &egui::Response, rect: Rect, is_tap: bool) -> VideoClick {
+        let now = ctx.input(|i| i.time);
+        let pos = response.interact_pointer_pos().filter(|_| is_tap);
+        let tap_x = pos.map(|pos| ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
+        let seek_by = self.video_tap(ctx, now, tap_x);
+
+        VideoClick { seek_by, ..VideoClick::default() }
+    }
+
     fn footer_view(&self, view: &PlayingView, svc: &Services, ctx: &egui::Context) -> FooterView {
         let profile = crate::platform::profile(ctx);
 
@@ -587,7 +612,9 @@ impl PlayerScreen {
             is_paused: view.is_paused,
             is_muted: view.is_muted,
             volume: view.volume,
-            has_volume_control: svc.player_features().volume,
+            // In hand the device's own keys set the volume.
+            has_volume_control: svc.player_features().volume && !profile.is_handheld(),
+            is_touch: profile.is_handheld(),
             file_count: view.file_count,
             file_index: view.file_index,
             has_next: view.has_next,
@@ -704,10 +731,19 @@ impl PlayerScreen {
         };
 
         let mut out = settings_popup::Out::default();
-        let placement = flyout::Placement { id: "player-settings-flyout", anchor, width: 280.0 };
-        let fly = flyout::show(ctx, theme, placement, |ui, theme| {
-            out = settings_popup::paint(ui, theme, &view);
-        });
+        let fly = if crate::platform::profile(ctx).is_handheld() {
+            let sheet = flyout::Placement { id: "player-settings-sheet", anchor, width: SETTINGS_SHEET_W };
+            overlay::side_sheet(ctx, theme, sheet, |ui, theme| {
+                crate::widgets::scroll::vertical(ui, "player-settings-sheet-scroll", |ui| {
+                    out = settings_popup::paint(ui, theme, &view);
+                });
+            })
+        } else {
+            let placement = flyout::Placement { id: "player-settings-flyout", anchor, width: 280.0 };
+            flyout::show(ctx, theme, placement, |ui, theme| {
+                out = settings_popup::paint(ui, theme, &view);
+            })
+        };
 
         if let Some(next) = out.page {
             self.turn_settings_page(page, next);
@@ -781,10 +817,17 @@ impl PlayerScreen {
             };
             let playlist = playlist_popup::Playlist { files: state.files(), current: state.file_index() };
 
-            let placement = flyout::Placement { id: "player-playlist-flyout", anchor, width: 380.0 };
-            let fly = flyout::show(ctx, theme, placement, |ui, theme| {
-                jump = playlist_popup::paint(ui, theme, svc, playlist, &mut scroll_to_current);
-            });
+            let fly = if crate::platform::profile(ctx).is_handheld() {
+                let sheet = flyout::Placement { id: "player-playlist-sheet", anchor, width: PLAYLIST_SHEET_W };
+                overlay::side_sheet(ctx, theme, sheet, |ui, theme| {
+                    jump = playlist_popup::paint(ui, theme, svc, playlist, &mut scroll_to_current);
+                })
+            } else {
+                let placement = flyout::Placement { id: "player-playlist-flyout", anchor, width: 380.0 };
+                flyout::show(ctx, theme, placement, |ui, theme| {
+                    jump = playlist_popup::paint(ui, theme, svc, playlist, &mut scroll_to_current);
+                })
+            };
 
             fly.dismissed
         };
@@ -865,6 +908,9 @@ const RESUME_PRELOAD_MIN_SECS: f64 = 60.0;
 const STREAM_STALL: Duration = Duration::from_secs(20);
 /// How often the shown chrome repaints to keep its clock moving.
 const CHROME_TICK: Duration = Duration::from_millis(120);
+/// Content widths of the settings and playlist sheets in hand.
+const SETTINGS_SHEET_W: f32 = 320.0;
+const PLAYLIST_SHEET_W: f32 = 380.0;
 
 /// The player can report `duration == 0` while the clock already advances.
 fn http_stream_started(time: f64, duration: f64) -> bool {

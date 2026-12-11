@@ -6,6 +6,7 @@ use egui::{Align, FontId, Label, Layout, RichText, Sense, Ui, UiBuilder, pos2, v
 use egui_material_icons::icons::{ICON_ARROW_BACK, ICON_CHECK, ICON_CHEVRON_RIGHT};
 use rust_i18n::t;
 
+use crate::platform;
 use crate::theme::Theme;
 use crate::widgets::poster::{self, Wrap};
 use crate::widgets::{button, focus};
@@ -14,6 +15,11 @@ const ROW_H: f32 = 36.0;
 const ROW_GAP: f32 = 8.0;
 const VALUE_MIN_W: f32 = 48.0;
 const STEPPER_BTN: f32 = 26.0;
+/// In hand: rows and steppers a finger hits.
+const TOUCH_ROW_H: f32 = 48.0;
+const TOUCH_STEPPER_BTN: f32 = 44.0;
+/// Above and below the stepper buttons inside their row.
+const STEPPER_ROW_PAD: f32 = 4.0;
 
 pub(super) const SPEEDS: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
@@ -282,8 +288,13 @@ fn selected_sub_label(tracks: &[Track]) -> String {
     selected.map_or_else(|| t!("player.subtitles_off").into_owned(), track_label)
 }
 
+/// Taller in hand, where a finger picks the row.
+fn row_height(ui: &Ui) -> f32 {
+    if platform::profile(ui.ctx()).is_handheld() { TOUCH_ROW_H } else { ROW_H }
+}
+
 fn hover_row(ui: &mut Ui, id_salt: &str) -> (egui::Rect, egui::Response) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_height(ui)), Sense::hover());
     let response = button::pointing(ui.interact(rect, ui.id().with(id_salt), Sense::click()));
 
     (rect, response)
@@ -434,15 +445,18 @@ fn radio_row(ui: &mut Ui, theme: &Theme, label: &str, is_selected: bool) -> bool
 /// Label and value with minus and plus buttons. -1.0, 0.0 or 1.0 for the button pressed.
 fn stepper_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> f32 {
     let mut step = 0.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
-    let inner = rect.shrink2(vec2(10.0, 4.0));
+    let is_touch = platform::profile(ui.ctx()).is_handheld();
+    let stepper_btn = if is_touch { TOUCH_STEPPER_BTN } else { STEPPER_BTN };
+    let row_h = if is_touch { stepper_btn + 2.0 * STEPPER_ROW_PAD } else { ROW_H };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+    let inner = rect.shrink2(vec2(10.0, STEPPER_ROW_PAD));
 
     let value_font = theme.ui_font(theme.text_small);
     let value_text = value.to_owned();
     let value_galley = ui.painter().layout_no_wrap(value_text, value_font, theme.muted_bright);
     let value_w = value_galley.size().x;
 
-    let cluster = STEPPER_BTN * 2.0 + 6.0 * 2.0 + value_w;
+    let cluster = stepper_btn * 2.0 + 6.0 * 2.0 + value_w;
     let label_w = (inner.width() - cluster - ROW_GAP).max(1.0);
 
     let mut row = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
@@ -454,7 +468,7 @@ fn stepper_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> f32 {
 
     row.with_layout(Layout::right_to_left(Align::Center), |buttons| {
         buttons.spacing_mut().item_spacing.x = 6.0;
-        let opts = button::Opts::secondary(vec2(STEPPER_BTN, STEPPER_BTN)).pad_y(0.0);
+        let opts = button::Opts::secondary(vec2(stepper_btn, stepper_btn)).pad_y(0.0);
 
         if button::label(buttons, theme, "+", opts) {
             step = 1.0;

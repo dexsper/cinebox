@@ -18,7 +18,8 @@ const EXPANDED_W: f32 = 216.0;
 const ITEM_H: f32 = 44.0;
 const ITEM_GAP: f32 = 4.0;
 const ITEM_INSET: f32 = 8.0;
-const ACCENT_W: f32 = 3.0;
+/// Thickness of the bar that marks the active item.
+pub(crate) const ACCENT_W: f32 = 3.0;
 const EXPAND_SECS: f32 = 0.16;
 /// The title bar's 1px bottom rule spans `bottom - 1.5 ..= bottom - 0.5`. The rail covers it
 /// and starts its own edge at the rule's top, so bar and rail meet in one clean corner.
@@ -34,7 +35,7 @@ const ENTRIES: [RailEntry; 6] = [
     RailEntry::Library,
 ];
 
-fn icon(entry: RailEntry) -> MaterialIcon {
+pub(crate) fn icon(entry: RailEntry) -> MaterialIcon {
     match entry {
         RailEntry::Home => ICON_HOME,
         RailEntry::Section(Section::Movies) => ICON_MOVIE,
@@ -45,7 +46,7 @@ fn icon(entry: RailEntry) -> MaterialIcon {
     }
 }
 
-fn label(entry: RailEntry) -> std::borrow::Cow<'static, str> {
+pub(crate) fn label(entry: RailEntry) -> std::borrow::Cow<'static, str> {
     match entry {
         RailEntry::Home => t!("rail.home"),
         RailEntry::Section(section) => crate::i18n::section_title(section),
@@ -168,7 +169,8 @@ struct Item {
     reveal: f32,
 }
 
-fn item_fill(response: &egui::Response, is_active: bool, theme: &Theme) -> Color32 {
+/// The fill of a menu item: lit under the focus mark, raised while it is the current page.
+pub(crate) fn item_fill(response: &egui::Response, is_active: bool, theme: &Theme) -> Color32 {
     if focus::own_mark(response) {
         return theme.widget_hover;
     }

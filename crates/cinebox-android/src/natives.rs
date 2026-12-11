@@ -120,11 +120,12 @@ pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onInsetsChanged(
     top: jint,
     right: jint,
     bottom: jint,
+    keyboard: jint,
 ) {
     let pixels = |inset: jint| u16::try_from(inset).unwrap_or(0);
     let edges = EdgePixels { left: pixels(left), top: pixels(top), right: pixels(right), bottom: pixels(bottom) };
 
-    events::set_covered(edges);
+    events::set_covered(edges, pixels(keyboard));
 }
 
 fn typed(event: TextInputEvent) -> DeviceEvent {

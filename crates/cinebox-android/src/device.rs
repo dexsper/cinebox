@@ -124,6 +124,10 @@ impl Device for AndroidDevice {
         events::covered()
     }
 
+    fn keyboard_height(&self) -> u16 {
+        events::keyboard()
+    }
+
     fn play_sound(&self, sound: UiSound) {
         let (code, repeat) = sound_code(sound);
         self.call("playUiSound", |env, activity| {

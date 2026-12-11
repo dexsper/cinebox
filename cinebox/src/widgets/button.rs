@@ -167,6 +167,21 @@ fn announce(response: Response, label: &str) -> Response {
     response
 }
 
+/// Width [`icon_label`] takes before it is laid out: both paddings, the icon,
+/// the label, and the gaps between its four atoms (two of them empty fillers).
+#[must_use]
+pub(crate) fn icon_label_width(ui: &Ui, theme: &Theme, icon: MaterialIcon, label: &str, opts: Opts) -> f32 {
+    const GAPS: f32 = 3.0;
+
+    let icon_font = FontId::new(theme.text_icon, icon.font_family());
+    let icon_w = ui.painter().layout_no_wrap(icon.codepoint.to_owned(), icon_font, Color32::WHITE).size().x;
+    let label_font = theme.ui_font(theme.text_body);
+    let label_w = ui.painter().layout_no_wrap(label.to_owned(), label_font, Color32::WHITE).size().x;
+    let content_w = icon_w + label_w + GAPS * opts.gap;
+
+    (content_w + PAD_X * 2.0).max(opts.min_size.x)
+}
+
 pub(crate) fn icon_label(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str, opts: Opts) -> bool {
     icon_label_response(ui, theme, icon, label, opts).clicked()
 }

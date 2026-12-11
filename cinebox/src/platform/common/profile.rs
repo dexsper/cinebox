@@ -92,6 +92,13 @@ impl Profile {
         self.windowing == Windowing::Desktop
     }
 
+    /// A phone or tablet held in hand: touch, full screen. Layouts for small
+    /// screens are only ever chosen here, so the TV and desktop keep theirs.
+    #[must_use]
+    pub fn is_handheld(self) -> bool {
+        self.navigation == Navigation::Pointer && self.windowing == Windowing::System
+    }
+
     /// The OS has a Back of its own (a remote's key, a system bar), so the
     /// app draws none.
     #[must_use]

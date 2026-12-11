@@ -8,6 +8,7 @@ use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_BROKEN_IMAGE, ICON_FAVORITE, ICON_HIDE_IMAGE, ICON_PLAY_ARROW};
 
 use crate::app::nav::NavAction;
+use crate::platform::{self, Compact};
 use crate::services::images::{ImageCache, ImageSlot};
 use crate::theme::Theme;
 use crate::widgets::button::pointing;
@@ -95,6 +96,99 @@ pub(crate) fn card_scale(available_w: f32) -> f32 {
     1.0 + t * (MAX_SCALE - 1.0)
 }
 
+/// How a shelf sizes and spaces its tiles.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShelfFit {
+    pub scale: f32,
+    /// Between neighboring tiles.
+    pub gap: f32,
+}
+
+/// How a grid of tiles fills its width exactly.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GridFit {
+    pub columns: u16,
+    pub scale: f32,
+    /// Between neighboring tiles.
+    pub gap: f32,
+    /// Between rows of tiles.
+    pub row_gap: f32,
+}
+
+/// Tiles across an upright phone's shelf: the cut-off last one shows that the row scrolls.
+const NARROW_SHELF_TILES: f32 = 3.3;
+const NARROW_GRID_COLUMNS: u16 = 3;
+/// Poster height on a phone held sideways: a shelf's title and row fit its
+/// short screen with the next title in view.
+const SHORT_TILE_H: f32 = 150.0;
+/// A phone's tiles shrink to this share of today's size at most.
+const COMPACT_MIN_SCALE: f32 = 0.5;
+const COMPACT_MAX_COLUMNS: u16 = 12;
+/// Tiles on a phone touch: the ring's padding inside each tile already parts them.
+const COMPACT_GAP: f32 = 0.0;
+const COMPACT_ROW_GAP: f32 = 4.0;
+const SHELF_GAP: f32 = 12.0;
+
+/// Scale and spacing of a shelf `available_w` wide, sampled like
+/// [`card_scale`]. On a phone tiles may shrink below today's size.
+#[must_use]
+pub(crate) fn shelf_fit(ctx: &egui::Context, theme: &Theme, available_w: f32) -> ShelfFit {
+    match platform::compact(ctx) {
+        None => ShelfFit { scale: card_scale(available_w), gap: SHELF_GAP },
+        Some(Compact::Narrow) => {
+            let gaps = COMPACT_GAP * NARROW_SHELF_TILES.floor();
+            let well_w = (available_w - gaps) / NARROW_SHELF_TILES;
+            ShelfFit { scale: scale_for_well(theme, well_w), gap: COMPACT_GAP }
+        }
+        Some(Compact::Short) => ShelfFit { scale: short_scale(theme), gap: COMPACT_GAP },
+    }
+}
+
+/// Columns and scale of a phone's grid `available_w` wide: three upright,
+/// as many as fit sideways, each tile stretched so the row ends flush. `None`
+/// elsewhere, where tiles wrap at their [`card_scale`].
+#[must_use]
+pub(crate) fn grid_fit(ctx: &egui::Context, theme: &Theme, available_w: f32) -> Option<GridFit> {
+    let columns = match platform::compact(ctx)? {
+        Compact::Narrow => NARROW_GRID_COLUMNS,
+        Compact::Short => short_columns(theme, available_w),
+    };
+
+    let gaps = COMPACT_GAP * f32::from(columns - 1);
+    let well_w = (available_w - gaps) / f32::from(columns);
+    let scale = scale_for_well(theme, well_w);
+
+    Some(GridFit { columns, scale, gap: COMPACT_GAP, row_gap: COMPACT_ROW_GAP })
+}
+
+fn short_scale(theme: &Theme) -> f32 {
+    SHORT_TILE_H / theme.tile_h
+}
+
+/// As many Short-sized tiles as fit, so stretching only ever grows them.
+fn short_columns(theme: &Theme, available_w: f32) -> u16 {
+    let well_w = theme.tile_w * short_scale(theme) + theme.ring_pad() * 2.0;
+    let fits = |columns: &u16| f32::from(*columns) * well_w + COMPACT_GAP * f32::from(columns - 1) <= available_w;
+
+    (2..=COMPACT_MAX_COLUMNS).take_while(fits).last().unwrap_or(1)
+}
+
+/// The scale at which a tile, ring padding included, is `well_w` wide.
+fn scale_for_well(theme: &Theme, well_w: f32) -> f32 {
+    let poster_w = well_w - theme.ring_pad() * 2.0;
+    (poster_w / theme.tile_w).max(COMPACT_MIN_SCALE)
+}
+
+/// Text and badges on a phone keep today's size while the tile shrinks, so
+/// they stay readable; elsewhere they follow the tile.
+fn detail_scale(ctx: &egui::Context, scale: f32) -> f32 {
+    if platform::compact(ctx).is_none() {
+        return scale;
+    }
+
+    scale.max(1.0)
+}
+
 /// Local state painted over a catalog tile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TileMarks {
@@ -144,10 +238,11 @@ pub(crate) fn catalog_tile(
     look: TileLook,
 ) -> Option<NavAction> {
     let TileLook { marks, scale } = look;
+    let detail = detail_scale(ui.ctx(), scale);
     let pad = theme.ring_pad();
     let tile_w = theme.tile_w * scale;
     let tile_h = theme.tile_h * scale;
-    let well = vec2(tile_w + pad * 2.0, pad * 2.0 + tile_h + caption_h(ui, theme, scale));
+    let well = vec2(tile_w + pad * 2.0, pad * 2.0 + tile_h + caption_h(ui, theme, detail));
 
     let (rect, response) = ui.allocate_exact_size(well, Sense::click());
     let response = pointing(response);
@@ -164,29 +259,29 @@ pub(crate) fn catalog_tile(
     let poster = posters.images.poster(item, posters.size);
 
     paint_poster(ui, poster_rect, poster, theme);
-    paint_marks(ui, poster_rect, marks, theme, scale);
+    paint_marks(ui, poster_rect, marks, theme, detail);
 
     if let Some(vote) = item.vote.filter(|v| *v > 0.0) {
-        vote_badge(ui, poster_rect, vote, theme, scale);
+        vote_badge(ui, poster_rect, vote, theme, detail);
     }
 
     if focus::own_mark(&response) {
         hover_ring(ui, poster_rect, theme);
     }
 
-    let title_pos = pos2(poster_rect.left(), poster_rect.bottom() + CAPTION_GAP * scale);
+    let title_pos = pos2(poster_rect.left(), poster_rect.bottom() + CAPTION_GAP * detail);
 
-    let title = wrap_title(ui, &item.title, theme, tile_w, scale);
+    let title = wrap_title(ui, &item.title, theme, tile_w, detail);
     let title_height = title.size().y;
 
     ui.painter().galley(title_pos, title, theme.title);
     let year = item.year.map_or_else(|| String::from("—"), |year| year.to_string());
 
     ui.painter().text(
-        title_pos + vec2(0.0, title_height + LINE_GAP * scale),
+        title_pos + vec2(0.0, title_height + LINE_GAP * detail),
         Align2::LEFT_TOP,
         year,
-        theme.ui_font(theme.text_caption * scale),
+        theme.ui_font(theme.text_caption * detail),
         theme.muted,
     );
 

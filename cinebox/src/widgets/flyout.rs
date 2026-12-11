@@ -4,10 +4,14 @@
 
 use egui::{Align2, Area, Frame, Id, Margin, Order, Pos2, Rect, Stroke, Ui, pos2};
 
+use crate::platform;
 use crate::theme::Theme;
-use crate::widgets::focus;
+use crate::widgets::{focus, scroll};
 
 const ANCHOR_GAP: f32 = 10.0;
+/// A popup keeps this far from the screen's edges.
+const SCREEN_GAP: f32 = 8.0;
+const FRAME_STROKE: f32 = 1.0;
 
 /// Default padding between the frame edge and the content.
 pub(crate) const PAD: i8 = 10;
@@ -67,12 +71,14 @@ fn show_at(
 ) -> FlyoutOut {
     let Placement { id, anchor, width } = placement;
     let (align, pos) = pin;
+    let bounds = bounds(ctx);
+    let is_compact = platform::compact(ctx).is_some();
 
     let response = Area::new(Id::new(id))
         .order(Order::Foreground)
         .pivot(align)
         .fixed_pos(pos)
-        .constrain_to(ctx.content_rect().shrink(8.0))
+        .constrain_to(bounds)
         .show(ctx, |ui| {
             focus::trap(ui);
             Frame::new()
@@ -81,8 +87,16 @@ fn show_at(
                 .corner_radius(theme.rounding(theme.radius_dialog))
                 .inner_margin(Margin::same(PAD))
                 .show(ui, |ui| {
-                    ui.set_width(width);
-                    content(ui, theme);
+                    if !is_compact {
+                        ui.set_width(width);
+                        content(ui, theme);
+                        return;
+                    }
+
+                    // A phone held sideways can be shorter than the popup, so its content scrolls.
+                    let frame_w = (f32::from(PAD) + FRAME_STROKE) * 2.0;
+                    ui.set_width(width.min(bounds.width() - frame_w));
+                    scroll::vertical_capped(ui, (id, "scroll"), bounds.height() - frame_w, |ui| content(ui, theme));
                 });
         })
         .response;
@@ -91,6 +105,22 @@ fn show_at(
     let dismissed = pressed_outside(ctx, rect, anchor);
 
     FlyoutOut { rect, dismissed }
+}
+
+/// Where a popup may sit: the screen with a margin, and on a phone also clear
+/// of the system bars, the cutout and the keyboard.
+fn bounds(ctx: &egui::Context) -> Rect {
+    let screen = ctx.content_rect();
+    if platform::compact(ctx).is_none() {
+        return screen.shrink(SCREEN_GAP);
+    }
+
+    let edge = platform::edge_inset(ctx);
+    let bottom = platform::keyboard_inset(ctx).max(edge.bottomf());
+    let min = pos2(screen.left() + edge.leftf(), screen.top() + edge.topf());
+    let max = pos2(screen.right() - edge.rightf(), screen.bottom() - bottom);
+
+    Rect::from_min_max(min, max).shrink(SCREEN_GAP)
 }
 
 pub(crate) fn pressed_outside(ctx: &egui::Context, rect: Rect, anchor: Rect) -> bool {

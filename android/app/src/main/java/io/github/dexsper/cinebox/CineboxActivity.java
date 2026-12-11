@@ -187,7 +187,10 @@ public final class CineboxActivity extends NativeActivity {
         getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
             int covering = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
             Insets covered = insets.getInsets(covering);
-            Natives.onInsetsChanged(covered.left, covered.top, covered.right, covered.bottom);
+
+            int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            Natives.onInsetsChanged(covered.left, covered.top, covered.right, covered.bottom, keyboard);
+
             return view.onApplyWindowInsets(insets);
         });
     }

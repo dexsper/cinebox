@@ -1,13 +1,14 @@
 use cinebox_core::{
-    CacheHit, CacheKey, CreditPerson, DETAILS_TTL, KIND_PERSON, PersonDetails, TmdbId, language_key, person_cache_id,
-    tmdb_image_url,
+    CacheHit, CacheKey, CatalogItem, CreditPerson, DETAILS_TTL, KIND_PERSON, PersonDetails, TmdbId, language_key,
+    person_cache_id, tmdb_image_url,
 };
 use egui::{RichText, Ui, Vec2};
 use rust_i18n::t;
 
-use super::gate;
+use super::{gate, paged};
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
+use crate::platform::{self, Compact};
 use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
@@ -19,6 +20,7 @@ const FROM_W: f32 = 100.0;
 const FROM_H: f32 = 150.0;
 const TO_W: f32 = 140.0;
 const TO_H: f32 = 210.0;
+const SKELETON_TILES: usize = 4;
 
 /// Where the page stands this frame: how far the hero has grown, and whether
 /// it jumps back to the top.
@@ -210,15 +212,26 @@ fn ready(ui: &mut Ui, details: &PersonDetails, svc: &Services, theme: &Theme, la
                     .color(theme.title),
             );
 
-            let scale = poster::card_scale(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                for item in &details.credits {
-                    let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale };
-                    if let Some(nav) = poster::catalog_tile(ui, theme, item, svc.posters(), look) {
-                        action = Some(nav);
-                    }
-                }
-            });
+            action = credits(ui, svc, theme, &details.credits);
+        }
+    });
+
+    action
+}
+
+fn credits(ui: &mut Ui, svc: &Services, theme: &Theme, items: &[CatalogItem]) -> Option<NavAction> {
+    if let Some(fit) = poster::grid_fit(ui.ctx(), theme, ui.available_width()) {
+        return paged::fitted_grid(ui, svc, theme, items, fit);
+    }
+
+    let mut action = None;
+    let scale = poster::card_scale(ui.available_width());
+    ui.horizontal_wrapped(|ui| {
+        for item in items {
+            let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale };
+            if let Some(nav) = poster::catalog_tile(ui, theme, item, svc.posters(), look) {
+                action = Some(nav);
+            }
         }
     });
 
@@ -246,10 +259,12 @@ fn loading(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, perso
         skeleton::bar(ui, theme, 100.0, 16.0, pulse);
         ui.add_space(8.0);
 
-        let scale = poster::card_scale(ui.available_width());
+        let fit = poster::grid_fit(ui.ctx(), theme, ui.available_width());
+        let scale = fit.map_or_else(|| poster::card_scale(ui.available_width()), |fit| fit.scale);
+        let count = fit.map_or(SKELETON_TILES, |fit| usize::from(fit.columns));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            for _ in 0..4 {
+            for _ in 0..count {
                 skeleton::poster(ui, theme, Vec2::new(theme.tile_w, theme.tile_h) * scale, pulse);
             }
         });
@@ -260,17 +275,31 @@ fn scroll_page(ui: &mut Ui, id: TmdbId, is_scroll_reset: bool, add: impl FnOnce(
     scroll::page(ui, ("person-page", id), is_scroll_reset, add);
 }
 
+/// Photo beside the name; on an upright phone, photo above the name, both centered.
 fn hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, extra: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        poster::rounded_image(ui, hero.photo, theme, || {
-            let url = tmdb_image_url(hero.profile_path, "w185");
-            svc.images.slot(url.as_deref())
+    if platform::compact(ui.ctx()) == Some(Compact::Narrow) {
+        ui.vertical_centered(|ui| {
+            photo(ui, svc, theme, hero);
+            ui.label(RichText::new(hero.name).font(theme.title_font(hero.name_size)).color(theme.title));
+            extra(ui);
         });
+        return;
+    }
+
+    ui.horizontal(|ui| {
+        photo(ui, svc, theme, hero);
 
         ui.vertical(|ui| {
             ui.label(RichText::new(hero.name).font(theme.title_font(hero.name_size)).color(theme.title));
             extra(ui);
         });
+    });
+}
+
+fn photo(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>) {
+    poster::rounded_image(ui, hero.photo, theme, || {
+        let url = tmdb_image_url(hero.profile_path, "w185");
+        svc.images.slot(url.as_deref())
     });
 }
 

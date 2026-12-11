@@ -24,33 +24,30 @@ pub(crate) fn show_with<T: Copy + PartialEq>(
 
     ui.scope(|ui| {
         combo::apply_visuals(ui, theme);
-        let combo = ComboBox::from_id_salt(id)
-            .width(width)
-            .selected_text(selected_text)
-            .popup_style(combo::popup_style(theme))
-            // Several values: picking one keeps the list open for the next.
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .show_ui(ui, |ui| {
-                focus::trap(ui);
-                let opening = focus::focused_layer(ui.ctx()) != Some(ui.layer_id());
-                let first_on = options.iter().position(|opt| selected.contains(opt));
-                let entry = first_on.unwrap_or(0);
-                for (index, opt) in options.iter().enumerate() {
-                    let on = selected.contains(opt);
-                    let row = ui.selectable_label(on, label(*opt));
-                    focus::track(&row);
-                    if opening && index == entry {
-                        focus::enter_popup(&row);
-                    }
-
-                    if !row.clicked() {
-                        continue;
-                    }
-
-                    chips::toggle(selected, *opt);
-                    changed = true;
+        // Several values: picking one keeps the list open for the next.
+        let closing = PopupCloseBehavior::CloseOnClickOutside;
+        let closed = ComboBox::from_id_salt(id).width(width).selected_text(selected_text).close_behavior(closing);
+        let combo = combo::fit_popup(ui, theme, closed).show_ui(ui, |ui| {
+            focus::trap(ui);
+            let opening = focus::focused_layer(ui.ctx()) != Some(ui.layer_id());
+            let first_on = options.iter().position(|opt| selected.contains(opt));
+            let entry = first_on.unwrap_or(0);
+            for (index, opt) in options.iter().enumerate() {
+                let on = selected.contains(opt);
+                let row = ui.selectable_label(on, label(*opt));
+                focus::track(&row);
+                if opening && index == entry {
+                    focus::enter_popup(&row);
                 }
-            });
+
+                if !row.clicked() {
+                    continue;
+                }
+
+                chips::toggle(selected, *opt);
+                changed = true;
+            }
+        });
         button::pointing(combo.response);
     });
 

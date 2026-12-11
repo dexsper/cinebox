@@ -266,6 +266,7 @@ rail:
   tv: "Серіали"
   anime: "Аніме"
   library: "Мої списки"
+  sections: "Розділи"
 shelf:
   recently_watched: "Нещодавно переглянуті"
   now_playing: "Зараз у кіно"

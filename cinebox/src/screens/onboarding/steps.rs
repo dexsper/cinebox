@@ -13,7 +13,7 @@ use rust_i18n::t;
 
 use super::{OnboardingScreen, Step, card};
 use crate::i18n::errors::UserError;
-use crate::platform::TextPurpose;
+use crate::platform::{self, TextPurpose};
 use crate::screens::gate::{self, TmdbKeyProblem};
 use crate::services::Services;
 use crate::services::discovery::{Discovery, FoundParser, FoundProxy};
@@ -27,6 +27,8 @@ const LANGUAGES: [(UiLanguage, &str); 3] =
     [(UiLanguage::English, "English"), (UiLanguage::Russian, "Русский"), (UiLanguage::Ukrainian, "Українська")];
 
 const LINK_H: f32 = 30.0;
+/// Links a finger hits on a phone.
+const TOUCH_H: f32 = 44.0;
 
 /// Whether the step's service has a value, so "Next" does not read as "Skip".
 pub(super) fn is_set(step: Step, settings: &Settings) -> bool {
@@ -274,12 +276,18 @@ impl OnboardingScreen {
     /// "Found nearby" with a button to search again.
     fn found_header(&mut self, ui: &mut Ui, svc: &Services, theme: &Theme) {
         let mut again = false;
-        ui.horizontal(|ui| {
+        if platform::compact(ui.ctx()).is_some() {
+            // A phone has no room for both on one line.
             section(ui, theme, &t!("wizard.found"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                again = link(ui, theme, ICON_REFRESH, &t!("wizard.search_again"));
+            again = link(ui, theme, ICON_REFRESH, &t!("wizard.search_again"));
+        } else {
+            ui.horizontal(|ui| {
+                section(ui, theme, &t!("wizard.found"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    again = link(ui, theme, ICON_REFRESH, &t!("wizard.search_again"));
+                });
             });
-        });
+        }
 
         if again && !self.discovery.is_pending() {
             self.search_services(svc);
@@ -598,7 +606,8 @@ fn section(ui: &mut Ui, theme: &Theme, text: &str) {
 }
 
 fn link(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str) -> bool {
-    let opts = Opts::secondary(egui::vec2(0.0, LINK_H));
+    let height = if platform::compact(ui.ctx()).is_some() { TOUCH_H } else { LINK_H };
+    let opts = Opts::secondary(egui::vec2(0.0, height));
     button::icon_label(ui, theme, icon, label, opts)
 }
 

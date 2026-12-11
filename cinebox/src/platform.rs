@@ -87,6 +87,10 @@ fn system_inset_id() -> Id {
     Id::new("cinebox-platform-system-inset")
 }
 
+fn keyboard_inset_id() -> Id {
+    Id::new("cinebox-platform-keyboard-inset")
+}
+
 pub(crate) fn install(ctx: &Context, host: Host) {
     host.device.attach(ctx);
     ctx.data_mut(|data| {
@@ -124,7 +128,62 @@ fn take_covered_edges(ctx: &Context) {
         bottom: to_points(covered.bottom),
     };
 
-    ctx.data_mut(|data| data.insert_temp(system_inset_id(), system));
+    let keyboard = KeyboardInset(f32::from(device(ctx).keyboard_height()) / pixels_per_point);
+
+    ctx.data_mut(|data| {
+        data.insert_temp(system_inset_id(), system);
+        data.insert_temp(keyboard_inset_id(), keyboard);
+    });
+}
+
+#[derive(Clone, Copy, Default)]
+struct KeyboardInset(f32);
+
+/// Points the on-screen keyboard covers at the window's bottom; 0 while it is
+/// hidden, off a handheld (the TV lays its keyboard out as before) and on
+/// platforms without one.
+#[must_use]
+pub(crate) fn keyboard_inset(ctx: &Context) -> f32 {
+    if !profile(ctx).is_handheld() {
+        return 0.0;
+    }
+
+    let inset = ctx.data(|data| data.get_temp::<KeyboardInset>(keyboard_inset_id()));
+    inset.unwrap_or_default().0
+}
+
+/// Narrower than this, a handheld lays its screens out in one column.
+const NARROW_W: f32 = 600.0;
+/// Shorter than this, a handheld keeps every point of height for content.
+const SHORT_H: f32 = 480.0;
+
+/// A small handheld screen, which gets layouts of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compact {
+    /// A phone upright: one column, navigation along the bottom.
+    Narrow,
+    /// A phone on its side: little height, navigation along the side.
+    Short,
+}
+
+/// `None` on the TV, the desktop and a large tablet: their layouts stay as
+/// they are. Read each frame, so turning the device lays the screen out anew.
+#[must_use]
+pub(crate) fn compact(ctx: &Context) -> Option<Compact> {
+    if !profile(ctx).is_handheld() {
+        return None;
+    }
+
+    let size = ctx.content_rect().size();
+    if size.x < NARROW_W {
+        return Some(Compact::Narrow);
+    }
+
+    if size.y < SHORT_H {
+        return Some(Compact::Short);
+    }
+
+    None
 }
 
 /// Kept clear of controls along the screen edges: TV overscan, system bars,

@@ -23,6 +23,8 @@ use crate::widgets::button::{self, Opts};
 use crate::widgets::{focus, intro};
 
 const FOOTER_BUTTON: egui::Vec2 = vec2(132.0, 36.0);
+/// Buttons a finger hits on a phone.
+const TOUCH_H: f32 = 44.0;
 /// Header, title, and footer around the scrolling step body.
 const CARD_CHROME_H: f32 = 220.0;
 
@@ -186,10 +188,14 @@ impl OnboardingScreen {
         self.title(ui, svc, theme);
         ui.add_space(20.0);
 
-        egui::ScrollArea::vertical()
-            .max_height(max_body_h)
-            .auto_shrink([false, true])
-            .show(ui, |ui| self.step_body(ui, svc, theme));
+        if card::scrolls_whole(ui.ctx()) {
+            self.step_body(ui, svc, theme);
+        } else {
+            egui::ScrollArea::vertical()
+                .max_height(max_body_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.step_body(ui, svc, theme));
+        }
 
         ui.add_space(24.0);
         let footer = self.footer(ui, svc, theme);
@@ -216,11 +222,23 @@ impl OnboardingScreen {
         let counter = t!("wizard.step_of", number = number, total = total);
 
         let mut later = false;
+        let label = t!("wizard.later");
+        let is_compact = platform::compact(ui.ctx()).is_some();
+        let opts = Opts::secondary(vec2(0.0, if is_compact { TOUCH_H } else { 28.0 }));
+        let counter = RichText::new(counter).size(theme.text_small).color(theme.muted);
+        if is_compact && !header_fits(ui, theme, &counter, &label, opts) {
+            // A long counter and button take a line each, the button at the right.
+            ui.label(counter);
+            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                later = button::icon_label(ui, theme, ICON_CLOSE, &label, opts);
+            });
+
+            return later.then_some(WizardNav::Finish);
+        }
+
         ui.horizontal(|ui| {
-            ui.label(RichText::new(counter).size(theme.text_small).color(theme.muted));
+            ui.label(counter);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = t!("wizard.later");
-                let opts = Opts::secondary(vec2(0.0, 28.0));
                 later = button::icon_label(ui, theme, ICON_CLOSE, &label, opts);
             });
         });
@@ -238,18 +256,25 @@ impl OnboardingScreen {
 
     fn footer(&mut self, ui: &mut Ui, svc: &Services, theme: &Theme) -> Option<WizardNav> {
         let mut nav = None;
+        let is_compact = platform::compact(ui.ctx()).is_some();
+        let size = if is_compact { vec2(FOOTER_BUTTON.x, TOUCH_H) } else { FOOTER_BUTTON };
+        let back_label = (self.step != Step::Language).then(|| t!("wizard.back"));
+        let label = self.next_label(svc);
+        let buttons = FooterButtons { back: back_label.as_deref(), next: &label, size };
+        if is_compact && !footer_fits(ui, theme, &buttons) {
+            return self.stacked_footer(ui, theme, &buttons);
+        }
+
         ui.horizontal(|ui| {
-            if self.step != Step::Language {
-                let back = t!("wizard.back");
-                let opts = Opts::secondary(FOOTER_BUTTON);
-                if button::icon_label(ui, theme, ICON_ARROW_BACK, &back, opts) {
+            if let Some(back) = buttons.back {
+                let opts = Opts::secondary(size);
+                if button::icon_label(ui, theme, ICON_ARROW_BACK, back, opts) {
                     nav = Some(WizardNav::Back);
                 }
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = self.next_label(svc);
-                let opts = Opts::primary(FOOTER_BUTTON);
+                let opts = Opts::primary(size);
                 let next = button::icon_label_response(ui, theme, ICON_ARROW_FORWARD, &label, opts);
                 // Unless the step marked its current choice, OK keeps moving forward.
                 focus::prefer(&next);
@@ -258,6 +283,37 @@ impl OnboardingScreen {
                 }
             });
         });
+
+        nav
+    }
+
+    /// On a phone too narrow for both buttons side by side: each takes the
+    /// full width, Next above Back. Back is still made first, so the focus
+    /// order stays the same.
+    fn stacked_footer(&self, ui: &mut Ui, theme: &Theme, buttons: &FooterButtons<'_>) -> Option<WizardNav> {
+        let width = ui.available_width();
+        let row_h = buttons.size.y;
+        let gap = ui.spacing().item_spacing.y;
+        let rows = if buttons.back.is_some() { 2.0 } else { 1.0 };
+        let (rect, _) = ui.allocate_exact_size(vec2(width, rows * row_h + (rows - 1.0) * gap), egui::Sense::hover());
+        let next_rect = egui::Rect::from_min_size(rect.min, vec2(width, row_h));
+        let full = vec2(width, row_h);
+        let mut nav = None;
+
+        if let Some(back) = buttons.back {
+            let back_rect = next_rect.translate(vec2(0.0, row_h + gap));
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(back_rect));
+            if button::icon_label(&mut row, theme, ICON_ARROW_BACK, back, Opts::secondary(full)) {
+                nav = Some(WizardNav::Back);
+            }
+        }
+
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(next_rect));
+        let next = button::icon_label_response(&mut row, theme, ICON_ARROW_FORWARD, buttons.next, Opts::primary(full));
+        focus::prefer(&next);
+        if next.clicked() {
+            nav = Some(self.forward());
+        }
 
         nav
     }
@@ -303,6 +359,33 @@ impl OnboardingScreen {
         svc.settings.general.onboarded = true;
         svc.persist();
     }
+}
+
+/// The footer's captions and the size of its buttons.
+struct FooterButtons<'a> {
+    /// None on the first step.
+    back: Option<&'a str>,
+    next: &'a str,
+    size: egui::Vec2,
+}
+
+/// Back and Next fit side by side.
+fn footer_fits(ui: &Ui, theme: &Theme, buttons: &FooterButtons<'_>) -> bool {
+    let next = button::icon_label_width(ui, theme, ICON_ARROW_FORWARD, buttons.next, Opts::primary(buttons.size));
+    let Some(back) = buttons.back else { return next <= ui.available_width() };
+
+    let back = button::icon_label_width(ui, theme, ICON_ARROW_BACK, back, Opts::secondary(buttons.size));
+
+    back + ui.spacing().item_spacing.x + next <= ui.available_width()
+}
+
+/// The step counter and "Set up later" fit on one line.
+fn header_fits(ui: &Ui, theme: &Theme, counter: &RichText, later: &str, opts: Opts) -> bool {
+    let counter_font = theme.ui_font(theme.text_small);
+    let counter_w = ui.painter().layout_no_wrap(counter.text().to_owned(), counter_font, theme.muted).size().x;
+    let later_w = button::icon_label_width(ui, theme, ICON_CLOSE, later, opts);
+
+    counter_w + ui.spacing().item_spacing.x + later_w <= ui.available_width()
 }
 
 fn step_copy(step: Step, svc: &Services) -> (Cow<'static, str>, Cow<'static, str>) {

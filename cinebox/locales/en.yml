@@ -266,6 +266,7 @@ rail:
   tv: "Series"
   anime: "Anime"
   library: "My lists"
+  sections: "Sections"
 shelf:
   recently_watched: "Recently watched"
   now_playing: "Now playing"
