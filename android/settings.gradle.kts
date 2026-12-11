@@ -1,6 +1,8 @@
 pluginManagement {
     repositories {
         google()
+        // Google's copy of Maven Central: Central answers 429 to the shared CI runner addresses.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         gradlePluginPortal()
     }
@@ -10,6 +12,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         // The Kotlin half of rustls-platform-verifier ships inside the Rust crate, not on Maven.
         maven {
@@ -32,11 +35,11 @@ fun rustlsPlatformVerifierMaven(): File {
         )
     }.standardOutput.asText.get()
 
-    @Suppress("UNCHECKED_CAST")
-    val packages = (groovy.json.JsonSlurper().parseText(metadata) as Map<String, Any>)["packages"]
-        as List<Map<String, Any>>
-    val manifest = packages.first { it["name"] == "rustls-platform-verifier-android" }["manifest_path"]
-        as String
+    val root = groovy.json.JsonSlurper().parseText(metadata) as Map<*, *>
+    val verifier = (root["packages"] as List<*>)
+        .filterIsInstance<Map<*, *>>()
+        .first { it["name"] == "rustls-platform-verifier-android" }
 
-    return File(File(manifest).parentFile, "maven")
+    val manifest = File(verifier["manifest_path"] as String)
+    return File(manifest.parentFile, "maven")
 }
