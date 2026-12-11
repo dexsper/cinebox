@@ -1,16 +1,17 @@
-![cinebox - A movie theater for your desktop and TV](docs/cinebox.png)
-
 **English** | [Русский](README.ru.md)
 
 [What and why](#what-and-why) | [Features](#features) | [How it works](#how-it-works) | [Install](#install) | [Architecture](#architecture) | [Roadmap](#roadmap) | [Contributing](#contributing) | [Disclaimer](#disclaimer)
 
-![GitHub release](https://img.shields.io/github/v/release/dexsper/cinebox?style=flat-square) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=flat-square&logo=windows&logoColor=white) ![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-fcc624?style=flat-square&logo=linux&logoColor=black) ![Android TV 8.0+](https://img.shields.io/badge/Android_TV-8.0+-3ddc84?style=flat-square&logo=android&logoColor=white) ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95+-dea584?style=flat-square&logo=rust) ![GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)
+![GitHub release](https://img.shields.io/github/v/release/dexsper/cinebox?style=flat-square) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=flat-square&logo=windows&logoColor=white) ![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-fcc624?style=flat-square&logo=linux&logoColor=black) ![Android TV & phones 8.0+](https://img.shields.io/badge/Android_TV_%26_phones-8.0+-3ddc84?style=flat-square&logo=android&logoColor=white) ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95+-dea584?style=flat-square&logo=rust) ![GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)
 
-![Cinebox on Android TV](docs/screen-en.gif)
+<p align="center">
+  <img src="docs/screen-en.png" alt="Cinebox on the desktop" width="78%">
+  <img src="docs/phone-en.png" alt="Cinebox on a phone" width="20%">
+</p>
 
 ## What and why
 
-Cinebox is a native app for Windows, Linux, and Android TV. Movie and series catalog, torrent search, and playback in one window: no browser, no extra player.
+Cinebox is a native app for Windows, Linux, Android TV & phones. Movie and series catalog, torrent search, and playback in one window: no browser, no extra player.
 
 The stack is the same one people already use in **LAMPA MX**: TMDB, Jackett or Prowlarr, TorrServer. LAMPA is a website. It runs in a browser or a WebView, the built-in player handles few codecs and often stutters, so the stream almost always ends up in VLC or MPC-HC. The browser also eats RAM on its own.
 
@@ -36,7 +37,7 @@ If TMDB is blocked by IP too, Cinebox can go through a caching proxy: your own o
 
 - Built-in libmpv: MKV, HEVC, and HDR play without an external player
 - Hardware video decoding on the GPU
-- On Android TV, ExoPlayer: 4K, HDR10, and Dolby Vision on the hardware decoder
+- On Android, ExoPlayer: 4K, HDR10, and Dolby Vision on the hardware decoder
 - Torrent search via Jackett or Prowlarr with quality, HDR, voice, and language filters
 - Streaming through TorrServer with preload and auto-play of the next file
 - Audio and subtitle tracks, subtitle delay, speed, scale, loudness normalization
@@ -57,6 +58,12 @@ If TMDB is blocked by IP too, Cinebox can go through a caching proxy: your own o
 - Remote control: D-pad, media keys, and Back the way Android TV apps work
 - Voice search and typing from the phone remote
 - Edge margin for TVs that crop the picture, set in the first-run wizard
+
+**Android phones**
+
+- Phone layout: sections in a bottom bar, search in the title bar, pages in one column
+- Portrait and landscape; playback turns to landscape
+- Touch player: tap for the controls, double tap on a side to seek
 
 ## How it works
 
@@ -91,7 +98,7 @@ Get a build from **[GitHub Releases](https://github.com/dexsper/cinebox/releases
   - **AppImage** (Debian 12, Ubuntu 24.04, Fedora 37 or newer): `chmod +x` and run. libmpv is inside. For a menu entry and updates, open it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or AppImageLauncher, like any other AppImage.
 
   Outside Flatpak, settings go to `~/.config/cinebox` and the database to `~/.local/share/cinebox`.
-- **Android TV** (Android 8.0+, ARM): install `cinebox-*-android.apk`.
+- **Android TV and phones** (Android 8.0+, ARM): install `cinebox-*-android.apk`. One APK for both; the layout follows the device.
 
 Cinebox does not ship TMDB, a parser, or TorrServer. You run those yourself:
 
@@ -101,7 +108,7 @@ Cinebox does not ship TMDB, a parser, or TorrServer. You run those yourself:
 | [Jackett](https://github.com/Jackett/Jackett) or [Prowlarr](https://github.com/Prowlarr/Prowlarr) | Parser | `http://127.0.0.1:9117` |
 | [TorrServer](https://github.com/YouROK/TorrServer) | TorrServer | `http://127.0.0.1:8090` |
 
-On Android TV, `127.0.0.1` works only for what runs on the TV itself; for a server on another machine, use its LAN address.
+On Android, `127.0.0.1` works only for what runs on the TV or phone itself; for a server on another machine, use its LAN address.
 
 > [!IMPORTANT]
 > TMDB wants the short API key (32 hex characters). A JWT access token will not work here.
@@ -134,7 +141,7 @@ flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --f
   .flatpak-builder/build-dir packaging/flatpak/io.github.dexsper.cinebox.yml
 ```
 
-Android TV APK: JDK 17+, the Android SDK with NDK r28 (`ANDROID_HOME`), the Rust targets `aarch64-linux-android` and `armv7-linux-androideabi`, and `cargo install cargo-ndk --locked`.
+Android APK: JDK 17+, the Android SDK with NDK r28 (`ANDROID_HOME`), the Rust targets `aarch64-linux-android` and `armv7-linux-androideabi`, and `cargo install cargo-ndk --locked`.
 
 ```bash
 ./scripts/android-build.sh debug
@@ -154,11 +161,11 @@ The repo is split into crates. The window and screens live in `cinebox`, the res
 | `cinebox-net` | HTTP: proxy, DoH, retries |
 | `cinebox-indexer` | Jackett and Prowlarr, release-name parse, voices, filters |
 | `cinebox-torrserver` | TorrServer client, file/episode parse |
-| `cinebox-player` | libmpv over OpenGL; ExoPlayer on Android TV |
+| `cinebox-player` | libmpv over OpenGL; ExoPlayer on Android |
 | `cinebox-youtube` | YouTube InnerTube and signature decipher for the player |
 | `cinebox-skip` | Skip-segment data (TheIntroDB; extensible for other sources) |
 | `cinebox-typograf` | Title typography (ru / en-US) |
-| `cinebox-android` | Android TV entry point; the Java side (ExoPlayer, MediaSession, voice input, keyboard) is in `android/` |
+| `cinebox-android` | Android entry point; the Java side (ExoPlayer, MediaSession, voice input, keyboard) is in `android/` |
 | `cinebox-tmdb-proxy` | Self-hostable TMDB caching proxy, a separate binary ([setup](packaging/tmdb-proxy/README.md)) |
 
 ## Roadmap
@@ -170,6 +177,7 @@ The repo is split into crates. The window and screens live in `cinebox`, the res
 - [x] First-run wizard
 - [x] Linux build
 - [x] Android TV app
+- [x] Android phone layout
 - [ ] Playback sync between clients
 
 ## Contributing
