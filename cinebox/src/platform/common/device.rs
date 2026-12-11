@@ -11,6 +11,14 @@ pub trait Device: Send + Sync {
 
     fn keep_screen_on(&self, _on: bool) {}
 
+    fn set_orientation(&self, _orientation: Orientation) {}
+
+    /// Where system bars or a display cutout lie over the window. Changes
+    /// with rotation and with the bars shown.
+    fn covered_edges(&self) -> EdgePixels {
+        EdgePixels::default()
+    }
+
     /// The OS decides whether interface sounds are enabled.
     fn play_sound(&self, _sound: UiSound) {}
 
@@ -58,6 +66,24 @@ pub enum Direction {
     Down,
     Left,
     Right,
+}
+
+/// Which way the OS may turn the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    /// As the user holds the device.
+    Free,
+    /// Either landscape side, for playback.
+    Landscape,
+}
+
+/// Physical pixels taken from each edge of the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EdgePixels {
+    pub left: u16,
+    pub top: u16,
+    pub right: u16,
+    pub bottom: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

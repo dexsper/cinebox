@@ -64,6 +64,19 @@ impl Profile {
         }
     }
 
+    /// A phone or tablet: touch, full screen, held in hand. The OS density
+    /// sets the scale, and there is no overscan to calibrate.
+    #[must_use]
+    pub const fn handheld() -> Self {
+        Self {
+            navigation: Navigation::Pointer,
+            windowing: Windowing::System,
+            viewing: Viewing::Near,
+            overscan: false,
+            layout_width: None,
+        }
+    }
+
     #[must_use]
     pub fn is_directional(self) -> bool {
         self.navigation == Navigation::Directional

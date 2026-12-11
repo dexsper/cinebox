@@ -1,4 +1,4 @@
-//! Android TV entry point. Everything else is the shared `cinebox` app.
+//! Android entry point, for TVs and handhelds. Everything else is the shared `cinebox` app.
 //!
 //! `CineboxActivity` (a `NativeActivity`) loads this library and calls [`android_main`].
 
@@ -38,9 +38,10 @@ fn android_main(app: AndroidApp) {
     cinebox_core::paths::set_android_root(root);
 
     let java = jvm::init(&app);
+    let profile = device::profile(java.as_ref());
     let player = java.as_ref().and_then(ExoPlayer::attach);
     let device = AndroidDevice::new(java);
-    if let Err(error) = run(app, device, player) {
+    if let Err(error) = run(app, profile, device, player) {
         tracing::error!(%error, "running eframe application");
     }
 
@@ -49,11 +50,11 @@ fn android_main(app: AndroidApp) {
     std::process::exit(0);
 }
 
-fn run(app: AndroidApp, device: AndroidDevice, player: Option<ExoPlayer>) -> eframe::Result {
+fn run(app: AndroidApp, profile: Profile, device: AndroidDevice, player: Option<ExoPlayer>) -> eframe::Result {
     let event_loop = EventLoop::<UserEvent>::with_user_event().with_android_app(app).build()?;
 
     let player = player.map(|player| Arc::new(player) as Arc<dyn cinebox_player::Player>);
-    let host = Host { profile: Profile::tv(), device: Arc::new(device), player };
+    let host = Host { profile, device: Arc::new(device), player };
 
     let mut options = cinebox::native_options();
     // The video plays in a layer below the window and shows through where the app

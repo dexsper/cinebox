@@ -1,15 +1,22 @@
 package io.github.dexsper.cinebox;
 
 import android.app.NativeActivity;
+import android.app.UiModeManager;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Insets;
 import android.graphics.PixelFormat;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 /**
  * The app's only activity. The Rust library draws and runs the app; the
@@ -43,6 +50,11 @@ public final class CineboxActivity extends NativeActivity {
         // the app leaves the window clear.
         getWindow().setFormat(PixelFormat.TRANSLUCENT);
         videoPlayer.attachView();
+
+        // Before Android 11 the window is laid out clear of the bars and the cutout.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            watchInsets();
+        }
     }
 
     @Override
@@ -76,6 +88,32 @@ public final class CineboxActivity extends NativeActivity {
                 getWindow().clearFlags(flag);
             }
         });
+    }
+
+    /**
+     * Some TV boxes run phone Android and report a normal UI mode, but they
+     * have no touchscreen, so that counts as a TV too.
+     */
+    public boolean isTelevision() {
+        UiModeManager uiMode = getSystemService(UiModeManager.class);
+        if (uiMode != null && uiMode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true;
+        }
+
+        PackageManager packages = getPackageManager();
+        if (packages.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
+            return true;
+        }
+
+        return !packages.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
+    /** Playback turns the screen to landscape; elsewhere it follows the user's rotation setting. */
+    public void lockLandscape(boolean locked) {
+        int orientation = locked
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_FULL_USER;
+        onUiThread(() -> setRequestedOrientation(orientation));
     }
 
     public void playUiSound(int sound, boolean repeat) {
@@ -140,6 +178,17 @@ public final class CineboxActivity extends NativeActivity {
             }
 
             action.run();
+        });
+    }
+
+    /** From Android 15 the window is drawn edge to edge, under the navigation bar and the display cutout. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private void watchInsets() {
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            int covering = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+            Insets covered = insets.getInsets(covering);
+            Natives.onInsetsChanged(covered.left, covered.top, covered.right, covered.bottom);
+            return view.onApplyWindowInsets(insets);
         });
     }
 

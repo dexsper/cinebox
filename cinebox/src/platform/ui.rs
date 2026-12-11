@@ -5,7 +5,7 @@ pub(crate) mod text_input;
 
 use egui::{Context, Key, RawInput};
 
-use super::{DeviceEvent, Windowing, device, profile};
+use super::{DeviceEvent, Windowing, device, profile, take_covered_edges};
 
 /// Before egui sees the frame's input: the OS Back becomes Escape, which
 /// popups, fields and navigation already handle, and on-screen keyboard edits
@@ -44,6 +44,8 @@ pub(crate) fn begin_frame(ctx: &Context) {
     if let Some(width) = profile(ctx).layout_width {
         fit_layout_width(ctx, width);
     }
+
+    take_covered_edges(ctx);
 }
 
 /// After every widget of the frame is shown.

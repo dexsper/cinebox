@@ -3,7 +3,7 @@
 
 #![expect(unsafe_code, reason = "JNI entry points need `#[unsafe(no_mangle)]`")]
 
-use cinebox::platform::{DeviceEvent, FieldText, MediaCommand, SpeechEvent, TextInputEvent};
+use cinebox::platform::{DeviceEvent, EdgePixels, FieldText, MediaCommand, SpeechEvent, TextInputEvent};
 use cinebox_player::SEEK_SECS;
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JClass, JString};
@@ -109,6 +109,22 @@ pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onPlayerChanged(
     _class: JClass<'_>,
 ) {
     crate::player::wake();
+}
+
+/// In physical pixels.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onInsetsChanged(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+) {
+    let pixels = |inset: jint| u16::try_from(inset).unwrap_or(0);
+    let edges = EdgePixels { left: pixels(left), top: pixels(top), right: pixels(right), bottom: pixels(bottom) };
+
+    events::set_covered(edges);
 }
 
 fn typed(event: TextInputEvent) -> DeviceEvent {

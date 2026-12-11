@@ -23,8 +23,9 @@ use crate::theme;
 
 pub(crate) use common::SessionPublisher;
 pub use common::{
-    Device, DeviceEvent, Direction, FieldText, MediaCommand, MediaSessionState, Navigation, NoDevice, Profile,
-    SpeechEvent, SpeechRequest, TextAction, TextInputEvent, TextInputSpec, TextPurpose, UiSound, Viewing, Windowing,
+    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaCommand, MediaSessionState, Navigation, NoDevice,
+    Orientation, Profile, SpeechEvent, SpeechRequest, TextAction, TextInputEvent, TextInputSpec, TextPurpose, UiSound,
+    Viewing, Windowing,
 };
 pub(crate) use ui::{begin_frame, end_frame, take_input, text_input};
 
@@ -82,6 +83,10 @@ fn overscan_id() -> Id {
     Id::new("cinebox-platform-overscan")
 }
 
+fn system_inset_id() -> Id {
+    Id::new("cinebox-platform-system-inset")
+}
+
 pub(crate) fn install(ctx: &Context, host: Host) {
     host.device.attach(ctx);
     ctx.data_mut(|data| {
@@ -107,16 +112,40 @@ pub(crate) fn set_overscan(ctx: &Context, overscan: Overscan) {
     ctx.data_mut(|data| data.insert_temp(overscan_id(), overscan));
 }
 
-/// Kept clear of controls along the screen edges; backgrounds still reach them.
+/// Once a frame, so that [`edge_inset`] does not ask the device on every call.
+fn take_covered_edges(ctx: &Context) {
+    let covered = device(ctx).covered_edges();
+    let pixels_per_point = ctx.pixels_per_point();
+    let to_points = |pixels: u16| theme::round_i8(f32::from(pixels) / pixels_per_point);
+    let system = Margin {
+        left: to_points(covered.left),
+        right: to_points(covered.right),
+        top: to_points(covered.top),
+        bottom: to_points(covered.bottom),
+    };
+
+    ctx.data_mut(|data| data.insert_temp(system_inset_id(), system));
+}
+
+/// Kept clear of controls along the screen edges: TV overscan, system bars,
+/// a display cutout. Backgrounds still reach them.
 #[must_use]
 pub(crate) fn edge_inset(ctx: &Context) -> Margin {
+    let system = ctx.data(|data| data.get_temp::<Margin>(system_inset_id())).unwrap_or(Margin::ZERO);
     if !profile(ctx).overscan {
-        return Margin::ZERO;
+        return system;
     }
 
     let overscan = ctx.data(|data| data.get_temp::<Overscan>(overscan_id()));
     let share = overscan.unwrap_or_default().fraction();
     let cropped = ctx.content_rect().size() * share;
+    let cropped_x = theme::round_i8(cropped.x);
+    let cropped_y = theme::round_i8(cropped.y);
 
-    Margin::symmetric(theme::round_i8(cropped.x), theme::round_i8(cropped.y))
+    Margin {
+        left: system.left.max(cropped_x),
+        right: system.right.max(cropped_x),
+        top: system.top.max(cropped_y),
+        bottom: system.bottom.max(cropped_y),
+    }
 }

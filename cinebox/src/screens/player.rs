@@ -27,7 +27,7 @@ use self::buffering::{Buffering, PreloadMeter};
 use self::overlay::{Activity, FooterOut, FooterView};
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
-use crate::platform::MediaCommand;
+use crate::platform::{MediaCommand, Orientation};
 use crate::screens::play::{PlayRequest, PlaySource, WatchCard};
 use crate::screens::torrents::TorrentFileRow;
 use crate::services::jobs::{self, JobError};
@@ -246,7 +246,9 @@ impl PlayerScreen {
         self.sub_scale = 1.0;
         self.sub_delay = 0.0;
         self.activity.poke(ctx.input(|i| i.time));
-        crate::platform::device(ctx).keep_screen_on(true);
+        let device = crate::platform::device(ctx);
+        device.keep_screen_on(true);
+        device.set_orientation(Orientation::Landscape);
 
         self.begin_load(
             svc,
@@ -272,7 +274,9 @@ impl PlayerScreen {
         }
 
         self.set_fullscreen(ctx, false);
-        crate::platform::device(ctx).keep_screen_on(false);
+        let device = crate::platform::device(ctx);
+        device.keep_screen_on(false);
+        device.set_orientation(Orientation::Free);
         self.session.clear(ctx);
 
         played

@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use cinebox::platform::{
-    Device, DeviceEvent, Direction, FieldText, MediaSessionState, SpeechRequest, TextAction, TextInputSpec,
-    TextPurpose, UiSound,
+    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaSessionState, Orientation, Profile, SpeechRequest,
+    TextAction, TextInputSpec, TextPurpose, UiSound,
 };
 use eframe::egui;
 use jni::objects::{JByteArray, JObject, JValue};
@@ -112,6 +112,18 @@ impl Device for AndroidDevice {
         });
     }
 
+    fn set_orientation(&self, orientation: Orientation) {
+        let is_landscape = orientation == Orientation::Landscape;
+        self.call("lockLandscape", |env, activity| {
+            let args = [JValue::Bool(is_landscape)];
+            env.call_method(activity, jni_str!("lockLandscape"), jni_sig!("(Z)V"), &args)?.v()
+        });
+    }
+
+    fn covered_edges(&self) -> EdgePixels {
+        events::covered()
+    }
+
     fn play_sound(&self, sound: UiSound) {
         let (code, repeat) = sound_code(sound);
         self.call("playUiSound", |env, activity| {
@@ -207,6 +219,23 @@ fn selection(field: &FieldText) -> (jint, jint) {
     let end = jint::try_from(field.selection.end).unwrap_or(jint::MAX);
 
     (start, end)
+}
+
+/// The TV layout when Java cannot be asked: the app was built for TVs first.
+pub fn profile(java: Option<&Java>) -> Profile {
+    let Some(java) = java else {
+        return Profile::tv();
+    };
+
+    let is_television = java.with_activity("isTelevision", |env, activity| {
+        env.call_method(activity, jni_str!("isTelevision"), jni_sig!("()Z"), &[])?.z()
+    });
+
+    if is_television.unwrap_or(true) {
+        return Profile::tv();
+    }
+
+    Profile::handheld()
 }
 
 fn speech_available(java: &Java) -> bool {

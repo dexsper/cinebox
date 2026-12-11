@@ -6,8 +6,8 @@ mod media_session;
 mod profile;
 
 pub use device::{
-    Device, DeviceEvent, Direction, FieldText, MediaCommand, MediaSessionState, NoDevice, SpeechEvent, SpeechRequest,
-    TextAction, TextInputEvent, TextInputSpec, TextPurpose, UiSound,
+    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaCommand, MediaSessionState, NoDevice, Orientation,
+    SpeechEvent, SpeechRequest, TextAction, TextInputEvent, TextInputSpec, TextPurpose, UiSound,
 };
 pub(crate) use media_session::SessionPublisher;
 pub use profile::{Navigation, Profile, Viewing, Windowing};
