@@ -164,11 +164,29 @@ struct AreaOptions {
     max_height: Option<f32>,
     /// This frame starts at the top.
     is_reset: bool,
+    /// A shelf's heading: the page brings it into view along with the shelf's focused widget.
+    heading_top: Option<f32>,
 }
 
 impl AreaOptions {
     const fn vertical() -> Self {
-        Self { enabled: Vec2b { x: false, y: true }, auto_shrink: Vec2b::FALSE, max_height: None, is_reset: false }
+        Self {
+            enabled: Vec2b { x: false, y: true },
+            auto_shrink: Vec2b::FALSE,
+            max_height: None,
+            is_reset: false,
+            heading_top: None,
+        }
+    }
+
+    const fn horizontal(heading_top: Option<f32>) -> Self {
+        Self {
+            enabled: Vec2b { x: true, y: false },
+            auto_shrink: Vec2b { x: false, y: true },
+            max_height: None,
+            is_reset: false,
+            heading_top,
+        }
     }
 }
 
@@ -286,8 +304,9 @@ fn revealed_this_pass(ctx: &Context) -> Option<Rect> {
 
 /// egui hands a scroll target to the innermost area only, and that area drops
 /// the axis it does not scroll: a shelf would move sideways while the page
-/// around it stays put. Passes that axis on to the enclosing area.
-fn pass_reveal_out(ui: &Ui, enabled: Vec2b) {
+/// around it stays put. Passes that axis on to the enclosing area, stretched
+/// up to the shelf's heading so that scrolling up does not cut it off.
+fn pass_reveal_out(ui: &Ui, enabled: Vec2b, heading_top: Option<f32>) {
     if enabled.all() {
         return;
     }
@@ -296,25 +315,28 @@ fn pass_reveal_out(ui: &Ui, enabled: Vec2b) {
         return;
     }
 
-    if let Some(rect) = revealed_this_pass(ui.ctx()) {
-        ui.scroll_to_rect(rect, None);
+    let Some(mut rect) = revealed_this_pass(ui.ctx()) else { return };
+
+    if let Some(top) = heading_top {
+        rect.min.y = rect.min.y.min(top);
     }
+
+    ui.scroll_to_rect(rect, None);
 }
 
 /// Horizontal shelf: height follows content.
 pub(crate) fn horizontal(ui: &mut Ui, id: impl AsIdSalt, add: impl FnOnce(&mut Ui)) {
-    let options = AreaOptions {
-        enabled: Vec2b::new(true, false),
-        auto_shrink: Vec2b::new(false, true),
-        max_height: None,
-        is_reset: false,
-    };
+    show(ui, id, AreaOptions::horizontal(None), add);
+}
 
-    show(ui, id, options, add);
+/// Like [`horizontal`], under a heading that starts at `heading_top`: when the
+/// D-pad moves into the shelf, the page scrolls far enough to show the heading too.
+pub(crate) fn headed(ui: &mut Ui, id: impl AsIdSalt, heading_top: f32, add: impl FnOnce(&mut Ui)) {
+    show(ui, id, AreaOptions::horizontal(Some(heading_top)), add);
 }
 
 fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce(&mut Ui)) {
-    let AreaOptions { enabled, auto_shrink, max_height, is_reset } = options;
+    let AreaOptions { enabled, auto_shrink, max_height, is_reset, heading_top } = options;
     let coast_id = ui.id().with(("coast", &salt));
     let mut coast: Coast = ui.ctx().data(|d| d.get_temp(coast_id)).unwrap_or_default();
 
@@ -380,7 +402,7 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     let content_top = output.inner;
     let revealed_inside = !revealed_outside && revealed_this_pass(ui.ctx()).is_some();
     if !revealed_outside {
-        pass_reveal_out(ui, enabled);
+        pass_reveal_out(ui, enabled, heading_top);
     }
 
     let band = Band {

@@ -688,8 +688,10 @@ fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
         ];
 
         for row in people_rows.iter().filter(|row| !row.items.is_empty()) {
+            let heading_top = ui.cursor().top();
             row_title(ui, theme, row.title);
-            out.action = person_cards(ui, row, svc, theme, size).or(out.action.take());
+            let cards = PersonRow { size, heading_top };
+            out.action = person_cards(ui, row, svc, theme, cards).or(out.action.take());
         }
 
         let collection = t!("media.collection");
@@ -1125,11 +1127,18 @@ fn paint_card(ui: &Ui, theme: &Theme, rect: Rect, size: &CardSize, face: &CardFa
 }
 
 fn people(ui: &mut Ui, row: &CardRow<'_, CreditPerson>, svc: &Services, theme: &Theme) -> Option<NavAction> {
+    let heading_top = ui.cursor().top();
     ui.add_space(12.0);
     ui.label(RichText::new(row.title).font(theme.title_font(theme.text_section)).color(theme.title));
 
     let size = CardSize::scaled(theme, poster::card_scale(ui.available_width()));
-    person_cards(ui, row, svc, theme, size)
+    person_cards(ui, row, svc, theme, PersonRow { size, heading_top })
+}
+
+#[derive(Clone, Copy)]
+struct PersonRow {
+    size: CardSize,
+    heading_top: f32,
 }
 
 fn person_cards(
@@ -1137,12 +1146,13 @@ fn person_cards(
     row: &CardRow<'_, CreditPerson>,
     svc: &Services,
     theme: &Theme,
-    size: CardSize,
+    layout: PersonRow,
 ) -> Option<NavAction> {
+    let PersonRow { size, heading_top } = layout;
     let well = size.well(ui, theme);
     let mut action = None;
 
-    scroll::horizontal(ui, row.salt, |ui| {
+    scroll::headed(ui, row.salt, heading_top, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for person in row.items {
@@ -1173,6 +1183,7 @@ fn shelf(ui: &mut Ui, row: &CardRow<'_, CatalogItem>, svc: &Services, theme: &Th
         return None;
     }
 
+    let heading_top = ui.cursor().top();
     ui.add_space(12.0);
     ui.label(RichText::new(row.title).font(theme.title_font(theme.text_section)).color(theme.title));
 
@@ -1180,7 +1191,7 @@ fn shelf(ui: &mut Ui, row: &CardRow<'_, CatalogItem>, svc: &Services, theme: &Th
     let ShelfFit { scale, gap } = poster::shelf_fit(ui.ctx(), theme, ui.available_width());
     let mut action = None;
 
-    scroll::horizontal(ui, row.salt, |ui| {
+    scroll::headed(ui, row.salt, heading_top, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
 

@@ -26,6 +26,7 @@ pub(crate) struct Shelf<'a> {
 
 pub(crate) fn shelf(ui: &mut Ui, shelf: &Shelf<'_>, svc: &Services, theme: &Theme) -> Option<NavAction> {
     let &Shelf { id, items, error } = shelf;
+    let heading_top = ui.cursor().top();
     ui.add_space(12.0);
 
     let is_heading_clicked = shelf_heading(ui, crate::i18n::shelf_title(id).as_ref(), theme);
@@ -44,16 +45,17 @@ pub(crate) fn shelf(ui: &mut Ui, shelf: &Shelf<'_>, svc: &Services, theme: &Them
         return heading_action;
     }
 
-    let tile_action = tile_row(ui, id, items, svc, theme);
+    let tile_action = tile_row(ui, shelf, heading_top, svc, theme);
     heading_action.or(tile_action)
 }
 
-fn tile_row(ui: &mut Ui, id: ShelfId, items: &[CatalogItem], svc: &Services, theme: &Theme) -> Option<NavAction> {
+fn tile_row(ui: &mut Ui, shelf: &Shelf<'_>, heading_top: f32, svc: &Services, theme: &Theme) -> Option<NavAction> {
+    let &Shelf { id, items, .. } = shelf;
     let fit = poster::shelf_fit(ui.ctx(), theme, ui.available_width());
     let posters = svc.posters();
     let mut action = None;
 
-    scroll::horizontal(ui, ("shelf", id.as_key()), |ui| {
+    scroll::headed(ui, ("shelf", id.as_key()), heading_top, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = fit.gap;
 
