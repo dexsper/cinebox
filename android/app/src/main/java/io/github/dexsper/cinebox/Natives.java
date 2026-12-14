@@ -22,6 +22,9 @@ final class Natives {
 
     static native void onKeyboardHidden();
 
+    /** The system Back, which from Android 16 no longer arrives as a key event. */
+    static native void onBack();
+
     /** The video player has something new to show. */
     static native void onPlayerChanged();
 

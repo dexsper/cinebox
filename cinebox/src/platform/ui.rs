@@ -20,6 +20,7 @@ pub(crate) fn take_input(ctx: &Context, raw_input: &mut RawInput) -> Vec<DeviceE
     while let Some(event) = device.poll_event() {
         match event {
             DeviceEvent::Text(text) => text_input::feed(ctx, raw_input, text),
+            DeviceEvent::Back => press_escape(raw_input),
             DeviceEvent::Media(_) | DeviceEvent::Speech(_) | DeviceEvent::SearchKey => for_app.push(event),
         }
     }
@@ -36,6 +37,18 @@ fn back_is_escape(raw_input: &mut RawInput) {
         if *key == Key::BrowserBack {
             *key = Key::Escape;
         }
+    }
+}
+
+fn press_escape(raw_input: &mut RawInput) {
+    for pressed in [true, false] {
+        raw_input.events.push(egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
     }
 }
 

@@ -104,6 +104,11 @@ pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onKeyboardHidden(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onBack(_env: EnvUnowned<'_>, _class: JClass<'_>) {
+    events::push(DeviceEvent::Back);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onPlayerChanged(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,

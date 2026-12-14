@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
@@ -54,6 +55,10 @@ public final class CineboxActivity extends NativeActivity {
         // Before Android 11 the window is laid out clear of the bars and the cutout.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             watchInsets();
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            takeBack();
         }
     }
 
@@ -193,6 +198,18 @@ public final class CineboxActivity extends NativeActivity {
 
             return view.onApplyWindowInsets(insets);
         });
+    }
+
+    /**
+     * From Android 16 an app targeting API 36 gets no KEYCODE_BACK: the system
+     * finishes the activity on Back unless a callback takes it. The app decides
+     * itself: it goes back a screen, and from the first one it closes. Before
+     * Android 16 Back still comes as a key, so nothing is registered there.
+     */
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private void takeBack() {
+        int priority = OnBackInvokedDispatcher.PRIORITY_DEFAULT;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(priority, Natives::onBack);
     }
 
     private static boolean isGranted(int[] results) {

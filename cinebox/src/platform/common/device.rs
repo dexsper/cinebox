@@ -178,6 +178,8 @@ pub enum DeviceEvent {
     /// The remote's search key.
     SearchKey,
     Text(TextInputEvent),
+    /// The OS Back (a gesture or a key) when it does not arrive as a key event.
+    Back,
 }
 
 /// A text field's content as the keyboard sees it. Keyboards and remote

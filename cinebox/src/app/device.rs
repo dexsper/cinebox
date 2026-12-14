@@ -26,7 +26,7 @@ impl App {
                 DeviceEvent::Speech(speech) => self.voice_search(speech, ctx),
                 DeviceEvent::SearchKey => self.search_bar.start_search(ctx),
                 // Already turned into input for the focused field by `take_input`.
-                DeviceEvent::Text(_) => {}
+                DeviceEvent::Text(_) | DeviceEvent::Back => {}
             }
         }
     }
