@@ -1,27 +1,7 @@
-//! Click zones and clock formatting for the in-window player.
+//! Seek step and clock formatting for the in-window player.
 
-/// Side / center click seek step.
+/// One relative seek: an arrow key, a double tap, a remote's skip.
 pub const SEEK_SECS: f64 = 10.0;
-
-/// Relative seek direction from a click on the video hole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClickZone {
-    SeekBack,
-    Pause,
-    SeekFwd,
-}
-
-/// Left third seek back, center pause, right third seek forward.
-#[must_use]
-pub fn click_zone(x_ratio: f32) -> ClickZone {
-    if x_ratio < 1.0 / 3.0 {
-        return ClickZone::SeekBack;
-    }
-    if x_ratio < 2.0 / 3.0 {
-        return ClickZone::Pause;
-    }
-    ClickZone::SeekFwd
-}
 
 /// `h:mm:ss` or `m:ss` from a playback position.
 #[must_use]
@@ -50,13 +30,6 @@ pub fn format_clock(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn click_thirds() {
-        assert_eq!(click_zone(0.0), ClickZone::SeekBack);
-        assert_eq!(click_zone(0.5), ClickZone::Pause);
-        assert_eq!(click_zone(0.9), ClickZone::SeekFwd);
-    }
 
     #[test]
     fn clock_formats() {

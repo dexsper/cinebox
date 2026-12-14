@@ -6,7 +6,7 @@ use cinebox_player::SEEK_SECS;
 use egui::{Id, Key, Response, Ui, Vec2, ViewportCommand};
 
 use super::settings_popup::Page;
-use super::{PlayerPhase, PlayerScreen, Popup, seek_by};
+use super::{PlayerPhase, PlayerScreen, Popup};
 use crate::platform;
 use crate::services::Services;
 use crate::widgets::focus;
@@ -59,12 +59,13 @@ impl PlayerScreen {
             return;
         }
 
+        let now = ui.input(|i| i.time);
         if ui.input(|i| i.key_pressed(Key::ArrowLeft)) {
-            seek_by(svc, -SEEK_SECS);
+            self.seek_rel(svc, -SEEK_SECS, now);
         }
 
         if ui.input(|i| i.key_pressed(Key::ArrowRight)) {
-            seek_by(svc, SEEK_SECS);
+            self.seek_rel(svc, SEEK_SECS, now);
         }
     }
 
@@ -142,6 +143,16 @@ impl PlayerScreen {
         }
     }
 
+    /// A mouse click on the video this frame, or a single click's wait running out.
+    pub(super) fn mouse_click(&mut self, ctx: &egui::Context, now: f64, is_clicked: bool) -> Option<ClickAction> {
+        let action = self.clicks.take(now, is_clicked);
+        if let Some(wait) = self.clicks.wait_left(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
+
+        action
+    }
+
     fn toggle_controls(&mut self, now: f64) {
         if self.activity.visual_t(now) > 0.0 {
             self.activity.hide();
@@ -214,7 +225,10 @@ pub(super) fn video_id() -> Id {
 
 /// Seconds a second tap may follow the first and still make a double tap.
 const DOUBLE_TAP_SECS: f64 = 0.3;
-/// Seconds after a seek by double tap in which each further tap on that side seeks again.
+/// Seconds a second click may follow the first and still make a double click:
+/// Windows' default, which hands are used to; egui's own 0.3 is too quick.
+const DOUBLE_CLICK_SECS: f64 = 0.5;
+/// Seconds after a seek by double tap in which another double tap on that side adds to the same run.
 pub(super) const SEEK_RUN_SECS: f64 = 0.7;
 
 /// Where on the video a tap landed.
@@ -257,6 +271,15 @@ pub(super) struct SeekRun {
     pub secs: f64,
 }
 
+impl SeekRun {
+    fn is_continued_by(self, third: Third, now: f64) -> bool {
+        let since = now - self.at;
+        let is_held = since <= SEEK_RUN_SECS;
+
+        is_held && self.third == third
+    }
+}
+
 /// What the taps on the video settled on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum TapAction {
@@ -264,9 +287,9 @@ enum TapAction {
     Seek(f64),
 }
 
-/// Taps on a touch screen's video. A tap on a side waits out
-/// [`DOUBLE_TAP_SECS`] before it counts as a single tap, so that a double tap
-/// there seeks without flashing the controls first.
+/// Taps on a touch screen's video. Only a double tap on a side seeks. A tap
+/// there waits out [`DOUBLE_TAP_SECS`] before it counts as a single tap, so
+/// that a double tap seeks without flashing the controls first.
 #[derive(Debug, Default)]
 pub(super) struct Taps {
     /// A tap on a side still waiting to know whether a second follows.
@@ -284,19 +307,19 @@ impl Taps {
             return Some(TapAction::Controls);
         };
 
-        let is_run = self.run.is_some_and(|run| run.third == third && now - run.at <= SEEK_RUN_SECS);
         let is_double = self.pending.is_some_and(|(at, first)| first == third && now - at <= DOUBLE_TAP_SECS);
-        if is_run || is_double {
-            let before = self.run.filter(|_| is_run).map_or(0.0, |run| run.secs);
-            self.pending = None;
-            self.run = Some(SeekRun { at: now, third, secs: before + secs });
-            return Some(TapAction::Seek(secs));
+        if !is_double {
+            // A tap elsewhere settles the one before it as a single tap.
+            let settled = self.pending.replace((now, third));
+            return settled.map(|_| TapAction::Controls);
         }
 
-        // A tap elsewhere settles the one before it as a single tap.
-        let settled = self.pending.replace((now, third));
+        let run = self.run.filter(|run| run.is_continued_by(third, now));
+        let before = run.map_or(0.0, |run| run.secs);
+        self.pending = None;
+        self.run = Some(SeekRun { at: now, third, secs: before + secs });
 
-        settled.map(|_| TapAction::Controls)
+        Some(TapAction::Seek(secs))
     }
 
     fn expire(&mut self, now: f64) -> Option<TapAction> {
@@ -314,6 +337,57 @@ impl Taps {
         let (at, _) = self.pending?;
 
         Some((DOUBLE_TAP_SECS - (now - at)).max(0.0))
+    }
+}
+
+/// What the mouse clicks on the video settled on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClickAction {
+    Pause,
+    Fullscreen,
+}
+
+/// Mouse clicks on the video. A click waits out [`DOUBLE_CLICK_SECS`] before
+/// it pauses, so that a double click toggles fullscreen without a pause between.
+#[derive(Debug, Default)]
+pub(super) struct Clicks {
+    /// A click still waiting to know whether a second follows.
+    pending: Option<f64>,
+}
+
+impl Clicks {
+    fn take(&mut self, now: f64, is_clicked: bool) -> Option<ClickAction> {
+        // A click that comes after the wait ran out, before a frame noticed, still pauses.
+        let settled = self.expire(now);
+        if !is_clicked {
+            return settled;
+        }
+
+        if self.pending.take().is_some() {
+            return Some(ClickAction::Fullscreen);
+        }
+
+        self.pending = Some(now);
+
+        settled
+    }
+
+    fn expire(&mut self, now: f64) -> Option<ClickAction> {
+        let at = self.pending?;
+        let since = now - at;
+        if since <= DOUBLE_CLICK_SECS {
+            return None;
+        }
+
+        self.pending = None;
+        Some(ClickAction::Pause)
+    }
+
+    fn wait_left(&self, now: f64) -> Option<f64> {
+        let at = self.pending?;
+        let since = now - at;
+
+        Some((DOUBLE_CLICK_SECS - since).max(0.0))
     }
 }
 

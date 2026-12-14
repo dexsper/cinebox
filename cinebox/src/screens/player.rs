@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cinebox_core::{MediaKind, TmdbId, TorrentPlaybackPrefs, VideoScale};
-use cinebox_player::{Area, ClickZone, Failure, Media, Player, SEEK_SECS, Track, VideoOutput, click_zone, fit_video};
+use cinebox_player::{Area, Failure, Media, Player, Track, VideoOutput, fit_video};
 use cinebox_skip::SegmentType;
 use egui::{Align, Align2, Color32, CursorIcon, Rect, RichText, Sense, Ui, pos2};
 use egui_async::Bind;
@@ -24,7 +24,7 @@ use rust_i18n::t;
 use tracing::{info, trace, warn};
 
 use self::buffering::{Buffering, PreloadMeter};
-use self::overlay::{Activity, FooterOut, FooterView};
+use self::overlay::{Activity, FooterOut, FooterView, SeekMark};
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{MediaCommand, Orientation};
@@ -205,6 +205,9 @@ pub(crate) struct PlayerScreen {
     session: session::MediaSession,
     /// Taps on the video on a touch screen.
     taps: input::Taps,
+    clicks: input::Clicks,
+    /// The last run of relative seeks, shown in the seek bar's grown playhead.
+    seek_mark: Option<SeekMark>,
 }
 
 impl Default for PlayerScreen {
@@ -230,6 +233,8 @@ impl Default for PlayerScreen {
             video_cb: None,
             session: session::MediaSession::default(),
             taps: input::Taps::default(),
+            clicks: input::Clicks::default(),
+            seek_mark: None,
         }
     }
 }
@@ -302,12 +307,14 @@ impl PlayerScreen {
 
     /// Transport control from outside the player UI.
     pub(crate) fn apply(&mut self, command: MediaCommand, svc: &mut Services, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+
         match command {
             MediaCommand::Play => self.resume(svc),
             MediaCommand::Pause | MediaCommand::Stop => self.pause(svc),
             MediaCommand::PlayPause => self.toggle(svc),
             MediaCommand::SeekTo(secs) => self.seek_abs(svc, secs),
-            MediaCommand::SeekBy(secs) => seek_by(svc, secs),
+            MediaCommand::SeekBy(secs) => self.seek_rel(svc, secs, now),
             MediaCommand::Next => self.next_file(svc, ctx),
             MediaCommand::Previous => self.prev_file(svc, ctx),
         }
@@ -316,7 +323,7 @@ impl PlayerScreen {
             self.focus_play_from_remote(ctx);
         }
 
-        self.activity.poke(ctx.input(|i| i.time));
+        self.activity.poke(now);
     }
 
     fn focus_play_from_remote(&mut self, ctx: &egui::Context) {
@@ -492,6 +499,7 @@ impl PlayingView {
 struct VideoClick {
     seek_by: Option<f64>,
     is_pause_toggled: bool,
+    is_fullscreen_toggled: bool,
 }
 
 impl PlayerScreen {
@@ -537,8 +545,7 @@ impl PlayerScreen {
         let is_touch = crate::platform::profile(&ctx).is_handheld();
         let click = match (is_touch, is_video_clicked) {
             (true, _) => self.touch_click(&ctx, &response, rect, is_video_clicked),
-            (false, true) => self.video_click(&ctx, &response, rect),
-            (false, false) => VideoClick::default(),
+            (false, _) => self.video_click(&ctx, &response, is_video_clicked),
         };
 
         if was_popup_open {
@@ -575,20 +582,20 @@ impl PlayerScreen {
         repaint_chrome(&ctx, alpha);
     }
 
-    /// What a click on the video asks for, by where it landed.
-    fn video_click(&mut self, ctx: &egui::Context, response: &egui::Response, rect: Rect) -> VideoClick {
-        let Some(pos) = response.interact_pointer_pos() else {
-            // OK on the remote: no pointer, so no click zone.
+    fn video_click(&mut self, ctx: &egui::Context, response: &egui::Response, is_clicked: bool) -> VideoClick {
+        let is_remote_ok = is_clicked && response.interact_pointer_pos().is_none();
+        if is_remote_ok {
             self.focus_play_from_remote(ctx);
             return VideoClick { is_pause_toggled: true, ..VideoClick::default() };
-        };
+        }
 
-        let x_ratio = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let now = ctx.input(|i| i.time);
+        let action = self.mouse_click(ctx, now, is_clicked);
 
-        match click_zone(x_ratio) {
-            ClickZone::SeekBack => VideoClick { seek_by: Some(-SEEK_SECS), ..VideoClick::default() },
-            ClickZone::Pause => VideoClick { is_pause_toggled: true, ..VideoClick::default() },
-            ClickZone::SeekFwd => VideoClick { seek_by: Some(SEEK_SECS), ..VideoClick::default() },
+        match action {
+            None => VideoClick::default(),
+            Some(input::ClickAction::Pause) => VideoClick { is_pause_toggled: true, ..VideoClick::default() },
+            Some(input::ClickAction::Fullscreen) => VideoClick { is_fullscreen_toggled: true, ..VideoClick::default() },
         }
     }
 
@@ -605,6 +612,7 @@ impl PlayerScreen {
 
     fn footer_view(&self, view: &PlayingView, svc: &Services, ctx: &egui::Context) -> FooterView {
         let profile = crate::platform::profile(ctx);
+        let now = ctx.input(|i| i.time);
 
         FooterView {
             time: view.time,
@@ -621,6 +629,7 @@ impl PlayerScreen {
             is_fullscreen: self.is_fullscreen,
             can_fullscreen: profile.is_desktop_window(),
             is_directional: profile.is_directional(),
+            seek_mark: self.seek_mark.and_then(|mark| mark.shown(now)),
         }
     }
 
@@ -668,7 +677,8 @@ impl PlayerScreen {
         }
 
         if let Some(delta) = footer.seek_rel.or(click.seek_by) {
-            seek_by(svc, delta);
+            let now = ctx.input(|i| i.time);
+            self.seek_rel(svc, delta, now);
         }
 
         if footer.is_pause_toggled || click.is_pause_toggled {
@@ -695,7 +705,7 @@ impl PlayerScreen {
             self.toggle_mute(svc);
         }
 
-        if footer.is_fullscreen_clicked {
+        if footer.is_fullscreen_clicked || click.is_fullscreen_toggled {
             let next = !self.is_fullscreen;
             self.set_fullscreen(ctx, next);
         }
@@ -1020,6 +1030,9 @@ impl PlayerScreen {
         self.activity.poke(ctx.input(|i| i.time));
         self.abort_buffering();
         self.skip_state.reset();
+        self.clicks = input::Clicks::default();
+        self.taps = input::Taps::default();
+        self.seek_mark = None;
 
         let can_skip_preload = spec.source.is_youtube() || !svc.settings.torrserver.wait_preload;
 
@@ -1314,6 +1327,12 @@ impl PlayerScreen {
         if is_applied == Some(true) {
             state.is_muted = next;
         }
+    }
+
+    fn seek_rel(&mut self, svc: &Services, delta: f64, now: f64) {
+        seek_by(svc, delta);
+        self.seek_mark = Some(SeekMark::after(self.seek_mark, delta, now));
+        self.activity.poke(now);
     }
 
     fn seek_abs(&mut self, svc: &Services, to: f64) {

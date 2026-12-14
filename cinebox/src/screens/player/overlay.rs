@@ -2,7 +2,7 @@
 
 use cinebox_player::{SEEK_SECS, format_clock};
 use egui::{
-    Align, Align2, Area, Color32, CornerRadius, FontId, Frame, Id, Label, Layout, Margin, Order, Rect, Response,
+    Align, Align2, Area, Color32, CornerRadius, FontId, Frame, Id, Label, Layout, Margin, Order, Pos2, Rect, Response,
     RichText, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use egui_material_icons::MaterialIcon;
@@ -41,6 +41,15 @@ const SHEET_GAP: f32 = 8.0;
 const SHEET_STROKE: f32 = 1.0;
 /// The seek indicator's disc.
 const SEEK_RUN_RADIUS: f32 = 44.0;
+const THUMB_RADIUS: f32 = 6.0;
+/// Seconds the playhead stays grown with a relative seek's sum in it, and in which another seek adds to it.
+const SEEK_MARK_HOLD: f64 = 1.0;
+/// Seconds the grown playhead takes to shrink back after [`SEEK_MARK_HOLD`].
+const SEEK_MARK_FADE: f64 = 0.25;
+/// The grown playhead at its smallest.
+const SEEK_MARK_RADIUS: f32 = 14.0;
+/// Between the sum's text and the grown playhead's edge.
+const SEEK_MARK_PAD: f32 = 5.0;
 
 /// Auto-hide tracker: any input resets the clock, the overlay fades after
 /// [`HOLD`] seconds over [`FADE`] seconds.
@@ -75,6 +84,51 @@ impl Activity {
     }
 }
 
+/// A run of relative seeks in one direction (arrows, double taps, the remote's skip keys).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SeekMark {
+    at: f64,
+    /// Signed sum of the run's seeks.
+    secs: f64,
+}
+
+impl SeekMark {
+    /// The mark after a seek by `delta` at `now`: `last` goes on while it shows and seeks the same way.
+    #[must_use]
+    pub(super) fn after(last: Option<Self>, delta: f64, now: f64) -> Self {
+        let run = last.filter(|mark| mark.is_continued_by(delta, now));
+        let before = run.map_or(0.0, |mark| mark.secs);
+
+        Self { at: now, secs: before + delta }
+    }
+
+    /// `None` once the playhead is back to its size.
+    #[must_use]
+    pub(super) fn shown(self, now: f64) -> Option<ShownMark> {
+        let since = now - self.at;
+        let fade_left = SEEK_MARK_HOLD + SEEK_MARK_FADE - since;
+        let grown = theme::fraction(fade_left / SEEK_MARK_FADE);
+
+        (grown > 0.0).then_some(ShownMark { secs: self.secs, grown })
+    }
+
+    fn is_continued_by(self, delta: f64, now: f64) -> bool {
+        let since = now - self.at;
+        let is_held = since <= SEEK_MARK_HOLD;
+        let is_same_way = self.secs.signum() == delta.signum();
+
+        is_held && is_same_way
+    }
+}
+
+/// A [`SeekMark`] as it shows this frame.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ShownMark {
+    secs: f64,
+    /// `1.0` while held, easing to `0.0` as the playhead shrinks back.
+    grown: f32,
+}
+
 /// What the footer needs to render.
 #[derive(Debug)]
 #[expect(
@@ -98,6 +152,8 @@ pub(super) struct FooterView {
     pub is_directional: bool,
     /// Fingers: bigger buttons and seek grip.
     pub is_touch: bool,
+    /// The last relative seeks: the playhead grows and shows their sum.
+    pub seek_mark: Option<ShownMark>,
 }
 
 /// Clicks and rects reported by one footer frame.
@@ -168,10 +224,9 @@ pub(super) fn header(ctx: &egui::Context, theme: &Theme, video: Rect, title: &st
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_max_width(max_w - 28.0);
-                    ui.add(
-                        Label::new(RichText::new(title).font(theme.title_font(theme.text_subtitle)).color(theme.title))
-                            .wrap(),
-                    );
+                    let font = theme.title_font(theme.text_subtitle);
+                    let text = RichText::new(title).font(font).color(theme.title);
+                    ui.add(Label::new(text).wrap());
                 });
         });
 }
@@ -240,10 +295,14 @@ fn seek_bar(ui: &mut Ui, theme: &Theme, view: &FooterView, out: &mut FooterOut) 
     fill.max.x = track.left() + track.width() * played;
     ui.painter().rect_filled(fill, CornerRadius::same(2), theme.progress_fill);
 
+    let thumb = pos2(fill.max.x, track.center().y);
     let is_engaged = response.hovered() || response.dragged() || response.has_focus();
-    if is_engaged {
-        let thumb = pos2(fill.max.x, track.center().y);
-        ui.painter().circle_filled(thumb, 6.0, theme.progress_fill);
+    match view.seek_mark {
+        Some(mark) => grown_thumb(ui, theme, thumb, mark),
+        None if is_engaged => {
+            ui.painter().circle_filled(thumb, THUMB_RADIUS, theme.progress_fill);
+        }
+        None => {}
     }
 
     let is_scrubbing = response.clicked() || response.dragged();
@@ -255,6 +314,28 @@ fn seek_bar(ui: &mut Ui, theme: &Theme, view: &FooterView, out: &mut FooterOut) 
 
     let picked = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
     out.seek_to = Some(f64::from(picked) * view.duration);
+}
+
+fn grown_thumb(ui: &Ui, theme: &Theme, center: Pos2, mark: ShownMark) {
+    ui.ctx().request_repaint();
+    let painter = ui.painter();
+    let label = signed_secs(mark.secs);
+    let font = theme.ui_font(theme.text_small);
+    let text_color = theme.video_bg.gamma_multiply(mark.grown);
+    let galley = painter.layout_no_wrap(label, font, text_color);
+
+    let half_text = galley.size().x / 2.0;
+    let full = (half_text + SEEK_MARK_PAD).max(SEEK_MARK_RADIUS);
+    let radius = egui::lerp(THUMB_RADIUS..=full, mark.grown);
+    painter.circle_filled(center, radius, theme.progress_fill);
+
+    let text_pos = Align2::CENTER_CENTER.anchor_size(center, galley.size()).min;
+    painter.galley(text_pos, galley, text_color);
+}
+
+/// `+20` or `−10`, with a true minus sign.
+fn signed_secs(secs: f64) -> String {
+    format!("{:+}", secs.round()).replace('-', "−")
 }
 
 /// Left/Right on the focused seek bar.
@@ -491,8 +572,7 @@ pub(super) fn seek_run(ui: &Ui, theme: &Theme, video: Rect, run: SeekRun, now: f
     let color = theme.title.gamma_multiply(alpha);
     painter.text(icon_pos, Align2::CENTER_CENTER, icon.codepoint, icon_font, color);
 
-    let secs = format!("{:+}s", run.secs.round());
-    let label = secs.replace('-', "−");
+    let label = format!("{}s", signed_secs(run.secs));
     painter.text(pos2(x, label_y), Align2::CENTER_CENTER, label, theme.ui_font(theme.text_small), color);
 }
 

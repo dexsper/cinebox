@@ -10,7 +10,7 @@ mod player;
 
 pub use error::Error;
 pub use fit::{Area, PixelRect, fit_video};
-pub use layout::{ClickZone, SEEK_SECS, click_zone, format_clock};
+pub use layout::{SEEK_SECS, format_clock};
 #[cfg(not(target_os = "android"))]
 pub use mpv::{GlLoader, MpvPlayer, NativeDisplay};
 pub use player::{Chapter, Failure, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput};
