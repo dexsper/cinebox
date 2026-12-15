@@ -25,8 +25,8 @@ const MARGIN: i8 = 28;
 pub(super) fn show(ctx: &Context, theme: &Theme, t: f32, add: impl FnOnce(&mut Ui)) {
     let body = body_rect(ctx, theme);
     let is_compact = platform::compact(ctx).is_some();
-    // The dim covers the screen; on a phone the card keeps to its safe part.
-    let room = if is_compact { compact_room(ctx, body) } else { body };
+    // The dim covers the screen; the card keeps above the keyboard, on a phone to the safe part.
+    let room = if is_compact { compact_room(ctx, body) } else { above_keyboard(ctx, body) };
     let height_id = Id::new("cinebox-onboarding-card-h");
     let remembered = ctx.data(|d| d.get_temp::<f32>(height_id));
     let last_h = remembered.unwrap_or(room.height());
@@ -54,8 +54,8 @@ pub(super) fn show(ctx: &Context, theme: &Theme, t: f32, add: impl FnOnce(&mut U
 /// Height the card body may scroll within, leaving room for header and footer.
 #[must_use]
 pub(super) fn max_body_height(ctx: &Context, theme: &Theme, chrome_h: f32) -> f32 {
-    let body = body_rect(ctx, theme);
-    (body.height() - WINDOW_GAP * 2.0 - chrome_h).max(160.0)
+    let room = above_keyboard(ctx, body_rect(ctx, theme));
+    (room.height() - WINDOW_GAP * 2.0 - chrome_h).max(160.0)
 }
 
 fn body_rect(ctx: &Context, theme: &Theme) -> Rect {
@@ -101,6 +101,13 @@ fn card_frame(ui: &mut Ui, theme: &Theme, is_compact: bool, add: impl FnOnce(&mu
         let max_h = ui.available_height();
         ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, add);
     });
+}
+
+/// On a TV the keyboard rises over the window's bottom, and the card keeps above it.
+fn above_keyboard(ctx: &Context, body: Rect) -> Rect {
+    let bottom = body.bottom() - platform::keyboard_inset(ctx);
+
+    Rect::from_min_max(body.min, pos2(body.right(), bottom.max(body.top())))
 }
 
 /// On a phone the card keeps clear of the system bars, the cutout and the keyboard.

@@ -152,10 +152,13 @@ impl Overlay {
                 return;
             }
 
-            ui.scope_builder(UiBuilder::new().max_rect(drawer_rect), |ui| {
-                ui.set_min_size(drawer_rect.size());
-                ui.set_max_size(drawer_rect.size());
-                Frame::new().fill(theme.panel_elevated).inner_margin(inner_margin(ui.ctx())).show(ui, |ui| {
+            // The background reaches the bottom; the content ends above the keyboard.
+            ui.painter().rect_filled(drawer_rect, 0.0, theme.panel_elevated);
+            let content_rect = above_keyboard(ui.ctx(), drawer_rect);
+            ui.scope_builder(UiBuilder::new().max_rect(content_rect), |ui| {
+                ui.set_min_size(content_rect.size());
+                ui.set_max_size(content_rect.size());
+                Frame::new().inner_margin(inner_margin(ui.ctx())).show(ui, |ui| {
                     content(ui, theme);
                 });
             });
@@ -198,6 +201,14 @@ fn compact_panel(ui: &mut Ui, theme: &Theme, rect: Rect, content: &mut impl FnMu
         ui.set_max_size(inner.size());
         content(ui, theme);
     });
+}
+
+/// On a TV the keyboard rises over the drawer's bottom, so a focused field
+/// scrolls into what it leaves.
+fn above_keyboard(ctx: &egui::Context, rect: Rect) -> Rect {
+    let bottom = rect.bottom() - platform::keyboard_inset(ctx);
+
+    Rect::from_min_max(rect.min, pos2(rect.right(), bottom.max(rect.top())))
 }
 
 /// The drawer sits on the right edge, so its content keeps clear of it like the rest.

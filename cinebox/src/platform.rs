@@ -145,14 +145,9 @@ fn take_covered_edges(ctx: &Context) {
 struct KeyboardInset(f32);
 
 /// Points the on-screen keyboard covers at the window's bottom; 0 while it is
-/// hidden, off a handheld (the TV lays its keyboard out as before) and on
-/// platforms without one.
+/// hidden and on platforms without one.
 #[must_use]
 pub(crate) fn keyboard_inset(ctx: &Context) -> f32 {
-    if !profile(ctx).is_handheld() {
-        return 0.0;
-    }
-
     let inset = ctx.data(|data| data.get_temp::<KeyboardInset>(keyboard_inset_id()));
     inset.unwrap_or_default().0
 }
