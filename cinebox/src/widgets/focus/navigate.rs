@@ -7,7 +7,7 @@
 
 use egui::{Context, FocusDirection, Id, Rangef, Rect, Vec2, vec2};
 
-use super::{Candidate, Hold, State};
+use super::{Candidate, Group, Hold, State};
 
 impl State {
     fn areas_of(&self, id: Id) -> &[Id] {
@@ -91,21 +91,12 @@ pub(super) fn step(ctx: &Context, state: &State) {
     ctx.memory_mut(|mem| mem.move_focus(FocusDirection::None));
     ctx.request_repaint();
 
-    let areas = state.areas_of(focused);
-    let from = from.rect.translate(scroll::glide_left(ctx, areas));
-    let settled = state.settled_candidates(ctx);
-    let direction = press.direction;
-    let reachable = settled.into_iter().filter(|target| !turns_into_another_row(target, from, areas, direction));
-    let candidates = &reachable.collect::<Vec<_>>();
-    let in_group = nearest_in_group(ctx, from, direction, candidates, state.group_mates(focused));
-    let in_cone = in_group.or_else(|| nearest_staying_in(ctx, from, direction, candidates, areas));
-    let found = in_cone.or_else(|| nearest_past(ctx, from, direction, candidates));
-    let Some(nearest) = found else {
+    let Some(nearest) = next_stop(ctx, state, focused, from.rect, press.direction) else {
         return;
     };
 
     let target = state.arrival(nearest, focused);
-    if press.repeat && leaves_scrolling(areas, state.areas_of(target)) {
+    if press.repeat && leaves_scrolling(state.areas_of(focused), state.areas_of(target)) {
         return;
     }
 
@@ -114,12 +105,35 @@ pub(super) fn step(ctx: &Context, state: &State) {
     platform::device(ctx).play_sound(sound);
 }
 
+/// The stop an arrow moves to from `focused`: the first rule that finds one wins.
+fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: Direction) -> Option<Id> {
+    let areas = state.areas_of(focused);
+    let from = from.translate(scroll::glide_left(ctx, areas));
+    let reachable = |target: &Candidate| !turns_into_another_row(target, from, areas, direction);
+    let candidates = state.settled_candidates(ctx).into_iter().filter(reachable).collect::<Vec<_>>();
+
+    let mates = state.group_mates(focused);
+    if let Some(found) = nearest_in_group(ctx, from, direction, &candidates, mates) {
+        return Some(found);
+    }
+
+    if let Some(found) = nearest_staying_in(ctx, from, direction, &candidates, areas) {
+        return Some(found);
+    }
+
+    if let Some(found) = nearest_past(ctx, from, direction, &candidates) {
+        return Some(found);
+    }
+
+    nearest_group_beside(ctx, from, direction, &candidates, &state.groups)
+}
+
 fn arrow_press(event: &egui::Event) -> Option<ArrowPress> {
     let egui::Event::Key { key, pressed: true, repeat, .. } = event else {
         return None;
     };
 
-    #[expect(clippy::wildcard_enum_match_arm, reason = "only the four arrows of egui's many keys move focus")]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only arrows move focus")]
     let direction = match key {
         egui::Key::ArrowUp => Direction::Up,
         egui::Key::ArrowDown => Direction::Down,
@@ -288,6 +302,63 @@ fn nearest_past<'a>(
         let better = best.is_none_or(|(_, best_score)| score < best_score);
         if better {
             best = Some((candidate.id, score));
+        }
+    }
+
+    best.map(|(id, _)| id)
+}
+
+/// Stops one above another, like the side menu, not side by side like the header.
+fn is_column(members: &[&Candidate]) -> bool {
+    let Some(first) = members.first() else {
+        return false;
+    };
+
+    let column = first.rect.x_range();
+    members.iter().all(|member| span_offset(member.rect.x_range(), column) == 0.0)
+}
+
+/// Left or Right with nothing inside the cone: the closest member of a column
+/// group lying wholly to that side, like the side menu. Reaches it from far
+/// down a long page, well below its last item. A row, like the header, is not
+/// beside anything: past a short shelf's end the D-pad stays.
+fn nearest_group_beside(
+    ctx: &Context,
+    from: Rect,
+    direction: Direction,
+    candidates: &[Candidate],
+    groups: &[Group],
+) -> Option<Id> {
+    let mut best: Option<(Id, f32)> = None;
+
+    for group in groups {
+        let members = candidates.iter().filter(|candidate| group.members.contains(&candidate.id));
+        let shown = members.filter(|member| ctx.memory(|mem| mem.allows_interaction(member.layer)));
+        let shown = shown.collect::<Vec<_>>();
+        if !is_column(&shown) {
+            continue;
+        }
+
+        let Some(span) = shown.iter().map(|member| member.rect).reduce(Rect::union) else {
+            continue;
+        };
+
+        let gap = match direction {
+            Direction::Left => from.left() - span.right(),
+            Direction::Right => span.left() - from.right(),
+            Direction::Up | Direction::Down => return None,
+        };
+        if gap < 0.0 {
+            continue;
+        }
+
+        for member in shown {
+            let dy = span_offset(member.rect.y_range(), from.y_range());
+            let score = vec2(gap, dy).length();
+            let better = best.is_none_or(|(_, best_score)| score < best_score);
+            if better {
+                best = Some((member.id, score));
+            }
         }
     }
 
