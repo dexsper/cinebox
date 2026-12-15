@@ -51,15 +51,8 @@ pub(crate) struct App {
 
 impl App {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, host: Host) -> Self {
-        let theme = Theme::dark().for_profile(host.profile);
         let platform_player = host.player.clone();
-
-        platform::install(&cc.egui_ctx, host);
-        theme.apply(&cc.egui_ctx);
-
-        crate::theme::fonts::install(&cc.egui_ctx);
-
-        cc.egui_ctx.plugin_or_default::<egui_async::EguiAsyncPlugin>();
+        let theme = prepare(&cc.egui_ctx, host);
 
         let player = platform_player.or_else(|| boot::attach_mpv(cc));
         if let Some(player) = &player {
@@ -67,7 +60,18 @@ impl App {
             player.on_change(Box::new(move || ctx.request_repaint()));
         }
 
-        let mut services = Services::boot(player);
+        Self::with_services(&cc.egui_ctx, theme, Services::boot(player))
+    }
+
+    /// The app on `host` with services made elsewhere: no settings file, database or player of its own.
+    #[cfg(test)]
+    pub(crate) fn for_tests(ctx: &egui::Context, host: Host, services: Services) -> Self {
+        let theme = prepare(ctx, host);
+
+        Self::with_services(ctx, theme, services)
+    }
+
+    fn with_services(ctx: &egui::Context, theme: Theme, mut services: Services) -> Self {
         let first_run = !services.settings.general.onboarded;
         if first_run {
             boot::adopt_system_language(&mut services);
@@ -76,7 +80,7 @@ impl App {
         let last_tmdb = TmdbView::from_settings(&services.settings);
         crate::i18n::apply(services.settings.general.language);
 
-        let now = cc.egui_ctx.input(|i| i.time);
+        let now = ctx.input(|i| i.time);
         services.announce_boot_problems(now);
 
         let mut onboarding = OnboardingScreen::default();
@@ -122,6 +126,20 @@ impl App {
             self.services.start_torrserver_sync(ctx.input(|i| i.time));
         }
     }
+}
+
+/// Platform, theme, fonts and the async runtime, before anything else needs them.
+fn prepare(ctx: &egui::Context, host: Host) -> Theme {
+    let theme = Theme::dark().for_profile(host.profile);
+
+    platform::install(ctx, host);
+    theme.apply(ctx);
+
+    crate::theme::fonts::install(ctx);
+
+    ctx.plugin_or_default::<egui_async::EguiAsyncPlugin>();
+
+    theme
 }
 
 impl eframe::App for App {

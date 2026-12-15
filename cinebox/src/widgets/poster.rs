@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use cinebox_core::{CatalogItem, CreditPerson, LibraryMark, MediaKind, PosterSize};
-use egui::{Align2, FontId, Image, Rect, Sense, Stroke, Ui, Vec2, pos2, text::LayoutJob, vec2};
+use egui::{Align2, FontId, Image, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, text::LayoutJob, vec2};
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_BROKEN_IMAGE, ICON_FAVORITE, ICON_HIDE_IMAGE, ICON_PLAY_ARROW};
 
@@ -246,6 +246,7 @@ pub(crate) fn catalog_tile(
 
     let (rect, response) = ui.allocate_exact_size(well, Sense::click());
     let response = pointing(response);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &item.title));
 
     if !in_load_window(ui, rect) {
         if response.clicked() {

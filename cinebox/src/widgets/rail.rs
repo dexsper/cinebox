@@ -148,7 +148,7 @@ pub(crate) fn had_focus(ctx: &egui::Context) -> bool {
     focus::focused_before_input(ctx).is_some_and(is_item)
 }
 
-fn is_item(id: Id) -> bool {
+pub(crate) fn is_item(id: Id) -> bool {
     (0..ENTRIES.len()).any(|index| item_id(index) == id)
 }
 

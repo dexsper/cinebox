@@ -267,6 +267,23 @@ pub(crate) fn was_editing(ctx: &Context) -> bool {
     with_state(ctx, |state| state.was_editing)
 }
 
+/// Every focus stop of the last frame, in reading order.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn stops(ctx: &Context) -> Vec<Id> {
+    with_state(ctx, |state| state.candidates.iter().map(|candidate| candidate.id).collect())
+}
+
+/// The members of the last frame's group that `member` is in, none if it is in none.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn group_of(ctx: &Context, member: Id) -> Vec<Id> {
+    with_state(ctx, |state| {
+        let group = state.groups.iter().find(|group| group.members.contains(&member));
+        group.map(|group| group.members.clone()).unwrap_or_default()
+    })
+}
+
 /// The widget focused when this frame's input arrived. egui drops the focus
 /// on Escape (the remote's Back) before the app sees the key.
 #[must_use]

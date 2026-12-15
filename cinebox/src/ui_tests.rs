@@ -2,6 +2,7 @@
 
 mod browse;
 mod chrome;
+mod dpad;
 mod field;
 mod home;
 mod interact;

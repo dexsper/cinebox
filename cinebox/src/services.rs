@@ -101,6 +101,18 @@ impl Services {
         }
     }
 
+    /// Set up past the wizard, with nothing leaving the machine: a key that passes the format check, and TMDB
+    /// and its images behind an address nothing answers, so whatever is not on `db` fails at once.
+    #[cfg(test)]
+    pub(crate) fn offline(db: Arc<Store>) -> Self {
+        let mut services = Self::test_with_db(db);
+        services.settings.general.onboarded = true;
+        services.settings.tmdb.api_key = cinebox_core::SecretString::from("0123456789abcdef0123456789abcdef");
+        services.settings.tmdb.proxy_url = String::from("http://127.0.0.1:9");
+
+        services
+    }
+
     /// What the player lets the user change; everything while there is none,
     /// since the settings still apply to the next run.
     #[must_use]

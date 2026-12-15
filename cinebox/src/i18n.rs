@@ -376,6 +376,16 @@ pub(crate) fn format_release_date(iso: &str) -> String {
 }
 
 #[cfg(test)]
+static LOCALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The locale is one for the whole process: a test that sets it or reads text in it holds this throughout.
+#[cfg(test)]
+pub(crate) fn lock_locale() -> std::sync::MutexGuard<'static, ()> {
+    let locked = LOCALE_LOCK.lock();
+    locked.unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -389,15 +399,6 @@ mod tests {
     }
 
     use cinebox_core::{MediaKind, TmdbId};
-    use std::sync::{Mutex, MutexGuard, PoisonError};
-
-    static LOCALE_LOCK: Mutex<()> = Mutex::new(());
-
-    fn lock_locale() -> MutexGuard<'static, ()> {
-        let locked = LOCALE_LOCK.lock();
-        locked.unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn restore_en() {
         rust_i18n::set_locale("en");
     }
