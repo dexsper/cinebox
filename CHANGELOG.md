@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
+### Added
+
+- On a computer, a double click on the video makes the player fullscreen, and another double click turns it back.
+- When you seek with the arrow keys, the remote's buttons or a double tap, the timeline shows how many seconds you have skipped in total, for example "+30".
+- On a computer you can control the app with the arrow keys, as with a TV remote. The mouse works as before.
+- If you leave a row of films on the home screen with the remote and come back to it, the selection lands on the same film instead of jumping to another one.
+
+### Changed
+
+- On a computer, a click on the left or right edge of the video no longer seeks. Any click on the video pauses or resumes playback.
+
+### Fixed
+
+- Remote navigation works much better across the whole app.
+- On TV the on-screen keyboard no longer covers the field you are typing in.
+- On Android 16 the Back button goes back to the previous screen instead of closing the app.
+
 ## [0.10.0] - 2026-12-12
 
 ### Added
@@ -218,7 +237,8 @@ First public release
 - Settings checks for the TMDB key, the parser, and TorrServer, plus a speed test and cache clear.
 - Portable data: `settings.json` and `cinebox.sqlite` sit next to the executable.
 
-[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/dexsper/cinebox/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/dexsper/cinebox/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dexsper/cinebox/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/dexsper/cinebox/compare/v0.8.0...v0.8.1

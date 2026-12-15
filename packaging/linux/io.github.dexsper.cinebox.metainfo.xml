@@ -103,6 +103,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.11.0" date="2026-12-15">
+      <url type="details">https://github.com/dexsper/cinebox/releases/tag/v0.11.0</url>
+      <description>
+        <p>Remote navigation works much better, and on a computer a double click makes the player fullscreen.</p>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-12-12">
       <url type="details">https://github.com/dexsper/cinebox/releases/tag/v0.10.0</url>
       <description>
