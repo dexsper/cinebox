@@ -12,7 +12,7 @@ use super::{Map, Tv, check_map};
 use crate::services::{Services, db_block_on};
 
 /// Titles on each remote shelf, in `HomeRowId::REMOTE` order.
-const SHELF_LENGTHS: [u32; 7] = [10, 3, 16, 2, 7, 1, 5];
+pub(super) const SHELF_LENGTHS: [u32; 7] = [10, 3, 16, 2, 7, 1, 5];
 /// Ids of one shelf's titles start this far apart.
 const IDS_A_SHELF: u32 = 100;
 
@@ -43,12 +43,17 @@ fn home_services() -> Result<Services, StoreError> {
     Ok(Services::offline(Arc::new(db)))
 }
 
-fn home_map() -> Result<Map, StoreError> {
+/// The app on Home with every shelf shown.
+pub(super) fn home_tv() -> Result<Tv, StoreError> {
     let mut tv = Tv::new(home_services()?);
     let titles = SHELF_LENGTHS.iter().sum::<u32>();
     tv.wait_for_stops(usize::try_from(titles).unwrap_or(usize::MAX));
 
-    Ok(tv.map())
+    Ok(tv)
+}
+
+fn home_map() -> Result<Map, StoreError> {
+    Ok(home_tv()?.map())
 }
 
 #[test]
@@ -59,8 +64,8 @@ fn home_map_matches_the_kept_one() -> Result<(), StoreError> {
 }
 
 #[test]
-#[ignore = "eight known D-pad bugs on Home, fixed next"]
-fn home_keeps_the_dpad_rules()-> Result<(), StoreError> {
+#[ignore = "known D-pad bugs on Home, fixed next"]
+fn home_keeps_the_dpad_rules() -> Result<(), StoreError> {
     let broken = home_map()?.broken_rules();
 
     assert!(broken.is_empty(), "{} broken:\n{}", broken.len(), broken.join("\n"));

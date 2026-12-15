@@ -71,6 +71,22 @@ impl App {
         Self::with_services(ctx, theme, services)
     }
 
+    #[cfg(test)]
+    pub(crate) fn services_mut(&mut self) -> &mut Services {
+        &mut self.services
+    }
+
+    #[cfg(test)]
+    pub(crate) fn screen(&self) -> Screen {
+        self.nav.current()
+    }
+
+    /// Home reads its shelves again, as after a change of TMDB settings.
+    #[cfg(test)]
+    pub(crate) fn reload_home(&mut self) {
+        self.home.refresh();
+    }
+
     fn with_services(ctx: &egui::Context, theme: Theme, mut services: Services) -> Self {
         let first_run = !services.settings.general.onboarded;
         if first_run {

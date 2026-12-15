@@ -20,6 +20,8 @@ const WHEEL_TAKEN: &str = "cinebox-wheel-taken";
 const REVEALED: &str = "cinebox-scroll-revealed";
 const BUILDING: &str = "cinebox-scroll-building";
 const GLIDE_TOP: &str = "cinebox-scroll-glide-top";
+#[cfg(test)]
+const HEADING_TOP: &str = "cinebox-scroll-heading-top";
 const BOTTOM_FADE_SIZE: f32 = 56.0;
 const BOTTOM_FADE_STRENGTH: f32 = 0.72;
 const BOTTOM_FADE_BANDS: u8 = 12;
@@ -206,6 +208,56 @@ pub(crate) fn vertical_capped(ui: &mut Ui, id: impl AsIdSalt, max_height: f32, a
     let options = AreaOptions { auto_shrink, max_height: Some(max_height), ..AreaOptions::vertical() };
 
     show(ui, id, options, add);
+}
+
+/// What a scroll area showed last frame.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AreaShape {
+    /// The part of its content on screen.
+    pub(crate) view: Rect,
+    pub(crate) is_vertical: bool,
+    /// Where the heading of a shelf made with [`headed`] begins.
+    pub(crate) heading_top: Option<f32>,
+}
+
+#[cfg(test)]
+impl AreaShape {
+    /// Along the axis the area scrolls: across it egui may clip `view` to an
+    /// area around it, which already decides what is shown there.
+    fn scrolled(self, rect: Rect) -> (egui::Rangef, egui::Rangef) {
+        if self.is_vertical {
+            return (self.view.y_range(), rect.y_range());
+        }
+
+        (self.view.x_range(), rect.x_range())
+    }
+
+    /// Some of `rect` is in view.
+    #[must_use]
+    pub(crate) fn shows_part(self, rect: Rect) -> bool {
+        let (view, span) = self.scrolled(rect);
+
+        view.intersection(span).span() > 0.0
+    }
+
+    /// All of `rect` is in view, give or take `slack`.
+    #[must_use]
+    pub(crate) fn shows_all(self, rect: Rect, slack: f32) -> bool {
+        let (view, span) = self.scrolled(rect);
+
+        view.min - slack <= span.min && span.max <= view.max + slack
+    }
+}
+
+/// `area` as [`enclosing`] names it.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn shape(ctx: &Context, area: Id) -> AreaShape {
+    let coast = coast_of(ctx, area);
+    let heading_top = ctx.data(|d| d.get_temp::<f32>(area.with(HEADING_TOP)));
+
+    AreaShape { view: coast.view, is_vertical: coast.vertical, heading_top }
 }
 
 /// The scroll areas whose content is being built right now, outermost first.
@@ -447,6 +499,11 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     }
 
     ui.ctx().data_mut(|d| d.insert_temp(coast_id, coast));
+
+    #[cfg(test)]
+    if let Some(top) = heading_top {
+        ui.ctx().data_mut(|d| d.insert_temp(coast_id.with(HEADING_TOP), top));
+    }
 }
 
 /// egui pulls a nested area's bar up into view when the area ends below the

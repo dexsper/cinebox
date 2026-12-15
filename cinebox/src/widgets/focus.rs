@@ -267,11 +267,30 @@ pub(crate) fn was_editing(ctx: &Context) -> bool {
     with_state(ctx, |state| state.was_editing)
 }
 
+/// A focus stop of the last frame, where the D-pad saw it.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct Placed {
+    pub(crate) id: Id,
+    pub(crate) rect: Rect,
+    /// The scroll areas it sits in, outermost first, as [`scroll::shape`] knows them.
+    pub(crate) areas: Vec<Id>,
+}
+
 /// Every focus stop of the last frame, in reading order.
 #[cfg(test)]
 #[must_use]
 pub(crate) fn stops(ctx: &Context) -> Vec<Id> {
     with_state(ctx, |state| state.candidates.iter().map(|candidate| candidate.id).collect())
+}
+
+/// Every focus stop of the last frame with its place, in reading order.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn placed(ctx: &Context) -> Vec<Placed> {
+    let place = |seen: &Candidate| Placed { id: seen.id, rect: seen.rect, areas: seen.areas.clone() };
+
+    with_state(ctx, |state| state.candidates.iter().map(place).collect())
 }
 
 /// The members of the last frame's group that `member` is in, none if it is in none.
@@ -281,6 +300,16 @@ pub(crate) fn group_of(ctx: &Context, member: Id) -> Vec<Id> {
     with_state(ctx, |state| {
         let group = state.groups.iter().find(|group| group.members.contains(&member));
         group.map(|group| group.members.clone()).unwrap_or_default()
+    })
+}
+
+/// Where arriving from outside the last frame's group of `member` lands, if it is in one.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn entry_of(ctx: &Context, member: Id) -> Option<Id> {
+    with_state(ctx, |state| {
+        let group = state.groups.iter().find(|group| group.members.contains(&member));
+        group.map(|group| group.entry)
     })
 }
 
