@@ -26,6 +26,7 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
         revealed: last.revealed.filter(|_| !is_resized),
         vanished: vanished_stop(ctx, &last),
         screen: Some(screen),
+        shelf_stops: last.shelf_stops.clone(),
         ..State::default()
     };
 
@@ -72,6 +73,10 @@ pub(crate) fn end_frame(ctx: &Context, theme: &Theme) {
     }
 
     let state = with_state(ctx, |state| state.clone());
+    if let Some((shelf, stop)) = navigate::focused_shelf_stop(ctx, &state) {
+        with_state(ctx, |live| live.remember_shelf_stop(shelf, stop));
+    }
+
     ring::paint(ctx, theme, &state);
     navigate::step(ctx, &state);
 }

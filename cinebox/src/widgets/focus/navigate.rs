@@ -39,12 +39,57 @@ impl State {
 
         group.entry
     }
+
+    /// The horizontal list `id` sits in, if its innermost scroll area is one.
+    fn shelf_of(&self, ctx: &Context, id: Id) -> Option<Id> {
+        let area = *self.areas_of(id).last()?;
+        let is_shelf = !scroll::shape(ctx, area).is_vertical;
+
+        is_shelf.then_some(area)
+    }
+
+    pub(super) fn remember_shelf_stop(&mut self, area: Id, stop: Id) {
+        if self.shelf_stops.last() == Some(&(area, stop)) {
+            return;
+        }
+
+        self.shelf_stops.retain(|(seen, _)| *seen != area);
+        if self.shelf_stops.len() >= REMEMBERED_SHELVES {
+            self.shelf_stops.remove(0);
+        }
+
+        self.shelf_stops.push((area, stop));
+    }
+
+    /// Entering a shelf from outside it lands where the focus last left it, as
+    /// Android's `focusRestorer` and tvOS's `remembersLastFocusedIndexPath` do,
+    /// while that stop is still built and in view.
+    fn restored(&self, ctx: &Context, target: Id, from: Id) -> Id {
+        let Some(area) = self.shelf_of(ctx, target) else { return target };
+
+        if self.areas_of(from).contains(&area) {
+            return target;
+        }
+
+        let Some(&(_, kept)) = self.shelf_stops.iter().find(|(seen, _)| *seen == area) else { return target };
+
+        let on_shelf = |candidate: &&Candidate| candidate.id == kept && candidate.areas.contains(&area);
+        let Some(candidate) = self.candidates.iter().find(on_shelf) else { return target };
+
+        if !is_shown(ctx, candidate, self.areas_of(from)) {
+            return target;
+        }
+
+        kept
+    }
 }
 use crate::platform::{self, Direction, UiSound};
 use crate::widgets::scroll;
 
 /// Layout rounding: edges this close count as touching.
 const ROW_SLACK: f32 = 0.5;
+/// Shelves whose last stop is kept: more than any screen holds.
+const REMEMBERED_SHELVES: usize = 32;
 
 struct ArrowPress {
     direction: Direction,
@@ -95,7 +140,7 @@ pub(super) fn step(ctx: &Context, state: &State) {
         return;
     };
 
-    let target = state.arrival(nearest, focused);
+    let target = state.restored(ctx, state.arrival(nearest, focused), focused);
     if press.repeat && leaves_scrolling(state.areas_of(focused), state.areas_of(target)) {
         return;
     }
@@ -115,7 +160,17 @@ fn leave_field(ctx: &Context, state: &State, edit: Id, press: &ArrowPress) {
 
     let Some(nearest) = next_stop(ctx, state, edit, *field, press.direction) else { return };
 
-    move_to(ctx, state.arrival(nearest, edit), press);
+    let target = state.restored(ctx, state.arrival(nearest, edit), edit);
+
+    move_to(ctx, target, press);
+}
+
+/// The focused stop and the shelf it is on, for [`State::remember_shelf_stop`].
+pub(super) fn focused_shelf_stop(ctx: &Context, state: &State) -> Option<(Id, Id)> {
+    let focused = ctx.memory(egui::Memory::focused)?;
+    let shelf = state.shelf_of(ctx, focused)?;
+
+    Some((shelf, focused))
 }
 
 fn move_to(ctx: &Context, target: Id, press: &ArrowPress) {

@@ -1047,7 +1047,7 @@ fn up_from_far_along_a_long_shelf_lands_on_the_shorter_one_above() {
     assert!(focused(&harness, "B6"));
 
     press(&mut harness, Key::ArrowUp);
-    assert!(focused(&harness, "A2"), "the shelf above takes Up before the search bar");
+    assert!(focused(&harness, "A1"), "the shelf above takes Up before the search bar, where the focus left it");
 }
 
 fn search_focused<S>(harness: &Harness<'_, S>) -> bool {

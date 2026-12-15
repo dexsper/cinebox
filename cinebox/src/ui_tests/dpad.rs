@@ -300,6 +300,7 @@ impl Tv {
     }
 
     fn focus_on(&mut self, id: Id) {
+        focus::forget_shelf_stops(&self.harness.ctx);
         self.harness.ctx.memory_mut(|mem| mem.request_focus(id));
         self.settle();
     }

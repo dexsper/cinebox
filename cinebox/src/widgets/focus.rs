@@ -76,6 +76,8 @@ struct State {
     focused_before_input: Option<Id>,
     /// The focused widget last scrolled into view.
     revealed: Option<Id>,
+    /// The stop focused last on each shelf, as `(shelf, stop)`, the latest last.
+    shelf_stops: Vec<(Id, Id)>,
 }
 
 fn state_id() -> Id {
@@ -323,6 +325,13 @@ pub(crate) struct Placed {
 #[must_use]
 pub(crate) fn stops(ctx: &Context) -> Vec<Id> {
     with_state(ctx, |state| state.candidates.iter().map(|candidate| candidate.id).collect())
+}
+
+/// Forget where the focus was on every shelf, so that a map's moves do not
+/// depend on the order it tries them in.
+#[cfg(test)]
+pub(crate) fn forget_shelf_stops(ctx: &Context) {
+    with_state(ctx, |state| state.shelf_stops.clear());
 }
 
 /// Every focus stop of the last frame with its place, in reading order.
