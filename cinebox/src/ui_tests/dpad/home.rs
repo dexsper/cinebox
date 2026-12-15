@@ -64,7 +64,6 @@ fn home_map_matches_the_kept_one() -> Result<(), StoreError> {
 }
 
 #[test]
-#[ignore = "known D-pad bugs on Home, fixed next"]
 fn home_keeps_the_dpad_rules() -> Result<(), StoreError> {
     let broken = home_map()?.broken_rules();
 

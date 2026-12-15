@@ -44,7 +44,6 @@ impl Tv {
 }
 
 #[test]
-#[ignore = "Back asks for the poster's focus a frame before Home builds it, and kittest's accesskit panics"]
 fn back_from_details_returns_to_the_poster() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let poster = tv.stop_named("S3-09");
@@ -62,7 +61,6 @@ fn back_from_details_returns_to_the_poster() -> Result<(), StoreError> {
 }
 
 #[test]
-#[ignore = "Back asks for the heading's focus a frame before Home builds it, and kittest's accesskit panics"]
 fn back_from_a_whole_shelf_returns_to_its_heading() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let heading = tv.stop_named("Popular movies");
@@ -98,7 +96,6 @@ fn back_on_home_goes_to_the_menu_then_leaves_the_app() -> Result<(), StoreError>
 }
 
 #[test]
-#[ignore = "a held Down from far along a shelf leaves the poster it lands on under the header"]
 fn a_held_arrow_keeps_the_focus_in_view() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let poster = tv.stop_named("S1-05");
@@ -112,7 +109,6 @@ fn a_held_arrow_keeps_the_focus_in_view() -> Result<(), StoreError> {
 }
 
 #[test]
-#[ignore = "reading Home again drops the focus"]
 fn reading_home_again_keeps_the_focus() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let poster = tv.stop_named("S3-09");
@@ -151,7 +147,6 @@ fn hiding_the_focused_shelf_moves_the_focus_onto_the_page() -> Result<(), StoreE
 }
 
 #[test]
-#[ignore = "after a new screen size the focused poster stays off screen"]
 fn the_focus_outlives_a_new_screen_size() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let poster = tv.stop_named("S3-09");
@@ -169,7 +164,6 @@ fn the_focus_outlives_a_new_screen_size() -> Result<(), StoreError> {
 }
 
 #[test]
-#[ignore = "closing the settings drawer leaves nothing focused"]
 fn the_settings_drawer_keeps_the_dpad_and_gives_it_back() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let settings = tv.stop_named("Settings");
@@ -223,7 +217,6 @@ fn the_search_field_takes_arrows_only_while_typing() -> Result<(), StoreError> {
 }
 
 #[test]
-#[ignore = "Down while typing stays in the search field"]
 fn down_while_typing_leaves_the_search_field() -> Result<(), StoreError> {
     let mut tv = home_tv()?;
     let [field, _] = search::stop_ids();

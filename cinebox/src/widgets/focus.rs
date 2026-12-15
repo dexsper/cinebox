@@ -56,9 +56,14 @@ struct State {
     own_marks: Vec<Id>,
     /// Text fields being edited: the ring goes around the whole field, not its inner `TextEdit`.
     field_rings: Vec<(Id, Rect)>,
-    /// A field's stop to refocus once its typing ended; the stop only exists
-    /// from the next frame on.
+    /// A stop to refocus at the start of the next frame, the first it exists
+    /// in: a field's once its typing ended, a screen's that Back returns to.
     return_to: Option<Id>,
+    /// The stop that held the focus until it left the screen, like a poster
+    /// while Home reads its shelves again: it takes the focus back once it returns.
+    vanished: Option<Id>,
+    /// The screen last frame: a new size scrolls the focused widget into view again.
+    screen: Option<Rect>,
     content: Option<Rect>,
     before_modal: Option<Id>,
     had_modal: bool,
@@ -136,6 +141,17 @@ pub(crate) fn track(response: &Response) {
     with_state(&response.ctx, |state| state.candidates.push(candidate));
 }
 
+/// The D-pad takes the stop `id`, tracked this frame, to sit at `rect`: where
+/// it rests once focus leaves it, for a widget that widens while focused.
+pub(crate) fn rest_at(ctx: &Context, id: Id, rect: Rect) {
+    with_state(ctx, |state| {
+        let candidate = state.candidates.iter_mut().find(|candidate| candidate.id == id);
+        if let Some(candidate) = candidate {
+            candidate.rect = rect;
+        }
+    });
+}
+
 /// The first row of a page also brings back what sits above it there (a title,
 /// a poster), which has no stop of its own to reach it by.
 fn reveal(response: &Response) {
@@ -168,9 +184,11 @@ fn first_row_of(response: &Response) -> Option<Id> {
 }
 
 /// The D-pad moves focus after the frame's widgets are built, so by the next
-/// frame egui no longer reports it as `gained_focus`.
+/// frame egui no longer reports it as `gained_focus`. While a list around the
+/// widget is still scrolling, as under a held arrow, it waits for it to stop.
 fn needs_reveal(response: &Response) -> bool {
-    if !directional(&response.ctx) {
+    let ctx = &response.ctx;
+    if !directional(ctx) {
         return response.gained_focus();
     }
 
@@ -179,9 +197,32 @@ fn needs_reveal(response: &Response) -> bool {
     }
 
     let id = response.id;
-    let shown_before = with_state(&response.ctx, |state| state.revealed.replace(id));
+    let shown_before = with_state(ctx, |state| state.revealed);
+    if shown_before == Some(id) {
+        return false;
+    }
 
-    shown_before != Some(id)
+    if !scroll::is_settled(ctx, &scroll::enclosing(ctx)) {
+        ctx.request_repaint();
+        return false;
+    }
+
+    with_state(ctx, |state| state.revealed = Some(id));
+
+    true
+}
+
+/// Put the D-pad back on `id` of a screen that is built from the next frame
+/// on, like the poster a screen was opened from when Back returns to it.
+pub(crate) fn return_to(ctx: &Context, id: Id) {
+    if !directional(ctx) {
+        ctx.memory_mut(|mem| mem.request_focus(id));
+        return;
+    }
+
+    // Focused now, the stop would be missing from this frame's accessibility tree.
+    with_state(ctx, |state| state.return_to = Some(id));
+    ctx.request_repaint();
 }
 
 /// Keep the D-pad inside this popup while it is open.

@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f44fb457b6735a559305f31d38cc5f2581306b63c9ec9554edafff112129a3a8 # shrinks to steps = [Press(Up), Press(Up), Press(Left), Press(Up), Press(Right), Press(Left), Back]
+cc b1cc7add4ca12caf03fe4024c343c68ca5e7319380e042a1cafa3c476ac7ebe0 # shrinks to steps = [Press(Up), Back]
+cc bdcd43ae4c6c64639c5105b576fd9346934347e3c9072b9fc8e6b16452b07354 # shrinks to steps = [Press(Right), Hold { arrow: Down, repeats: 2 }]

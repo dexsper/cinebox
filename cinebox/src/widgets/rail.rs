@@ -182,6 +182,9 @@ fn item_ui(ui: &Ui, item: &Item, theme: &Theme) -> bool {
     let Item { rect, entry, index, is_active, reveal } = *item;
     let text = label(entry);
     let response = pointing(ui.interact(rect, item_id(index), Sense::click()));
+    // Open, the rail covers the page's first column: the D-pad measures from its closed edge.
+    let collapsed = Rect::from_min_size(rect.min, vec2(WIDTH - ITEM_INSET * 2.0, ITEM_H));
+    focus::rest_at(ui.ctx(), response.id, collapsed);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_active, text.as_ref()));
 
     let painter = ui.painter();

@@ -39,14 +39,20 @@ pub(crate) fn edit_gate(ui: &mut Ui, rect: Rect, edit_id: Id) -> EditGate {
     EditGate { interactive: start, stop: Some(stop) }
 }
 
-/// After the `TextEdit` is shown: typing ended (Enter or Back), so the D-pad
-/// continues from the field.
+/// After the `TextEdit` is shown: typing ended with the focus nowhere (Enter
+/// or Back), so the D-pad continues from the field. Ended by an arrow that
+/// moved the focus on, it stays where the arrow took it.
 pub(crate) fn edit_done(ui: &Ui, edit: &Response) {
     if !directional(ui.ctx()) {
         return;
     }
 
     if !edit.lost_focus() {
+        return;
+    }
+
+    let moved_on = ui.ctx().memory(egui::Memory::focused).is_some_and(|id| id != edit.id);
+    if moved_on {
         return;
     }
 

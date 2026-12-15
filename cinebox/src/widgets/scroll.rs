@@ -20,8 +20,6 @@ const WHEEL_TAKEN: &str = "cinebox-wheel-taken";
 const REVEALED: &str = "cinebox-scroll-revealed";
 const BUILDING: &str = "cinebox-scroll-building";
 const GLIDE_TOP: &str = "cinebox-scroll-glide-top";
-#[cfg(test)]
-const HEADING_TOP: &str = "cinebox-scroll-heading-top";
 const BOTTOM_FADE_SIZE: f32 = 56.0;
 const BOTTOM_FADE_STRENGTH: f32 = 0.72;
 const BOTTOM_FADE_BANDS: u8 = 12;
@@ -55,6 +53,10 @@ struct Coast {
     /// The egui `ScrollArea` this coast drives.
     area: Id,
     shelf_drag: ShelfDrag,
+    /// Where the heading of a shelf made with [`headed`] began last frame.
+    heading_top: Option<f32>,
+    /// The last pass it moved in or was asked to scroll in: see [`is_settled`].
+    stirred_in: Option<u64>,
 }
 
 /// Whether the finger dragging a shelf has picked an axis yet.
@@ -80,6 +82,8 @@ impl Default for Coast {
             height: 0.0,
             area: Id::NULL,
             shelf_drag: ShelfDrag::Undecided,
+            heading_top: None,
+            stirred_in: None,
         }
     }
 }
@@ -210,8 +214,7 @@ pub(crate) fn vertical_capped(ui: &mut Ui, id: impl AsIdSalt, max_height: f32, a
     show(ui, id, options, add);
 }
 
-/// What a scroll area showed last frame.
-#[cfg(test)]
+/// What a scroll area showed when it was last built.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AreaShape {
     /// The part of its content on screen.
@@ -221,7 +224,6 @@ pub(crate) struct AreaShape {
     pub(crate) heading_top: Option<f32>,
 }
 
-#[cfg(test)]
 impl AreaShape {
     /// Along the axis the area scrolls: across it egui may clip `view` to an
     /// area around it, which already decides what is shown there.
@@ -242,6 +244,7 @@ impl AreaShape {
     }
 
     /// All of `rect` is in view, give or take `slack`.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn shows_all(self, rect: Rect, slack: f32) -> bool {
         let (view, span) = self.scrolled(rect);
@@ -251,13 +254,11 @@ impl AreaShape {
 }
 
 /// `area` as [`enclosing`] names it.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn shape(ctx: &Context, area: Id) -> AreaShape {
     let coast = coast_of(ctx, area);
-    let heading_top = ctx.data(|d| d.get_temp::<f32>(area.with(HEADING_TOP)));
 
-    AreaShape { view: coast.view, is_vertical: coast.vertical, heading_top }
+    AreaShape { view: coast.view, is_vertical: coast.vertical, heading_top: coast.heading_top }
 }
 
 /// The scroll areas whose content is being built right now, outermost first.
@@ -322,6 +323,18 @@ pub(crate) fn reveal_page_top(response: &Response, page: Id) {
     if !in_page_itself {
         response.scroll_to_me(None);
     }
+}
+
+/// None of `areas` (as [`enclosing`] gives them) is still scrolling. egui lays
+/// an area out at last frame's offset before it moves the offset on, so a
+/// scroll asked for while one is under way lands past its target by that
+/// move: a held arrow ran Home's posters up under the header.
+#[must_use]
+pub(crate) fn is_settled(ctx: &Context, areas: &[Id]) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    let is_still = |area: &Id| coast_of(ctx, *area).stirred_in.is_none_or(|pass| pass.saturating_add(1) < now);
+
+    areas.iter().all(is_still)
 }
 
 /// How far a widget in `areas` (as [`enclosing`] gives them) has yet to move
@@ -391,6 +404,7 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     let AreaOptions { enabled, auto_shrink, max_height, is_reset, heading_top } = options;
     let coast_id = ui.id().with(("coast", &salt));
     let mut coast: Coast = ui.ctx().data(|d| d.get_temp(coast_id)).unwrap_or_default();
+    let last_offset = coast.offset;
 
     if is_reset {
         coast.offset = Vec2::ZERO;
@@ -483,6 +497,12 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     coast.rect = hit;
     coast.view = output.inner_rect;
     coast.vertical = enabled[1];
+    coast.heading_top = heading_top;
+    let has_moved = (output.state.offset - last_offset).length_sq() > 0.0;
+    if has_moved || revealed_inside || glide_top {
+        coast.stirred_in = Some(ui.ctx().cumulative_pass_nr());
+    }
+
     coast.offset = output.state.offset;
     coast.shown_y = output.inner_rect.top() - content_top;
     coast.height = ui.cursor().min.y - ui.spacing().item_spacing.y - origin.y;
@@ -499,11 +519,6 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     }
 
     ui.ctx().data_mut(|d| d.insert_temp(coast_id, coast));
-
-    #[cfg(test)]
-    if let Some(top) = heading_top {
-        ui.ctx().data_mut(|d| d.insert_temp(coast_id.with(HEADING_TOP), top));
-    }
 }
 
 /// egui pulls a nested area's bar up into view when the area ends below the

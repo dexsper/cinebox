@@ -1,6 +1,6 @@
 //! The two per-frame hooks the app calls around building its UI.
 
-use egui::{Context, RawInput};
+use egui::{Context, Id, RawInput};
 
 use super::{State, directional, modal, navigate, ring, with_state};
 use crate::theme::Theme;
@@ -13,6 +13,8 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
     }
 
     let last = with_state(ctx, std::mem::take);
+    let screen = ctx.content_rect();
+    let is_resized = last.screen.is_some_and(|before| before != screen);
     let mut next = State {
         content: last.content,
         before_modal: last.before_modal,
@@ -21,7 +23,9 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
         last_allowed: last.last_allowed,
         was_editing: ctx.text_edit_focused(),
         focused_before_input: ctx.memory(egui::Memory::focused),
-        revealed: last.revealed,
+        revealed: last.revealed.filter(|_| !is_resized),
+        vanished: vanished_stop(ctx, &last),
+        screen: Some(screen),
         ..State::default()
     };
 
@@ -29,10 +33,36 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
         ctx.memory_mut(|mem| mem.request_focus(stop));
     }
 
+    if let Some(stop) = next.vanished.filter(|stop| is_stop(&last, *stop)) {
+        next.vanished = None;
+        ctx.memory_mut(|mem| mem.request_focus(stop));
+    }
+
     modal::keep_in_modal(ctx, &last, &mut next);
     modal::start_focus(ctx, &last, raw_input);
 
     with_state(ctx, |live| *live = next);
+}
+
+/// The stop egui dropped the focus from because the last frame did not build
+/// it, kept for as long as nothing else takes the focus.
+fn vanished_stop(ctx: &Context, last: &State) -> Option<Id> {
+    if ctx.memory(egui::Memory::focused).is_some() {
+        return None;
+    }
+
+    let Some(before) = last.focused_before_input else { return last.vanished };
+
+    // Still built, it lost the focus some other way, like a click beside it.
+    if is_stop(last, before) {
+        return None;
+    }
+
+    Some(before)
+}
+
+fn is_stop(state: &State, id: Id) -> bool {
+    state.candidates.iter().any(|candidate| candidate.id == id)
 }
 
 /// After every widget of the frame is shown.

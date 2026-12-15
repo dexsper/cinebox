@@ -45,7 +45,6 @@ impl Device for QuietTv {}
 /// The app on a TV, and the locale held for as long as it reads its labels.
 struct Tv {
     harness: Harness<'static, Running>,
-    size: Vec2,
     /// The app asked the system to close it, as Back does at the root.
     is_closed: bool,
     _locale: MutexGuard<'static, ()>,
@@ -203,7 +202,7 @@ impl Tv {
             running,
         );
 
-        Self { harness, size: SCREEN, is_closed: false, _locale: locale }
+        Self { harness, is_closed: false, _locale: locale }
     }
 
     /// One frame through the hook eframe runs before the app sees its input.
@@ -279,7 +278,6 @@ impl Tv {
     }
 
     fn resize(&mut self, size: Vec2) {
-        self.size = size;
         self.harness.set_size(size);
         self.settle();
     }
@@ -426,7 +424,8 @@ impl Tv {
         };
 
         let name = self.name_of(focused);
-        let screen = Rect::from_min_size(Pos2::ZERO, self.size).expand(EDGE_SLACK);
+        // A TV lays out the same width in points at any size, so the screen in points is not the window's.
+        let screen = ctx.content_rect().expand(EDGE_SLACK);
         if !screen.contains_rect(stop.rect) {
             return Some(format!("{name} has the focus off screen at {:?}", stop.rect));
         }

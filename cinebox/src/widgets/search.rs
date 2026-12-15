@@ -154,21 +154,30 @@ impl SearchBar {
         platform::device(ctx).stop_speech_input();
     }
 
-    /// Stop listening, or close the history panel and surrender focus. `true`
-    /// when Escape was used.
+    /// Stop listening, end typing, or close the history panel. `true` when
+    /// Escape was used.
     pub(crate) fn consume_escape(&mut self, ctx: &egui::Context) -> bool {
         if self.listening {
             self.stop_voice(ctx);
             return true;
         }
 
-        let focused = ctx.memory(|mem| mem.has_focus(Id::new(EDIT_ID)));
-        if !self.history_open && !focused {
+        let is_typing = ctx.memory(|mem| mem.has_focus(Id::new(EDIT_ID)));
+        let is_history_shown = self.history_open && !self.history.is_empty();
+        self.history_open = false;
+        if is_typing {
+            ctx.memory_mut(|mem| mem.surrender_focus(Id::new(EDIT_ID)));
+            return true;
+        }
+
+        if !is_history_shown {
             return false;
         }
 
-        self.history_open = false;
-        ctx.memory_mut(|mem| mem.surrender_focus(Id::new(EDIT_ID)));
+        // egui drops the focus on Escape: the D-pad stays on the field it closed the history of.
+        if let Some(stop) = focus::focused_before_input(ctx) {
+            ctx.memory_mut(|mem| mem.request_focus(stop));
+        }
 
         true
     }

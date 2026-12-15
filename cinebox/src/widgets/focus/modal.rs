@@ -71,8 +71,11 @@ fn restore_after_modal(ctx: &Context, last: &State, next: &mut State, focused: O
         return;
     }
 
-    let is_focus_lost = focused.is_none_or(|id| ctx.read_response(id).is_none());
-    if !is_focus_lost {
+    // A drawer stops trapping the moment it starts to close, while its items
+    // are still built and focused until it has slid away.
+    let response = focused.and_then(|id| ctx.read_response(id));
+    let is_left_in_popup = response.as_ref().is_some_and(|response| Some(response.layer_id) == last.modal);
+    if response.is_some() && !is_left_in_popup {
         return;
     }
 

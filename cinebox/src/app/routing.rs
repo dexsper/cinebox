@@ -17,7 +17,7 @@ impl App {
 
         let returned = self.nav.current() != before;
         if let Some(id) = self.nav.focus_mark().filter(|_| returned) {
-            ctx.memory_mut(|mem| mem.request_focus(id));
+            focus::return_to(ctx, id);
         }
     }
 

@@ -151,7 +151,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "hits the bugs the ignored cases in `changes` name: a held Down, Back from details, the drawer"]
     fn every_kind_of_step_over_home_keeps_a_focus_in_view(
         steps in prop::collection::vec(any_step(), 1..=LONGEST_WALK),
     ) {

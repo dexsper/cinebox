@@ -15,20 +15,16 @@ impl State {
         candidate.map_or(&[], |candidate| &candidate.areas)
     }
 
+    /// Where the D-pad sees `id`, which [`super::rest_at`] may set apart from
+    /// where it is drawn (`drawn`).
+    fn rect_of(&self, id: Id, drawn: Rect) -> Rect {
+        let candidate = self.candidates.iter().find(|candidate| candidate.id == id);
+        candidate.map_or(drawn, |candidate| candidate.rect)
+    }
+
     fn group_mates(&self, id: Id) -> &[Id] {
         let group = self.groups.iter().find(|group| group.members.contains(&id));
         group.map_or(&[], |group| &group.members)
-    }
-
-    /// While a page glides to its top, what is on it counts where it will be:
-    /// the focused widget can still be up under the bar it is moving away from.
-    fn settled_candidates(&self, ctx: &Context) -> Vec<Candidate> {
-        let settled = self.candidates.iter().map(|candidate| Candidate {
-            rect: candidate.rect.translate(scroll::glide_left(ctx, &candidate.areas)),
-            ..candidate.clone()
-        });
-
-        settled.collect()
     }
 
     fn arrival(&self, target: Id, from: Id) -> Id {
@@ -46,6 +42,9 @@ impl State {
 }
 use crate::platform::{self, Direction, UiSound};
 use crate::widgets::scroll;
+
+/// Layout rounding: edges this close count as touching.
+const ROW_SLACK: f32 = 0.5;
 
 struct ArrowPress {
     direction: Direction,
@@ -66,10 +65,6 @@ impl Hold {
 }
 
 pub(super) fn step(ctx: &Context, state: &State) {
-    if ctx.text_edit_focused() {
-        return;
-    }
-
     let Some(press) = ctx.input(|i| i.events.iter().find_map(arrow_press)) else {
         return;
     };
@@ -77,6 +72,11 @@ pub(super) fn step(ctx: &Context, state: &State) {
     let Some(focused) = ctx.memory(egui::Memory::focused) else {
         return;
     };
+
+    if ctx.text_edit_focused() {
+        leave_field(ctx, state, focused, &press);
+        return;
+    }
 
     let held = state.holds.iter().any(|hold| hold.keeps(focused, press.direction));
     if held {
@@ -91,7 +91,7 @@ pub(super) fn step(ctx: &Context, state: &State) {
     ctx.memory_mut(|mem| mem.move_focus(FocusDirection::None));
     ctx.request_repaint();
 
-    let Some(nearest) = next_stop(ctx, state, focused, from.rect, press.direction) else {
+    let Some(nearest) = next_stop(ctx, state, focused, state.rect_of(focused, from.rect), press.direction) else {
         return;
     };
 
@@ -100,6 +100,25 @@ pub(super) fn step(ctx: &Context, state: &State) {
         return;
     }
 
+    move_to(ctx, target, &press);
+}
+
+/// Up or Down while typing ends it and moves on from the field, as Android TV
+/// asks: a one-line field has nowhere to take them. Left and Right stay with
+/// the cursor.
+fn leave_field(ctx: &Context, state: &State, edit: Id, press: &ArrowPress) {
+    if matches!(press.direction, Direction::Left | Direction::Right) {
+        return;
+    }
+
+    let Some((_, field)) = state.field_rings.iter().find(|(id, _)| *id == edit) else { return };
+
+    let Some(nearest) = next_stop(ctx, state, edit, *field, press.direction) else { return };
+
+    move_to(ctx, state.arrival(nearest, edit), press);
+}
+
+fn move_to(ctx: &Context, target: Id, press: &ArrowPress) {
     ctx.memory_mut(|mem| mem.request_focus(target));
     let sound = UiSound::Navigate { direction: press.direction, repeat: press.repeat };
     platform::device(ctx).play_sound(sound);
@@ -108,11 +127,20 @@ pub(super) fn step(ctx: &Context, state: &State) {
 /// The stop an arrow moves to from `focused`: the first rule that finds one wins.
 fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: Direction) -> Option<Id> {
     let areas = state.areas_of(focused);
-    let from = from.translate(scroll::glide_left(ctx, areas));
-    let reachable = |target: &Candidate| !turns_into_another_row(target, from, areas, direction);
-    let candidates = state.settled_candidates(ctx).into_iter().filter(reachable).collect::<Vec<_>>();
-
     let mates = state.group_mates(focused);
+    let from = from.translate(scroll::glide_left(ctx, areas));
+    let shown = state.candidates.iter().filter(|target| is_shown(ctx, target, areas));
+    let settled = shown.map(|target| settle(ctx, target)).collect::<Vec<_>>();
+    let leaves_in_line = leaves_only_in_line(&settled, mates, areas, direction);
+    let reachable = |target: &&Candidate| {
+        let is_outside = !mates.contains(&target.id) && !shares_area(&target.areas, areas);
+        let is_off_line = leaves_in_line && is_outside && !in_line(from, target.rect, direction);
+
+        !is_off_line && !turns_into_another_row(target, from, areas, direction)
+    };
+    let ahead = settled.iter().filter(reachable).cloned().collect::<Vec<_>>();
+    let candidates = within_next_row(ctx, focused, direction, ahead);
+
     if let Some(found) = nearest_in_group(ctx, from, direction, &candidates, mates) {
         return Some(found);
     }
@@ -125,7 +153,123 @@ fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: D
         return Some(found);
     }
 
-    nearest_group_beside(ctx, from, direction, &candidates, &state.groups)
+    nearest_group_beside(ctx, from, direction, &settled, &state.groups)
+}
+
+/// While a page glides to its top, what is on it counts where it will be:
+/// the focused widget can still be up under the bar it is moving away from.
+fn settle(ctx: &Context, candidate: &Candidate) -> Candidate {
+    let rect = candidate.rect.translate(scroll::glide_left(ctx, &candidate.areas));
+
+    Candidate { rect, ..candidate.clone() }
+}
+
+/// W3C spatial navigation takes only what is in view: a stop scrolled out of
+/// a list the focus is not in does not count. One in the focus's own list
+/// does, since moving there scrolls it in.
+fn is_shown(ctx: &Context, candidate: &Candidate, areas: &[Id]) -> bool {
+    let mut own = candidate.areas.iter().filter(|area| !areas.contains(area));
+
+    own.all(|area| scroll::shape(ctx, *area).shows_part(candidate.rect))
+}
+
+fn shares_area(a: &[Id], b: &[Id]) -> bool {
+    a.iter().any(|area| b.contains(area))
+}
+
+/// Along its group (down the side menu, across the header) or sideways out
+/// of its lists, the D-pad leaves only for a stop in line with it, as
+/// `FocusFinder` keeps to the beam: a wide 45° cone reaches the search bar
+/// from the end of a short shelf. The side menu beside a page is still
+/// reached from anywhere along it, by [`nearest_group_beside`].
+fn leaves_only_in_line(candidates: &[Candidate], mates: &[Id], areas: &[Id], direction: Direction) -> bool {
+    let is_sideways = matches!(direction, Direction::Left | Direction::Right);
+    if is_sideways && !areas.is_empty() {
+        return true;
+    }
+
+    let group = candidates.iter().filter(|candidate| mates.contains(&candidate.id)).collect::<Vec<_>>();
+    if group.is_empty() {
+        return false;
+    }
+
+    is_column(&group) != is_sideways
+}
+
+/// `FocusFinder.beamsOverlap`: `to` shares some of the band `from` sweeps along the arrow.
+fn in_line(from: Rect, to: Rect, direction: Direction) -> bool {
+    match direction {
+        Direction::Left | Direction::Right => to.bottom() > from.top() && to.top() < from.bottom(),
+        Direction::Up | Direction::Down => to.right() > from.left() && to.left() < from.right(),
+    }
+}
+
+/// Up or Down a page, the D-pad passes over no row: of the stops on the page
+/// only those in its own row and in the next row that way count, so the end
+/// of a short shelf is not skipped for a stop straight below it. A shelf's
+/// row takes in its heading.
+fn within_next_row(ctx: &Context, focused: Id, direction: Direction, candidates: Vec<Candidate>) -> Vec<Candidate> {
+    if matches!(direction, Direction::Left | Direction::Right) {
+        return candidates;
+    }
+
+    let Some(own) = candidates.iter().find(|candidate| candidate.id == focused) else { return candidates };
+
+    let Some(page) = scroll::innermost_page(ctx, &own.areas) else { return candidates };
+
+    let on_page = candidates.iter().filter(|candidate| candidate.areas.contains(&page));
+    let bands = on_page.map(|candidate| (candidate.id, band(ctx, candidate))).collect::<Vec<_>>();
+    let row_of = |id: Id| bands.iter().find(|(stop, _)| *stop == id).map(|(_, band)| row(*band, &bands));
+    let Some(own_row) = row_of(focused) else { return candidates };
+
+    let rows = bands.iter().map(|(_, band)| row(*band, &bands));
+    let next_row = nearest_row(rows, own_row, direction);
+    let counts = |candidate: &Candidate| {
+        let Some(row) = row_of(candidate.id) else { return true };
+
+        row == own_row || Some(row) == next_row
+    };
+
+    candidates.into_iter().filter(counts).collect()
+}
+
+/// The first of `rows` wholly past `own` that way.
+fn nearest_row(rows: impl Iterator<Item = Rangef>, own: Rangef, direction: Direction) -> Option<Rangef> {
+    match direction {
+        Direction::Down => {
+            let below = rows.filter(|row| row.min >= own.max - ROW_SLACK);
+            below.min_by(|a, b| a.min.total_cmp(&b.min))
+        }
+        Direction::Up => {
+            let above = rows.filter(|row| row.max <= own.min + ROW_SLACK);
+            above.max_by(|a, b| a.max.total_cmp(&b.max))
+        }
+        Direction::Left | Direction::Right => None,
+    }
+}
+
+/// How far down the page a stop reaches: on a shelf, from its heading to its bottom.
+fn band(ctx: &Context, candidate: &Candidate) -> Rangef {
+    let rect = candidate.rect;
+    let Some(shelf) = candidate.areas.last() else { return rect.y_range() };
+
+    let shape = scroll::shape(ctx, *shelf);
+    let Some(heading_top) = shape.heading_top.filter(|_| !shape.is_vertical) else { return rect.y_range() };
+
+    let heading_top = heading_top + scroll::glide_left(ctx, &candidate.areas).y;
+
+    Rangef::new(heading_top.min(rect.top()), rect.bottom())
+}
+
+/// The widest of `bands` that takes in `band`, as a shelf's takes in its heading.
+fn row(band: Rangef, bands: &[(Id, Rangef)]) -> Rangef {
+    let covering = bands.iter().map(|(_, other)| *other).filter(|other| covers(other.expand(ROW_SLACK), band));
+
+    covering.max_by(|a, b| a.span().total_cmp(&b.span())).unwrap_or(band)
+}
+
+fn covers(outer: Rangef, inner: Rangef) -> bool {
+    outer.min <= inner.min && inner.max <= outer.max
 }
 
 fn arrow_press(event: &egui::Event) -> Option<ArrowPress> {
@@ -185,7 +329,7 @@ fn nearest_in_group(
 
     let along = candidates.iter().filter(|candidate| mates.contains(&candidate.id));
 
-    nearest(ctx, from, toward(direction), along)
+    nearest(ctx, from, direction, along)
 }
 
 /// A held arrow scrolls: it stops at the edge of the lists the focus is in
@@ -221,10 +365,9 @@ fn nearest_staying_in(
     candidates: &[Candidate],
     areas: &[Id],
 ) -> Option<Id> {
-    let toward = toward(direction);
     for area in areas.iter().rev() {
         let inside = || candidates.iter().filter(|candidate| candidate.areas.contains(area));
-        if let Some(found) = nearest(ctx, from, toward, inside()) {
+        if let Some(found) = nearest(ctx, from, direction, inside()) {
             return Some(found);
         }
 
@@ -233,18 +376,22 @@ fn nearest_staying_in(
         }
     }
 
-    nearest(ctx, from, toward, candidates)
+    nearest(ctx, from, direction, candidates)
 }
 
-/// The candidate closest to `from` within 45° of `toward`. Overlapping spans
-/// count as aligned, so the list item below beats a button off to the side.
+/// The candidate closest to `from` within 45° of `direction`. Overlapping
+/// spans count as aligned, so the list item below beats a button off to the
+/// side. Sideways, one in line beats any that is not (`FocusFinder.beamBeats`):
+/// from the side menu, a poster level with the item beats a heading above.
 fn nearest<'a>(
     ctx: &Context,
     from: Rect,
-    toward: Vec2,
+    direction: Direction,
     candidates: impl IntoIterator<Item = &'a Candidate>,
 ) -> Option<Id> {
-    let mut best: Option<(Id, f32)> = None;
+    let toward = toward(direction);
+    let is_sideways = matches!(direction, Direction::Left | Direction::Right);
+    let mut best: Option<(Id, (bool, f32))> = None;
 
     for candidate in candidates {
         let interactive = ctx.memory(|mem| mem.allows_interaction(candidate.layer));
@@ -262,7 +409,8 @@ fn nearest<'a>(
             continue;
         }
 
-        let score = offset.length() / (alignment * alignment);
+        let is_off_beam = is_sideways && !in_line(from, candidate.rect, direction);
+        let score = (is_off_beam, offset.length() / (alignment * alignment));
         let better = best.is_none_or(|(_, best_score)| score < best_score);
         if better {
             best = Some((candidate.id, score));
