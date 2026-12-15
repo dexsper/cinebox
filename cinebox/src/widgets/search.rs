@@ -292,65 +292,96 @@ impl SearchBar {
         self.paint_contents(ui, theme, rect)
     }
 
+    /// The magnifier, the field's D-pad stop and the field itself, created in that (focus) order.
     fn paint_contents(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect) -> Option<NavAction> {
+        let icon_rect = Rect::from_min_size(rect.min, egui::Vec2::splat(rect.height()));
+        let edit_rect = Rect::from_min_max(pos2(icon_rect.right(), rect.top()), rect.max);
+
+        if let Some(action) = self.icon(ui, theme, icon_rect) {
+            return Some(action);
+        }
+
+        let is_typing_allowed = self.field_stop(ui, rect, edit_rect);
+
+        self.text_edit(ui, theme, edit_rect, is_typing_allowed)
+    }
+
+    /// A click submits the query, or opens the field and its history while there is none.
+    fn icon(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect) -> Option<NavAction> {
         let directional = platform::profile(ui.ctx()).is_directional();
-        let icon_w = rect.height();
-        let icon_rect = Rect::from_min_size(rect.min, vec2(icon_w, rect.height()));
-        let icon_clicked = search_icon(ui, theme, icon_rect, directional);
-        if icon_clicked {
-            if let Some(action) = submit(&self.query) {
-                return Some(action);
-            }
-
-            self.history_open = true;
-            ui.ctx().memory_mut(|mem| mem.request_focus(Id::new(EDIT_ID)));
+        if !search_icon(ui, theme, rect, directional) {
+            return None;
         }
 
-        let edit_rect = Rect::from_min_max(pos2(rect.left() + icon_w, rect.top()), rect.max);
-        // On a remote the whole bar is one stop: OK opens the keyboard, whose
-        // search key submits.
-        let stop_rect = if directional { rect } else { edit_rect };
+        if let Some(action) = submit(&self.query) {
+            return Some(action);
+        }
+
+        self.history_open = true;
+        ui.ctx().memory_mut(|mem| mem.request_focus(Id::new(EDIT_ID)));
+
+        None
+    }
+
+    /// Under the D-pad the field is a stop until OK opens it. `true` while it takes typing.
+    fn field_stop(&mut self, ui: &mut Ui, bar: Rect, edit_rect: Rect) -> bool {
+        // On a remote the whole bar is one stop: OK opens the keyboard, whose search key submits.
+        let directional = platform::profile(ui.ctx()).is_directional();
+        let stop_rect = if directional { bar } else { edit_rect };
         let gate = focus::edit_gate(ui, stop_rect, Id::new(EDIT_ID));
-        // On TV the history drops down as soon as the D-pad reaches the field.
-        if gate.stop.as_ref().is_some_and(egui::Response::has_focus) {
+        let Some(stop) = &gate.stop else { return gate.interactive };
+
+        // Focused, the field turns its edge blue and drops the history down, so it needs no ring.
+        focus::shows_own_focus(stop);
+        if stop.has_focus() {
             self.history_open = true;
         }
 
-        let mut submitted = None;
+        gate.interactive
+    }
+
+    /// `Some` when Enter submits the query.
+    fn text_edit(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect, is_typing_allowed: bool) -> Option<NavAction> {
+        let builder = UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center));
+        let edit = ui.scope_builder(builder, |ui| self.add_edit(ui, theme, rect.height(), is_typing_allowed)).inner;
+
+        focus::edit_done(ui, &edit);
+        focus::shows_own_focus(&edit);
+        if edit.gained_focus() || edit.clicked() {
+            self.history_open = true;
+        }
+
+        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+        let should_submit = enter && (edit.has_focus() || edit.lost_focus());
+        if !should_submit {
+            return None;
+        }
+
+        submit(&self.query)
+    }
+
+    fn add_edit(&mut self, ui: &mut Ui, theme: &Theme, height: f32, is_typing_allowed: bool) -> egui::Response {
+        ui.spacing_mut().interact_size.y = height;
         let field_font = Sizes::of(ui.ctx(), theme).field_font;
-        ui.scope_builder(UiBuilder::new().max_rect(edit_rect).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.spacing_mut().interact_size.y = rect.height();
-            let hint = if self.listening { t!("search.listening") } else { t!("search.placeholder") };
-            let mut edit = ui.add(
-                TextEdit::singleline(&mut self.query)
-                    .id(Id::new(EDIT_ID))
-                    .font(theme.ui_font(field_font))
-                    .interactive(gate.interactive)
-                    .desired_width(f32::INFINITY)
-                    .vertical_align(Align::Center)
-                    .margin(Margin::ZERO)
-                    .hint_text(hint.as_ref())
-                    .frame(Frame::NONE)
-                    .text_color(theme.title),
-            );
+        let hint = if self.listening { t!("search.listening") } else { t!("search.placeholder") };
+        let mut edit = ui.add(
+            TextEdit::singleline(&mut self.query)
+                .id(Id::new(EDIT_ID))
+                .font(theme.ui_font(field_font))
+                .interactive(is_typing_allowed)
+                .desired_width(f32::INFINITY)
+                .vertical_align(Align::Center)
+                .margin(Margin::ZERO)
+                .hint_text(hint.as_ref())
+                .frame(Frame::NONE)
+                .text_color(theme.title),
+        );
 
-            let spec = TextInputSpec { purpose: TextPurpose::Text, action: TextAction::Search };
-            platform::text_input::field(&mut edit, spec, &mut self.query);
-            edit.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, hint.as_ref()));
-            focus::edit_done(ui, &edit);
-            if edit.gained_focus() || edit.clicked() {
-                self.history_open = true;
-            }
+        let spec = TextInputSpec { purpose: TextPurpose::Text, action: TextAction::Search };
+        platform::text_input::field(&mut edit, spec, &mut self.query);
+        edit.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, hint.as_ref()));
 
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
-            let should_submit = enter && (edit.has_focus() || edit.lost_focus());
-
-            if should_submit {
-                submitted = submit(&self.query);
-            }
-        });
-
-        submitted
+        edit
     }
 
     fn close_if_unfocused(&mut self, ctx: &egui::Context, layer: Rect) {
@@ -458,6 +489,7 @@ pub(crate) fn stop_ids() -> [Id; 2] {
 fn mic_button(ui: &mut Ui, theme: &Theme, rect: Rect, listening: bool) -> bool {
     let hint = t!("search.voice");
     let response = button::click_rect(ui, Id::new(MIC_ID), rect);
+    focus::chrome_mark(&response);
     let info = || WidgetInfo::selected(WidgetType::Button, true, listening, hint.as_ref());
     response.widget_info(info);
 
@@ -509,8 +541,11 @@ fn mic_colors(ui: &Ui, theme: &Theme, response: &egui::Response, listening: bool
 fn history_row(ui: &mut Ui, theme: &Theme, query: &str, sizes: Sizes) -> bool {
     let size = vec2(ui.available_width(), sizes.row_h);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+
     let id = ui.id().with(query);
     let response = pointing(ui.interact(rect, id, Sense::click()));
+
+    focus::chrome_mark(&response);
     let fill = button::fill_for_hover(ui, id, Color32::TRANSPARENT, theme.widget_hover);
     ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), fill);
 

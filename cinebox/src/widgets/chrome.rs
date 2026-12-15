@@ -232,7 +232,7 @@ fn hit_resize(ui: &Ui, rect: Rect, dir: ResizeDirection, cursor: CursorIcon, id:
 
 fn window_buttons(ui: &mut Ui, theme: &Theme) {
     let maximized = ui.input(|i| i.viewport().maximized).unwrap_or(false);
-    let close = chrome_btn(ui, theme, ICON_CLOSE, t!("window.close").as_ref(), ChromeLook::Close);
+    let close = window_btn(ui, theme, ICON_CLOSE, t!("window.close").as_ref(), ChromeLook::Close);
     if close.clicked() {
         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
@@ -240,11 +240,11 @@ fn window_buttons(ui: &mut Ui, theme: &Theme) {
     let max_icon = if maximized { ICON_FULLSCREEN_EXIT } else { ICON_FULLSCREEN };
     let max_hint = if maximized { t!("window.restore") } else { t!("window.maximize") };
 
-    if chrome_btn(ui, theme, max_icon, max_hint.as_ref(), ChromeLook::Plain).clicked() {
+    if window_btn(ui, theme, max_icon, max_hint.as_ref(), ChromeLook::Plain).clicked() {
         toggle_maximized(ui);
     }
 
-    let minimize = chrome_btn(ui, theme, ICON_REMOVE, t!("window.minimize").as_ref(), ChromeLook::Plain);
+    let minimize = window_btn(ui, theme, ICON_REMOVE, t!("window.minimize").as_ref(), ChromeLook::Plain);
     if minimize.clicked() {
         ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
     }
@@ -347,6 +347,18 @@ pub(crate) fn release_after_os_grab(ctx: &egui::Context, raw_input: &mut egui::R
 }
 
 fn chrome_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: ChromeLook) -> Response {
+    let response = button::pointing(icon_btn(ui, theme, icon, hint, look));
+    focus::chrome_mark(&response);
+
+    response
+}
+
+/// Minimize, maximize and close: the keys never reach them, as they never reach an OS title bar's.
+fn window_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: ChromeLook) -> Response {
+    icon_btn(ui, theme, icon, hint, look).on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: ChromeLook) -> Response {
     let size = Vec2::splat(theme.title_bar_h - 8.0);
     let idle = if look == ChromeLook::Lit { theme.chrome_btn_hover } else { theme.chrome_btn_idle };
     let hover = if look == ChromeLook::Close { theme.chrome_close_hover } else { theme.chrome_btn_hover };
@@ -372,5 +384,5 @@ fn chrome_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: 
 
     let enabled = clicked.enabled();
     clicked.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
-    button::pointing(clicked).on_hover_text(hint)
+    clicked.on_hover_text(hint)
 }

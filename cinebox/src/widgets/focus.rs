@@ -111,13 +111,25 @@ pub(crate) fn lit(response: &Response) -> bool {
 /// a side menu item's fill), so the shared ring is not added on top.
 #[must_use]
 pub(crate) fn own_mark(response: &Response) -> bool {
+    shows_own_focus(response);
+    lit(response)
+}
+
+/// A widget that shows focus its own way, so the shared ring is not added on top.
+pub(crate) fn shows_own_focus(response: &Response) {
     let focused = response.has_focus() && directional(&response.ctx);
     if focused {
         with_state(&response.ctx, |state| state.own_marks.push(response.id));
-        return true;
     }
+}
 
-    response.hovered()
+/// A title bar control, which lights up under the pointer: on a desktop the
+/// keys light it the same way, since no OS title bar rings its controls. The
+/// TV keeps the ring.
+pub(crate) fn chrome_mark(response: &Response) {
+    if platform::profile(&response.ctx).arrow_keys {
+        shows_own_focus(response);
+    }
 }
 
 /// Register a clickable as a focus stop. Must run where the widget is created
