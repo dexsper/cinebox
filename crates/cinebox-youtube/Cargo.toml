@@ -11,7 +11,7 @@ description = "YouTube InnerTube player + JS signature decipher for libmpv"
 
 [dependencies]
 cinebox-net.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -21,7 +21,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 httpmock.workspace = true
-tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

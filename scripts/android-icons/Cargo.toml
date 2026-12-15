@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-anyhow = "1"
+anyhow = "1.0.105"
 resvg = "0.48.1"
 
 # Not a member of the Cinebox workspace.
