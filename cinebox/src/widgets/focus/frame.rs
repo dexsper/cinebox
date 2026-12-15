@@ -2,12 +2,13 @@
 
 use egui::{Context, Id, RawInput};
 
-use super::{State, directional, modal, navigate, ring, with_state};
+use super::{State, directional, keyboard, modal, navigate, ring, with_state};
 use crate::theme::Theme;
 
 /// Before egui sees the frame's input (`raw_input_hook`): settle where focus
 /// should be, using what the previous frame registered.
 pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
+    let is_placing = keyboard::switch(ctx, raw_input);
     if !directional(ctx) {
         return;
     }
@@ -27,6 +28,9 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
         vanished: vanished_stop(ctx, &last),
         screen: Some(screen),
         shelf_stops: last.shelf_stops.clone(),
+        parked: last.parked,
+        pointer: last.pointer,
+        is_placing,
         ..State::default()
     };
 
@@ -78,5 +82,10 @@ pub(crate) fn end_frame(ctx: &Context, theme: &Theme) {
     }
 
     ring::paint(ctx, theme, &state);
+    if state.is_placing {
+        keyboard::place(ctx, &state);
+    }
+
     navigate::step(ctx, &state);
+    keyboard::hide_pointer(ctx);
 }

@@ -118,7 +118,7 @@ fn is_nav_press(event: &egui::Event) -> bool {
 
 /// The spot the screen or popup asked for, else its first widget inside
 /// `area`, else the first one at all.
-fn starting_point(ctx: &Context, last: &State, area: Option<Rect>) -> Option<Id> {
+pub(super) fn starting_point(ctx: &Context, last: &State, area: Option<Rect>) -> Option<Id> {
     let preferred = last.preferred.filter(|id| allowed(ctx, *id));
     if preferred.is_some() {
         return preferred;

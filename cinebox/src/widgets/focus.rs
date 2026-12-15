@@ -9,11 +9,12 @@
 
 mod edit_gate;
 mod frame;
+mod keyboard;
 mod modal;
 mod navigate;
 mod ring;
 
-use egui::{Context, EventFilter, Id, LayerId, PointerButton, Rect, Response, Ui};
+use egui::{Context, EventFilter, Id, LayerId, PointerButton, Pos2, Rect, Response, Ui};
 
 use crate::platform::{self, UiSound};
 use crate::widgets::scroll;
@@ -78,6 +79,12 @@ struct State {
     revealed: Option<Id>,
     /// The stop focused last on each shelf, as `(shelf, stop)`, the latest last.
     shelf_stops: Vec<(Id, Id)>,
+    /// The stop the mouse took the focus from, for the keys to return to.
+    parked: Option<Id>,
+    /// Where the mouse was when the keys took over.
+    pointer: Option<Pos2>,
+    /// An arrow switched to the keys this frame, so focus is placed, not moved.
+    is_placing: bool,
 }
 
 fn state_id() -> Id {

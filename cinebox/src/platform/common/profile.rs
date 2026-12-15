@@ -5,7 +5,7 @@
 pub enum Navigation {
     /// Mouse or touchpad: hover, click, wheel.
     Pointer,
-    /// A remote's D-pad moves a visible focus; OK activates.
+    /// A remote's D-pad or a keyboard's arrows move a visible focus; OK or Enter activates.
     Directional,
 }
 
@@ -36,6 +36,8 @@ pub struct Profile {
     /// The screen may crop the picture's edges (TV overscan); the user
     /// calibrates how much.
     pub overscan: bool,
+    /// A keyboard's arrows switch to directional navigation until the mouse is used again.
+    pub arrow_keys: bool,
     /// Logical width the layout is scaled to, where the OS density alone gets it wrong.
     pub layout_width: Option<f32>,
 }
@@ -48,6 +50,7 @@ impl Profile {
             windowing: Windowing::Desktop,
             viewing: Viewing::Near,
             overscan: false,
+            arrow_keys: true,
             layout_width: None,
         }
     }
@@ -60,6 +63,7 @@ impl Profile {
             windowing: Windowing::System,
             viewing: Viewing::Far,
             overscan: true,
+            arrow_keys: false,
             layout_width: Some(1280.0),
         }
     }
@@ -73,6 +77,7 @@ impl Profile {
             windowing: Windowing::System,
             viewing: Viewing::Near,
             overscan: false,
+            arrow_keys: false,
             layout_width: None,
         }
     }

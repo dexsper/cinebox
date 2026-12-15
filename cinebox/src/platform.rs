@@ -105,6 +105,11 @@ pub(crate) fn profile(ctx: &Context) -> Profile {
     profile.unwrap_or_default()
 }
 
+/// For a profile with `arrow_keys`, which switch it between pointer and directional navigation.
+pub(crate) fn set_navigation(ctx: &Context, navigation: Navigation) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<Profile>(profile_id()).navigation = navigation);
+}
+
 #[must_use]
 pub(crate) fn device(ctx: &Context) -> Arc<dyn Device> {
     let device = ctx.data(|data| data.get_temp::<Arc<dyn Device>>(device_id()));
