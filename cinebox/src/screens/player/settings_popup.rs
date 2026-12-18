@@ -2,22 +2,20 @@
 
 use cinebox_core::{TorrentPlaybackPrefs, VideoScale};
 use cinebox_player::{Features, Track, TrackKind};
-use egui::{Align, Color32, FontId, Label, Layout, Sense, Ui, UiBuilder, pos2, vec2};
-use egui_material_icons::icons::{ICON_ARROW_BACK, ICON_CHECK, ICON_CHEVRON_RIGHT};
+use egui::{Align, FontId, Label, Layout, Sense, Ui, UiBuilder, pos2, vec2};
+use egui_material_icons::icons::{ICON_ARROW_BACK, ICON_CHEVRON_RIGHT};
 use rust_i18n::t;
 
+use super::menu_row;
 use crate::platform;
 use crate::theme::Theme;
 use crate::widgets::poster::{self, Wrap};
 use crate::widgets::text;
 use crate::widgets::{button, focus};
 
-const ROW_H: f32 = 36.0;
-const ROW_GAP: f32 = 8.0;
 const VALUE_MIN_W: f32 = 48.0;
 const STEPPER_BTN: f32 = 26.0;
-/// In hand: rows and steppers a finger hits.
-const TOUCH_ROW_H: f32 = 48.0;
+/// In hand: steppers a finger hits.
 const TOUCH_STEPPER_BTN: f32 = 44.0;
 /// Above and below the stepper buttons inside their row.
 const STEPPER_ROW_PAD: f32 = 4.0;
@@ -149,7 +147,7 @@ fn video_size_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
 
     for scale in VideoScale::ALL {
         let is_selected = *scale == view.prefs.scale;
-        if radio_row(ui, theme, scale_label(*scale).as_ref(), is_selected) {
+        if radio(ui, theme, scale_label(*scale).as_ref(), is_selected) {
             out.scale = Some(*scale);
             out.page = Some(Page::Root);
         }
@@ -168,7 +166,7 @@ fn speed_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
 
     for speed in SPEEDS {
         let is_selected = (view.prefs.speed - speed).abs() < 0.01;
-        if radio_row(ui, theme, &speed_label(*speed), is_selected) {
+        if radio(ui, theme, &speed_label(*speed), is_selected) {
             out.speed = Some(*speed);
             out.page = Some(Page::Root);
         }
@@ -188,12 +186,12 @@ fn subtitles_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
     let subs: Vec<&Track> = view.tracks.iter().filter(|track| track.kind == TrackKind::Subtitle).collect();
     let is_none_selected = !subs.iter().any(|track| track.selected);
 
-    if radio_row(ui, theme, t!("player.subtitles_off").as_ref(), is_none_selected) {
+    if radio(ui, theme, t!("player.subtitles_off").as_ref(), is_none_selected) {
         out.sub = Some(SubtitlePick::Off);
     }
 
     for track in &subs {
-        if radio_row(ui, theme, &track_label(track), track.selected) {
+        if radio(ui, theme, &track_label(track), track.selected) {
             out.sub = Some(SubtitlePick::Track(track.id));
         }
     }
@@ -233,13 +231,18 @@ fn audio_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
     let audio = view.tracks.iter().filter(|track| track.kind == TrackKind::Audio);
 
     for track in audio {
-        if radio_row(ui, theme, &track_label(track), track.selected) {
+        if radio(ui, theme, &track_label(track), track.selected) {
             out.audio = Some(track.id);
             out.page = Some(Page::Root);
         }
     }
 
     out
+}
+
+/// A choice without a note; `true` when clicked.
+fn radio(ui: &mut Ui, theme: &Theme, label: &str, is_selected: bool) -> bool {
+    menu_row::choice(ui, theme, &menu_row::Choice { label, note: None, is_selected })
 }
 
 /// Human label for one mpv track.
@@ -289,28 +292,6 @@ fn selected_sub_label(tracks: &[Track]) -> String {
     selected.map_or_else(|| t!("player.subtitles_off").into_owned(), track_label)
 }
 
-/// Taller in hand, where a finger picks the row.
-fn row_height(ui: &Ui) -> f32 {
-    if platform::profile(ui.ctx()).is_handheld() { TOUCH_ROW_H } else { ROW_H }
-}
-
-/// The row's fill under the pointer and the D-pad, the selected one keeping its own.
-fn paint_row_fill(ui: &Ui, theme: &Theme, rect: egui::Rect, response: &egui::Response, selected: Option<Color32>) {
-    let fill = button::row_fill(theme, response, button::RowFills { idle: Color32::TRANSPARENT, selected });
-    if fill == Color32::TRANSPARENT {
-        return;
-    }
-
-    ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), fill);
-}
-
-fn hover_row(ui: &mut Ui, id_salt: &str) -> (egui::Rect, egui::Response) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_height(ui)), Sense::hover());
-    let response = button::click_rect(ui, ui.id().with(id_salt), rect);
-
-    (rect, response)
-}
-
 /// How much of `inner_w` the left label may take vs the right-hand value.
 ///
 /// The value shrinks first; the label only yields once the value is down to
@@ -322,7 +303,7 @@ fn split_row_widths(inner_w: f32, label_desired: f32, trailing_w: f32, has_value
         return (label_desired.min(after_icon), 0.0);
     }
 
-    let usable = (after_icon - 2.0 * ROW_GAP).max(0.0);
+    let usable = (after_icon - 2.0 * menu_row::ROW_GAP).max(0.0);
     let max_label = (usable - VALUE_MIN_W).max(0.0);
     let label = label_desired.min(max_label);
     let value = (usable - label).max(0.0);
@@ -330,15 +311,12 @@ fn split_row_widths(inner_w: f32, label_desired: f32, trailing_w: f32, has_value
     (label, value)
 }
 
-fn galley_y(rect: egui::Rect, height: f32) -> f32 {
-    rect.center().y - height * 0.5
-}
-
 fn submenu_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> egui::Response {
-    let (rect, mut response) = hover_row(ui, label);
-    paint_row_fill(ui, theme, rect, &response, None);
+    let row_h = menu_row::height(ui);
+    let (rect, mut response) = menu_row::hover(ui, label, row_h);
+    menu_row::paint_fill(ui, theme, rect, &response, None);
 
-    let inner = rect.shrink2(vec2(10.0, 4.0));
+    let inner = rect.shrink2(menu_row::ROW_PAD);
     let has_value = !value.is_empty();
 
     let icon = ICON_CHEVRON_RIGHT;
@@ -358,10 +336,10 @@ fn submenu_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> egui::Re
     let label_wrap = Wrap { color: theme.label, font_size: theme.text_body, width: label_width, max_rows: 1 };
     let label_galley = poster::wrap_lines(ui, theme, label, label_wrap);
 
-    let label_pos = pos2(inner.left(), galley_y(inner, label_galley.size().y));
+    let label_pos = pos2(inner.left(), menu_row::galley_y(inner, label_galley.size().y));
     ui.painter().galley(label_pos, label_galley, theme.label);
 
-    let icon_pos = pos2(inner.right() - icon_w, galley_y(inner, icon_galley.size().y));
+    let icon_pos = pos2(inner.right() - icon_w, menu_row::galley_y(inner, icon_galley.size().y));
     ui.painter().galley(icon_pos, icon_galley, theme.muted);
 
     if !has_value {
@@ -381,18 +359,19 @@ fn submenu_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> egui::Re
     let value_wrap = Wrap { color: theme.muted, font_size: theme.text_small, width: value_width, max_rows: 1 };
     let value_galley = poster::wrap_lines(ui, theme, value, value_wrap);
 
-    let value_x = icon_pos.x - ROW_GAP - value_galley.size().x;
-    let value_pos = pos2(value_x, galley_y(inner, value_galley.size().y));
+    let value_x = icon_pos.x - menu_row::ROW_GAP - value_galley.size().x;
+    let value_pos = pos2(value_x, menu_row::galley_y(inner, value_galley.size().y));
     ui.painter().galley(value_pos, value_galley, theme.muted);
 
     response
 }
 
 fn back_row(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
-    let (rect, response) = hover_row(ui, "back");
-    paint_row_fill(ui, theme, rect, &response, None);
+    let row_h = menu_row::height(ui);
+    let (rect, response) = menu_row::hover(ui, "back", row_h);
+    menu_row::paint_fill(ui, theme, rect, &response, None);
 
-    let inner = rect.shrink2(vec2(10.0, 4.0));
+    let inner = rect.shrink2(menu_row::ROW_PAD);
     let mut row = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
 
     row.label(ICON_ARROW_BACK.rich_text().size(theme.text_icon).color(theme.title));
@@ -403,53 +382,12 @@ fn back_row(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
     response.clicked()
 }
 
-fn radio_row(ui: &mut Ui, theme: &Theme, label: &str, is_selected: bool) -> bool {
-    let (rect, mut response) = hover_row(ui, label);
-    if is_selected {
-        focus::prefer(&response);
-    }
-
-    paint_row_fill(ui, theme, rect, &response, is_selected.then_some(theme.card_selected));
-
-    let inner = rect.shrink2(vec2(10.0, 4.0));
-
-    let check = ICON_CHECK;
-    let check_font = FontId::new(theme.text_icon, check.font_family());
-    let check_text = check.codepoint.to_owned();
-    let check_galley = ui.painter().layout_no_wrap(check_text, check_font, theme.title);
-
-    let trailing = if is_selected { check_galley.size().x + ROW_GAP } else { 0.0 };
-
-    let text_w = (inner.width() - trailing).max(1.0);
-    let label_font = theme.ui_font(theme.text_body);
-    let label_text = label.to_owned();
-    let label_full = ui.painter().layout_no_wrap(label_text, label_font, theme.label);
-    let label_desired = label_full.size().x;
-
-    if label_desired > text_w + 0.5 {
-        response = response.on_hover_text(label);
-    }
-
-    let label_wrap = Wrap { color: theme.label, font_size: theme.text_body, width: text_w, max_rows: 1 };
-    let label_galley = poster::wrap_lines(ui, theme, label, label_wrap);
-
-    let label_pos = pos2(inner.left(), galley_y(inner, label_galley.size().y));
-    ui.painter().galley(label_pos, label_galley, theme.label);
-
-    if is_selected {
-        let check_pos = pos2(inner.right() - check_galley.size().x, galley_y(inner, check_galley.size().y));
-        ui.painter().galley(check_pos, check_galley, theme.title);
-    }
-
-    response.clicked()
-}
-
 /// Label and value with minus and plus buttons. -1.0, 0.0 or 1.0 for the button pressed.
 fn stepper_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> f32 {
     let mut step = 0.0;
     let is_touch = platform::profile(ui.ctx()).is_handheld();
     let stepper_btn = if is_touch { TOUCH_STEPPER_BTN } else { STEPPER_BTN };
-    let row_h = if is_touch { stepper_btn + 2.0 * STEPPER_ROW_PAD } else { ROW_H };
+    let row_h = if is_touch { stepper_btn + 2.0 * STEPPER_ROW_PAD } else { menu_row::height(ui) };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     let inner = rect.shrink2(vec2(10.0, STEPPER_ROW_PAD));
 
@@ -459,7 +397,7 @@ fn stepper_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> f32 {
     let value_w = value_galley.size().x;
 
     let cluster = stepper_btn * 2.0 + 6.0 * 2.0 + value_w;
-    let label_w = (inner.width() - cluster - ROW_GAP).max(1.0);
+    let label_w = (inner.width() - cluster - menu_row::ROW_GAP).max(1.0);
 
     let mut row = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
 

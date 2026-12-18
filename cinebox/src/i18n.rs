@@ -261,6 +261,42 @@ pub(crate) fn format_releases(count: usize) -> String {
     t!("torrents.count.other", count = count).into_owned()
 }
 
+/// "45 minutes", a sleep timer's choice.
+#[must_use]
+pub(crate) fn format_sleep_minutes(count: u32) -> String {
+    if uses_slavic_plural() {
+        return match slavic_plural(count) {
+            SlavicPlural::One => t!("player.sleep.minutes.one", count = count).into_owned(),
+            SlavicPlural::Few => t!("player.sleep.minutes.few", count = count).into_owned(),
+            SlavicPlural::Many => t!("player.sleep.minutes.many", count = count).into_owned(),
+        };
+    }
+
+    if count == 1 {
+        return t!("player.sleep.minutes.one", count = count).into_owned();
+    }
+
+    t!("player.sleep.minutes.other", count = count).into_owned()
+}
+
+/// "1 hour", a sleep timer's choice.
+#[must_use]
+pub(crate) fn format_sleep_hours(count: u32) -> String {
+    if uses_slavic_plural() {
+        return match slavic_plural(count) {
+            SlavicPlural::One => t!("player.sleep.hours.one", count = count).into_owned(),
+            SlavicPlural::Few => t!("player.sleep.hours.few", count = count).into_owned(),
+            SlavicPlural::Many => t!("player.sleep.hours.many", count = count).into_owned(),
+        };
+    }
+
+    if count == 1 {
+        return t!("player.sleep.hours.one", count = count).into_owned();
+    }
+
+    t!("player.sleep.hours.other", count = count).into_owned()
+}
+
 fn uses_slavic_plural() -> bool {
     matches!(&*rust_i18n::locale(), "ru" | "uk")
 }

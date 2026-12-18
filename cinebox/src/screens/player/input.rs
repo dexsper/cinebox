@@ -21,7 +21,7 @@ impl PlayerScreen {
                 self.turn_settings_page(page, Page::Root);
                 return true;
             }
-            Popup::Settings(_) | Popup::Playlist | Popup::Volume => {
+            Popup::Settings(_) | Popup::Playlist | Popup::Volume | Popup::Sleep => {
                 self.popup = Popup::None;
                 return true;
             }

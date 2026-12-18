@@ -131,6 +131,21 @@ player:
   skip_recap: "Пропустити «раніше»"
   skip_credits: "Пропустити титри"
   skip_preview: "Пропустити превʼю"
+  sleep:
+    title: "Таймер сну"
+    off: "Вимкнено"
+    end_of_video: "Після закінчення відео"
+    pause_in: "Пауза через %{time}"
+    minutes:
+      one: "%{count} хвилина"
+      few: "%{count} хвилини"
+      many: "%{count} хвилин"
+      other: "%{count} хвилин"
+    hours:
+      one: "%{count} година"
+      few: "%{count} години"
+      many: "%{count} годин"
+      other: "%{count} годин"
   scale:
     default: "За замовчуванням"
     expand: "Розширити"

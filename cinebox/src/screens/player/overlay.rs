@@ -7,9 +7,9 @@ use egui::{
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
-    ICON_FORWARD_10, ICON_FULLSCREEN, ICON_FULLSCREEN_EXIT, ICON_PAUSE, ICON_PLAY_ARROW, ICON_PLAYLIST_PLAY,
-    ICON_REPLAY_10, ICON_SETTINGS, ICON_SKIP_NEXT, ICON_SKIP_PREVIOUS, ICON_VOLUME_MUTE, ICON_VOLUME_OFF,
-    ICON_VOLUME_UP,
+    ICON_BEDTIME, ICON_FORWARD_10, ICON_FULLSCREEN, ICON_FULLSCREEN_EXIT, ICON_PAUSE, ICON_PLAY_ARROW,
+    ICON_PLAYLIST_PLAY, ICON_REPLAY_10, ICON_SETTINGS, ICON_SKIP_NEXT, ICON_SKIP_PREVIOUS, ICON_VOLUME_MUTE,
+    ICON_VOLUME_OFF, ICON_VOLUME_UP,
 };
 use rust_i18n::t;
 
@@ -154,6 +154,8 @@ pub(super) struct FooterView {
     pub is_touch: bool,
     /// The last relative seeks: the playhead grows and shows their sum.
     pub seek_mark: Option<ShownMark>,
+    /// The sleep timer runs: its button keeps the active fill.
+    pub is_sleep_on: bool,
 }
 
 /// Clicks and rects reported by one footer frame.
@@ -167,6 +169,7 @@ pub(super) struct FooterOut {
     pub is_next_clicked: bool,
     pub is_playlist_clicked: bool,
     pub is_settings_clicked: bool,
+    pub is_sleep_clicked: bool,
     pub is_volume_clicked: bool,
     pub is_volume_hovered: bool,
     pub is_fullscreen_clicked: bool,
@@ -175,6 +178,7 @@ pub(super) struct FooterOut {
     pub rect: Rect,
     pub playlist_rect: Rect,
     pub settings_rect: Rect,
+    pub sleep_rect: Rect,
     pub volume_rect: Rect,
     /// Play/pause, where the D-pad lands when the controls are called up.
     pub play_id: Id,
@@ -190,6 +194,7 @@ impl FooterOut {
             is_next_clicked: false,
             is_playlist_clicked: false,
             is_settings_clicked: false,
+            is_sleep_clicked: false,
             is_volume_clicked: false,
             is_volume_hovered: false,
             is_fullscreen_clicked: false,
@@ -197,6 +202,7 @@ impl FooterOut {
             rect: Rect::NOTHING,
             playlist_rect: Rect::NOTHING,
             settings_rect: Rect::NOTHING,
+            sleep_rect: Rect::NOTHING,
             volume_rect: Rect::NOTHING,
             play_id: Id::NULL,
         }
@@ -381,7 +387,7 @@ fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Row, out: 
 
     let mut center = ui.new_child(UiBuilder::new().max_rect(cluster).layout(Layout::left_to_right(Align::Center)));
     center.spacing_mut().item_spacing.x = BTN_GAP;
-    let on = BtnLook { size: Vec2::splat(row.btn), is_enabled: true };
+    let on = BtnLook { size: Vec2::splat(row.btn), is_enabled: true, is_active: false };
 
     if has_file_skip {
         let look = BtnLook { is_enabled: view.file_index > 0, ..on };
@@ -415,7 +421,7 @@ fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Row, out: 
 /// Returns the left edge of the buttons it drew.
 fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: &mut FooterOut) -> f32 {
     let side = if view.is_touch { TOUCH_BTN } else { BTN };
-    let on = BtnLook { size: Vec2::splat(side), is_enabled: true };
+    let on = BtnLook { size: Vec2::splat(side), is_enabled: true, is_active: false };
     let mut right = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
     right.spacing_mut().item_spacing.x = BTN_GAP;
 
@@ -439,6 +445,11 @@ fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: 
     let settings = icon_btn(&mut right, theme, ICON_SETTINGS, t!("nav.settings").as_ref(), on);
     out.is_settings_clicked = settings.clicked();
     out.settings_rect = settings.rect;
+
+    let sleep_look = BtnLook { is_active: view.is_sleep_on, ..on };
+    let sleep = icon_btn(&mut right, theme, ICON_BEDTIME, t!("player.sleep.title").as_ref(), sleep_look);
+    out.is_sleep_clicked = sleep.clicked();
+    out.sleep_rect = sleep.rect;
 
     let playlist = if view.file_count > 1 {
         Some(icon_btn(&mut right, theme, ICON_PLAYLIST_PLAY, t!("player.playlist").as_ref(), on))
@@ -468,22 +479,23 @@ fn volume_icon(view: &FooterView) -> MaterialIcon {
     ICON_VOLUME_UP
 }
 
-/// A footer button's size and whether it takes clicks.
+/// A footer button's size, whether it takes clicks and whether what it turns on is on.
 #[derive(Clone, Copy)]
 struct BtnLook {
     size: Vec2,
     is_enabled: bool,
+    is_active: bool,
 }
 
 fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: BtnLook) -> Response {
-    let BtnLook { size, is_enabled } = look;
+    let BtnLook { size, is_enabled, is_active } = look;
     let ghost = button::Ghost {
         icon,
         icon_size: theme.text_cta_icon,
         hint,
         size,
         radius: theme.radius_card,
-        idle: theme.chrome_btn_idle,
+        idle: if is_active { theme.widget_active } else { theme.chrome_btn_idle },
         hover: theme.chrome_btn_hover,
         is_enabled,
     };

@@ -1,8 +1,10 @@
 //! In-window player: full-bleed video, floating auto-hiding chrome, popups,
 //! true OS fullscreen, and a TorrServer buffering phase.
 
+mod banner;
 mod buffering;
 mod input;
+mod menu_row;
 mod overlay;
 mod playlist_popup;
 mod progress;
@@ -10,6 +12,8 @@ mod session;
 mod settings_popup;
 mod skip;
 mod skip_overlay;
+mod sleep;
+mod sleep_overlay;
 mod volume;
 
 use std::sync::Arc;
@@ -25,6 +29,7 @@ use tracing::{info, trace, warn};
 
 use self::buffering::{Buffering, PreloadMeter};
 use self::overlay::{Activity, FooterOut, FooterView, SeekMark};
+use self::sleep::SleepTimer;
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{MediaCommand, Orientation};
@@ -125,6 +130,11 @@ impl PlayerState {
     fn is_youtube(&self) -> bool {
         self.source.is_youtube()
     }
+
+    #[must_use]
+    fn playhead(&self) -> skip::Playhead {
+        skip::Playhead { time_secs: self.time, duration_secs: self.duration, is_paused: self.is_paused }
+    }
 }
 
 /// What [`PlayerScreen::stop`] leaves behind.
@@ -159,6 +169,7 @@ enum Popup {
     Settings(settings_popup::Page),
     Playlist,
     Volume,
+    Sleep,
 }
 
 /// Everything one load needs; the single path shared by start / next / prev / jump.
@@ -208,6 +219,8 @@ pub(crate) struct PlayerScreen {
     clicks: input::Clicks,
     /// The last run of relative seeks, shown in the seek bar's grown playhead.
     seek_mark: Option<SeekMark>,
+    /// Kept across the files of one playback, cleared when it stops.
+    sleep: SleepTimer,
 }
 
 impl Default for PlayerScreen {
@@ -235,6 +248,7 @@ impl Default for PlayerScreen {
             taps: input::Taps::default(),
             clicks: input::Clicks::default(),
             seek_mark: None,
+            sleep: SleepTimer::default(),
         }
     }
 }
@@ -286,6 +300,7 @@ impl PlayerScreen {
         device.keep_screen_on(false);
         device.set_orientation(Orientation::Free);
         self.session.clear(ctx);
+        self.sleep = SleepTimer::default();
 
         played
     }
@@ -347,6 +362,13 @@ impl PlayerScreen {
         self.sync_fullscreen(ctx);
         self.poll_buffering(svc);
 
+        let is_playing = matches!(&self.phase, Some(PlayerPhase::Playing(state)) if !state.is_paused);
+        let has_run_out = self.sleep.count(is_playing, Instant::now());
+        if self.sleep.is_on() {
+            // The countdown runs here, which needs frames even while nothing on screen changes.
+            ctx.request_repaint_after(SLEEP_TICK);
+        }
+
         let Some(PlayerPhase::Playing(state)) = &mut self.phase else { return };
 
         let Some(player) = &svc.player else { return };
@@ -370,6 +392,10 @@ impl PlayerScreen {
         state.video_size = snapshot.video_size;
         state.subtitle = snapshot.subtitle;
 
+        if self.sleep.wakes(snapshot.paused) {
+            crate::platform::device(ctx).keep_screen_on(true);
+        }
+
         if let Some(failure) = &snapshot.failure
             && state.error.is_none()
         {
@@ -388,7 +414,8 @@ impl PlayerScreen {
 
         let is_restart_due = snapshot.duration > 1.0 && state.track_tail(snapshot.time, snapshot.duration);
         let is_finished = snapshot.eof && state.has_played_before_tail;
-        let is_next_due = is_finished && svc.settings.player.auto_next && state.has_next();
+        let can_go_next = is_finished && svc.settings.player.auto_next && state.has_next();
+        let is_sleep_due = has_run_out || (is_finished && self.sleep.waits_for_end());
 
         if is_stalled {
             stop_player(svc);
@@ -404,7 +431,12 @@ impl PlayerScreen {
 
         self.save_progress(svc, false);
 
-        if is_next_due {
+        if is_sleep_due {
+            self.fall_asleep(svc, ctx);
+        }
+
+        // Asked after the timer fired: its pause keeps the next file back until playback resumes.
+        if can_go_next && !self.sleep.holds_next() {
             self.next_file(svc, ctx);
         }
 
@@ -575,8 +607,11 @@ impl PlayerScreen {
 
         // On touch the banner keeps clear of the whole footer, whose buttons a finger aims at.
         let floor = if is_touch { footer.rect } else { footer.seek_rect };
-        let banner = skip_overlay::show(&self.skip_state, &ctx, theme, rect, floor);
-        self.answer_skip_banner(svc, &ctx, &view, &banner);
+        let sleep_left = self.sleep.left(view.playhead(), self.prefs.speed);
+        let banners = [skip_overlay::banner(&self.skip_state, now), sleep_overlay::banner(sleep_left, view.is_paused)];
+        let [skip, sleep] = banner::show(&ctx, theme, banner::Place { video: rect, floor }, banners);
+        self.answer_skip_banner(svc, &ctx, &view, &skip);
+        self.answer_sleep_banner(svc, &ctx, &sleep);
         self.apply_footer(svc, &ctx, &footer, &click);
 
         // Last, so that it wins over the pointing hand of the clickable video.
@@ -632,6 +667,7 @@ impl PlayerScreen {
             can_fullscreen: profile.is_desktop_window(),
             is_directional: profile.is_directional(),
             seek_mark: self.seek_mark.and_then(|mark| mark.shown(now)),
+            is_sleep_on: self.sleep.is_on(),
         }
     }
 
@@ -650,20 +686,39 @@ impl PlayerScreen {
         svc: &mut Services,
         ctx: &egui::Context,
         view: &PlayingView,
-        banner: &skip_overlay::SkipBannerOut,
+        out: &banner::BannerOut,
     ) {
-        if banner.is_skip_clicked
+        if out.is_action_clicked
             && let Some((target, ty)) = self.skip_state.on_skip(view.duration)
         {
             self.skip_or_next(svc, ctx, target, view);
             self.save_skip_choice(svc, view, ty, true);
         }
 
-        if banner.is_cancel_clicked
+        if out.is_cancel_clicked
             && let Some(ty) = self.skip_state.on_cancel()
         {
             self.save_skip_choice(svc, view, ty, false);
         }
+    }
+
+    fn answer_sleep_banner(&mut self, svc: &mut Services, ctx: &egui::Context, out: &banner::BannerOut) {
+        if out.is_cancel_clicked {
+            self.sleep.set(sleep::SleepChoice::Off);
+        }
+
+        if out.is_action_clicked {
+            self.fall_asleep(svc, ctx);
+        }
+    }
+
+    /// The sleep timer ran out: pause, and let the screen go dark until playback resumes.
+    fn fall_asleep(&mut self, svc: &mut Services, ctx: &egui::Context) {
+        self.sleep.fire();
+        self.pause(svc);
+        self.popup = Popup::None;
+        self.save_progress(svc, true);
+        crate::platform::device(ctx).keep_screen_on(false);
     }
 
     fn save_skip_choice(&mut self, svc: &Services, view: &PlayingView, ty: SegmentType, is_armed: bool) {
@@ -699,6 +754,10 @@ impl PlayerScreen {
             self.toggle_popup(Popup::Playlist);
         }
 
+        if footer.is_sleep_clicked {
+            self.toggle_popup(Popup::Sleep);
+        }
+
         if footer.is_settings_clicked {
             self.toggle_popup(Popup::Settings(settings_popup::Page::Root));
         }
@@ -723,6 +782,7 @@ impl PlayerScreen {
             Popup::Settings(_) => self.settings_popup(ctx, svc, theme, footer.settings_rect),
             Popup::Playlist => self.playlist_popup(ctx, svc, theme, footer.playlist_rect),
             Popup::Volume => self.volume_popup(ctx, svc, theme, footer.volume_rect),
+            Popup::Sleep => self.sleep_popup(ctx, theme, footer.sleep_rect),
         }
     }
 
@@ -890,6 +950,43 @@ impl PlayerScreen {
         }
     }
 
+    fn sleep_popup(&mut self, ctx: &egui::Context, theme: &Theme, anchor: Rect) {
+        let Some(PlayerPhase::Playing(state)) = &self.phase else { return };
+
+        let playhead = state.playhead();
+        let speed = self.prefs.speed;
+        let view = sleep_overlay::MenuView {
+            choice: self.sleep.choice(),
+            left: self.sleep.left(playhead, speed),
+            file_left: sleep::file_left(playhead, speed),
+        };
+
+        let mut clicked = None;
+        let fly = if crate::platform::profile(ctx).is_handheld() {
+            let sheet = flyout::Placement { id: "player-sleep-sheet", anchor, width: SLEEP_SHEET_W };
+            overlay::side_sheet(ctx, theme, sheet, |ui, theme| {
+                crate::widgets::scroll::vertical(ui, "player-sleep-sheet-scroll", |ui| {
+                    clicked = sleep_overlay::menu(ui, theme, view);
+                });
+            })
+        } else {
+            let placement = flyout::Placement { id: "player-sleep-flyout", anchor, width: SLEEP_FLYOUT_W };
+            flyout::show(ctx, theme, placement, |ui, theme| {
+                clicked = sleep_overlay::menu(ui, theme, view);
+            })
+        };
+
+        if let Some(choice) = clicked {
+            self.sleep.set(choice);
+            self.popup = Popup::None;
+            return;
+        }
+
+        if fly.dismissed {
+            self.popup = Popup::None;
+        }
+    }
+
     fn toggle_popup(&mut self, popup: Popup) {
         let is_same = std::mem::discriminant(&self.popup) == std::mem::discriminant(&popup);
         if is_same {
@@ -920,9 +1017,14 @@ const RESUME_PRELOAD_MIN_SECS: f64 = 60.0;
 const STREAM_STALL: Duration = Duration::from_secs(20);
 /// How often the shown chrome repaints to keep its clock moving.
 const CHROME_TICK: Duration = Duration::from_millis(120);
-/// Content widths of the settings and playlist sheets in hand.
+/// How often the frames go on while the sleep timer counts down.
+const SLEEP_TICK: Duration = Duration::from_secs(1);
+/// Content widths of the settings, playlist and sleep timer sheets in hand.
 const SETTINGS_SHEET_W: f32 = 320.0;
 const PLAYLIST_SHEET_W: f32 = 380.0;
+const SLEEP_SHEET_W: f32 = 280.0;
+/// Content width of the sleep timer flyout.
+const SLEEP_FLYOUT_W: f32 = 240.0;
 
 /// The player can report `duration == 0` while the clock already advances.
 fn http_stream_started(time: f64, duration: f64) -> bool {
@@ -1289,7 +1391,8 @@ impl PlayerScreen {
     fn skip_or_next(&mut self, svc: &mut Services, ctx: &egui::Context, target: f64, view: &PlayingView) {
         let is_at_end = view.duration > 1.0 && target >= view.duration - 1.0;
 
-        if is_at_end && view.has_next && svc.settings.player.auto_next {
+        let is_next_on = svc.settings.player.auto_next && !self.sleep.holds_next();
+        if is_at_end && view.has_next && is_next_on {
             self.next_file(svc, ctx);
             return;
         }
@@ -1309,8 +1412,13 @@ impl PlayerScreen {
             }
         });
 
-        if is_applied == Some(true) {
-            state.is_paused = next;
+        if is_applied != Some(true) {
+            return;
+        }
+
+        state.is_paused = next;
+        if !next {
+            self.sleep.on_resume();
         }
     }
 

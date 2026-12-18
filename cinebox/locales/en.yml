@@ -131,6 +131,21 @@ player:
   skip_recap: "Skip recap"
   skip_credits: "Skip credits"
   skip_preview: "Skip preview"
+  sleep:
+    title: "Sleep timer"
+    off: "Off"
+    end_of_video: "End of video"
+    pause_in: "Pause in %{time}"
+    minutes:
+      one: "%{count} minute"
+      few: "%{count} minutes"
+      many: "%{count} minutes"
+      other: "%{count} minutes"
+    hours:
+      one: "%{count} hour"
+      few: "%{count} hours"
+      many: "%{count} hours"
+      other: "%{count} hours"
   scale:
     default: "Default"
     expand: "Expand"
