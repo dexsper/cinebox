@@ -1,8 +1,9 @@
 //! Volume flyout: vertical slider bound to the global player volume.
 
-use egui::{Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{self, Theme};
+use crate::widgets::text;
 
 /// Content width passed to the flyout so it hugs the slider.
 pub(super) const WIDTH: f32 = 28.0;
@@ -31,7 +32,7 @@ pub(super) fn slider(ui: &mut Ui, theme: &Theme, volume: &mut f64) -> bool {
         paint(ui, theme, rect, *volume, response.hovered() || scrubbing);
 
         ui.add_space(6.0);
-        ui.label(RichText::new(format!("{:.0}", *volume)).size(theme.text_caption).color(theme.muted_bright));
+        ui.label(text::plain(format!("{:.0}", *volume), theme.text_small, theme.muted_bright));
     });
 
     changed
@@ -39,7 +40,7 @@ pub(super) fn slider(ui: &mut Ui, theme: &Theme, volume: &mut f64) -> bool {
 
 fn paint(ui: &Ui, theme: &Theme, rect: Rect, volume: f64, engaged: bool) {
     let track = Rect::from_center_size(rect.center(), vec2(TRACK_W, rect.height()));
-    ui.painter().rect(track, 3.0, theme.input_bg, Stroke::new(1.0, theme.window_edge), StrokeKind::Inside);
+    ui.painter().rect(track, 3.0, theme.input_bg, theme.edge(), StrokeKind::Inside);
 
     let fraction = theme::fraction(volume / 100.0);
     let mut fill = track;

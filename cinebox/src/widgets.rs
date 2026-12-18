@@ -4,13 +4,16 @@ pub(crate) mod chips;
 pub(crate) mod chrome;
 pub(crate) mod combo;
 pub(crate) mod compact_nav;
+pub(crate) mod dialog;
 pub(crate) mod drawer;
 pub(crate) mod field;
 pub(crate) mod flyout;
 pub(crate) mod focus;
+pub(crate) mod heading;
 pub(crate) mod intro;
 pub(crate) mod lazy_rows;
 pub(crate) mod lists;
+pub(crate) mod media_row;
 pub(crate) mod multiselect;
 pub(crate) mod overscan;
 pub(crate) mod page_state;
@@ -20,8 +23,9 @@ pub(crate) mod rating;
 pub(crate) mod scroll;
 pub(crate) mod search;
 pub(crate) mod skeleton;
+pub(crate) mod text;
 
-use egui::{Align, Color32, Direction, Layout, RichText, Sense, Ui, UiBuilder, Vec2, vec2};
+use egui::{Align, Direction, Layout, RichText, Sense, Ui, UiBuilder, Vec2, vec2};
 
 use crate::theme::Theme;
 
@@ -54,10 +58,25 @@ pub(crate) fn page_spinner(ui: &mut Ui, theme: &Theme) {
     );
 }
 
-/// Centered status copy (errors, empty lists).
-pub(crate) fn page_message(ui: &mut Ui, theme: &Theme, text: &str, color: Color32) {
+/// A small spinner with what is running beside it, as in place of a check's result.
+pub(crate) fn busy_line(ui: &mut Ui, theme: &Theme, caption: &str) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().color(theme.muted));
+        ui.label(text::note(theme, caption));
+    });
+}
+
+/// A list with nothing in it: the note centered in what is left of the pane,
+/// and under it what to do about it.
+pub(crate) fn empty_page(ui: &mut Ui, theme: &Theme, title: &str, hint: Option<&str>) {
     in_remaining(ui, |ui| {
-        ui.label(RichText::new(text).font(theme.title_font(theme.text_display)).color(color));
+        ui.label(RichText::new(title).font(theme.title_font(theme.text_display)).color(theme.muted));
+        let Some(hint) = hint else {
+            return;
+        };
+
+        ui.add_space(6.0);
+        ui.label(text::plain(hint, theme.text_body, theme.muted_bright));
     });
 }
 

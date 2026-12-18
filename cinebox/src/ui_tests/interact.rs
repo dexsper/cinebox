@@ -89,8 +89,7 @@ fn interact_harness() -> Harness<'static, InteractState> {
                 ui.add(TextEdit::singleline(&mut state.query).hint_text("search"));
 
                 let id = ui.id().with("hit-row");
-                let fill = button::fill_for_hover(ui, id, theme.card, theme.widget_hover);
-                let shown = Frame::new().fill(fill).inner_margin(12.0).show(ui, |ui| {
+                let shown = Frame::new().fill(theme.card).inner_margin(12.0).show(ui, |ui| {
                     ui.label("The Hit");
                 });
 

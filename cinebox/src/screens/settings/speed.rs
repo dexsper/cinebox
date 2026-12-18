@@ -3,12 +3,13 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cinebox_torrserver::SpeedEvent;
-use egui::{Align2, Pos2, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Pos2, Sense, Shape, Stroke, Ui, pos2, vec2};
 use rust_i18n::t;
 
 use crate::i18n::errors::UserError;
 use crate::services::jobs::{self, JobError, TorrCtx};
 use crate::theme::{self, Theme};
+use crate::widgets::text;
 
 const MIN_SCALE: f64 = 20.0;
 const HEADROOM: f64 = 1.25;
@@ -157,7 +158,7 @@ pub(super) fn paint(ui: &mut Ui, theme: &Theme, meter: &SpeedMeter) {
     };
 
     ui.add_space(4.0);
-    ui.label(RichText::new(error).size(theme.text_small).color(theme.err));
+    ui.label(text::error(theme, error));
 }
 
 fn paint_gauge(ui: &mut Ui, theme: &Theme, live: &Live) {

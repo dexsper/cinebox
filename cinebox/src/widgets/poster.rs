@@ -439,6 +439,21 @@ pub(crate) fn rounded_image<'a>(
     rect
 }
 
+/// A title's own poster at full size with its watched and list marks, as the
+/// media page and the torrents page head show it.
+pub(crate) fn marked_image<'a>(
+    ui: &mut Ui,
+    theme: &Theme,
+    size: Vec2,
+    marks: TileMarks,
+    texture: impl FnOnce() -> ImageSlot<'a>,
+) -> Rect {
+    let poster = rounded_image(ui, size, theme, texture);
+    paint_marks(ui, poster, marks, theme, UNSCALED);
+
+    poster
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

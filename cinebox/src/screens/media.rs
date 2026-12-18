@@ -19,9 +19,11 @@ use crate::services::images::ImageSlot;
 use crate::services::jobs;
 use crate::theme::Theme;
 use crate::widgets::button::ExpandingIcon;
+use crate::widgets::heading;
 use crate::widgets::lists::{self, MenuPick};
 use crate::widgets::page_state::{ErrorChoice, error_page};
 use crate::widgets::poster::{ShelfFit, TileLook, Wrap};
+use crate::widgets::text;
 use crate::widgets::{self, flyout, focus, intro, poster, scroll, skeleton};
 
 use super::trailers::TrailersModal;
@@ -48,6 +50,8 @@ const RATING_BITS_GAP: f32 = 8.0;
 const NARROW_POSTER: Vec2 = vec2(120.0, 180.0);
 /// Between the hero's poster and its text column, and between stacked blocks.
 const NARROW_GAP: f32 = 16.0;
+/// Between the wide hero's head line and its title.
+const WIDE_NAMES_GAP: f32 = 6.0;
 /// Between the buttons under the hero on an upright phone.
 const NARROW_BUTTON_GAP: f32 = 12.0;
 /// Above and below the hero of a phone on its side, inside the page.
@@ -441,7 +445,7 @@ fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, lay
             let column_bottom = col_top + layout.sizes.poster.y;
 
             if let Some(tagline) = details.tagline.as_deref() {
-                ui.label(RichText::new(tagline).size(HERO_TAGLINE_SIZE).color(theme.title));
+                ui.label(text::plain(tagline, HERO_TAGLINE_SIZE, theme.title));
             }
 
             rating_group(ui, details, theme, column_bottom);
@@ -458,12 +462,8 @@ fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, lay
             let max_w = if layout.compact.is_some() { theme.overview_max_w.min(room) } else { theme.overview_max_w };
             ui.vertical(|ui| {
                 ui.set_max_width(max_w);
-                ui.label(
-                    RichText::new(t!("media.in_detail").as_ref())
-                        .font(theme.title_font(HERO_LABEL_SIZE))
-                        .color(theme.title),
-                );
-                ui.label(RichText::new(overview).size(HERO_OVERVIEW_SIZE).color(theme.body));
+                ui.label(text::title(theme, t!("media.in_detail").as_ref(), HERO_LABEL_SIZE));
+                ui.label(text::plain(overview, HERO_OVERVIEW_SIZE, theme.body));
             });
         }
 
@@ -530,7 +530,7 @@ fn rating_group(ui: &mut Ui, details: &MediaDetails, theme: &Theme, column_botto
     }
 
     if has_bits {
-        ui.label(RichText::new(bits.join(" | ")).size(theme.text_section).color(theme.title));
+        ui.label(text::plain(bits.join(" | "), theme.text_section, theme.title));
     }
 }
 
@@ -657,13 +657,13 @@ fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
             }
 
             ui.add_space(RATING_BITS_GAP);
-            ui.label(RichText::new(bits.join(" | ")).size(theme.text_body).color(theme.title));
+            ui.label(text::row_title(theme, bits.join(" | ")));
         });
 
         narrow_rating(ui, details, theme);
         if let Some(tagline) = details.tagline.as_deref() {
             ui.add_space(NARROW_BUTTON_GAP);
-            ui.label(RichText::new(tagline).size(theme.text_label).color(theme.title));
+            ui.label(text::plain(tagline, theme.text_label, theme.title));
         }
 
         ui.add_space(NARROW_GAP);
@@ -673,7 +673,7 @@ fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
             ui.add_space(NARROW_GAP);
             let heading = RichText::new(t!("media.in_detail").as_ref()).font(theme.title_font(theme.text_subtitle));
             ui.label(heading.color(theme.title));
-            ui.label(RichText::new(overview).size(theme.text_label).color(theme.body));
+            ui.label(text::plain(overview, theme.text_label, theme.body));
         }
 
         ui.add_space(NARROW_GAP);
@@ -689,7 +689,7 @@ fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
 
         for row in people_rows.iter().filter(|row| !row.items.is_empty()) {
             let heading_top = ui.cursor().top();
-            row_title(ui, theme, row.title);
+            heading::section(ui, theme, row.title);
             let cards = PersonRow { size, heading_top };
             out.action = person_cards(ui, row, svc, theme, cards).or(out.action.take());
         }
@@ -785,21 +785,12 @@ fn loading_narrow(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout
 fn narrow_hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, meta: impl FnOnce(&mut Ui)) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = NARROW_GAP;
-        let poster = poster::rounded_image(ui, hero.sizes.poster, theme, || {
-            svc.images.poster_path(hero.poster_path, svc.settings.tmdb.poster_size)
-        });
-        let marks = svc.tile_marks(hero.kind, hero.id);
-        poster::paint_marks(ui, poster, marks, theme, poster::UNSCALED);
+        paint_hero_poster(ui, svc, theme, hero);
 
         let col_w = ui.available_width();
         ui.vertical(|ui| {
             ui.set_width(col_w);
-            if !hero.head.is_empty() {
-                ui.label(RichText::new(hero.head).size(hero.sizes.head).color(theme.title));
-                ui.add_space(4.0);
-            }
-
-            ui.label(RichText::new(hero.title).font(theme.title_font(hero.sizes.title)).color(theme.title));
+            heading::names(ui, theme, &hero.names(heading::NAMES_GAP));
             meta(ui);
         });
     });
@@ -873,20 +864,10 @@ struct ButtonFace<'a> {
 
 /// On touch there is no hover to unfold an [`ExpandingIcon`], so the label shows from the start.
 fn labeled_button(ui: &mut Ui, theme: &Theme, face: &ButtonFace<'_>) -> egui::Response {
-    let atoms = (
-        Atom::grow(),
-        face.icon.rich_text().size(theme.text_cta_icon).color(face.tint),
-        RichText::new(face.label).size(theme.text_body).color(theme.title),
-        Atom::grow(),
-    );
+    let glyph = face.icon.rich_text().size(theme.text_cta_icon).color(face.tint);
     let opts = widgets::button::Opts::secondary(vec2(0.0, WATCH_BTN_SIZE.y)).selected(face.is_selected);
 
-    widgets::button::add_named(ui, theme, atoms, opts, Some(face.label))
-}
-
-fn row_title(ui: &mut Ui, theme: &Theme, title: &str) {
-    ui.add_space(12.0);
-    ui.label(RichText::new(title).font(theme.title_font(theme.text_section)).color(theme.title));
+    widgets::button::glyph_label(ui, theme, glyph, face.label, opts)
 }
 
 struct Hero<'a> {
@@ -898,13 +879,17 @@ struct Hero<'a> {
     sizes: HeroSizes,
 }
 
+impl Hero<'_> {
+    fn names(&self, gap: f32) -> heading::Names<'_> {
+        let HeroSizes { head: head_size, title: title_size, .. } = self.sizes;
+
+        heading::Names { head: self.head, title: self.title, head_size, title_size, gap }
+    }
+}
+
 fn hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, meta: impl FnOnce(&mut Ui, f32)) {
     ui.horizontal(|ui| {
-        let poster = poster::rounded_image(ui, hero.sizes.poster, theme, || {
-            svc.images.poster_path(hero.poster_path, svc.settings.tmdb.poster_size)
-        });
-        let marks = svc.tile_marks(hero.kind, hero.id);
-        poster::paint_marks(ui, poster, marks, theme, poster::UNSCALED);
+        paint_hero_poster(ui, svc, theme, hero);
         ui.add_space(28.0);
 
         let col_w = ui.available_width();
@@ -912,14 +897,17 @@ fn hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, meta: impl 
             ui.set_width(col_w);
             let col_top = ui.cursor().top();
 
-            if !hero.head.is_empty() {
-                ui.label(RichText::new(hero.head).size(hero.sizes.head).color(theme.title));
-                ui.add_space(6.0);
-            }
-
-            ui.label(RichText::new(hero.title).font(theme.title_font(hero.sizes.title)).color(theme.title));
+            // The wide hero's larger type sits a little further from its head line.
+            heading::names(ui, theme, &hero.names(WIDE_NAMES_GAP));
             meta(ui, col_top);
         });
+    });
+}
+
+fn paint_hero_poster(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>) {
+    let marks = svc.tile_marks(hero.kind, hero.id);
+    poster::marked_image(ui, theme, hero.sizes.poster, marks, || {
+        svc.images.poster_path(hero.poster_path, svc.settings.tmdb.poster_size)
     });
 }
 
@@ -1021,8 +1009,8 @@ fn fact(ui: &mut Ui, label: &str, value: &str, theme: &Theme) {
 }
 
 fn fact_lines(ui: &mut Ui, label: &str, value: &str, theme: &Theme) {
-    ui.label(RichText::new(label).size(theme.text_small).color(theme.muted));
-    ui.label(RichText::new(value).size(theme.text_section).color(theme.title));
+    ui.label(text::note(theme, label));
+    ui.label(text::plain(value, theme.text_section, theme.title));
 }
 
 /// Two facts to a row, each wrapping in its half.
@@ -1128,8 +1116,7 @@ fn paint_card(ui: &Ui, theme: &Theme, rect: Rect, size: &CardSize, face: &CardFa
 
 fn people(ui: &mut Ui, row: &CardRow<'_, CreditPerson>, svc: &Services, theme: &Theme) -> Option<NavAction> {
     let heading_top = ui.cursor().top();
-    ui.add_space(12.0);
-    ui.label(RichText::new(row.title).font(theme.title_font(theme.text_section)).color(theme.title));
+    heading::section(ui, theme, row.title);
 
     let size = CardSize::scaled(theme, poster::card_scale(ui.available_width()));
     person_cards(ui, row, svc, theme, PersonRow { size, heading_top })
@@ -1184,8 +1171,7 @@ fn shelf(ui: &mut Ui, row: &CardRow<'_, CatalogItem>, svc: &Services, theme: &Th
     }
 
     let heading_top = ui.cursor().top();
-    ui.add_space(12.0);
-    ui.label(RichText::new(row.title).font(theme.title_font(theme.text_section)).color(theme.title));
+    heading::section(ui, theme, row.title);
 
     // On a phone the tiles shrink to show that the row scrolls.
     let ShelfFit { scale, gap } = poster::shelf_fit(ui.ctx(), theme, ui.available_width());

@@ -12,6 +12,7 @@ use crate::theme::Theme;
 use crate::widgets::button::pointing;
 use crate::widgets::poster::{self, TileLook};
 use crate::widgets::scroll;
+use crate::widgets::text;
 
 const HEADING_ICON_GAP: f32 = 4.0;
 
@@ -39,7 +40,7 @@ pub(crate) fn shelf(ui: &mut Ui, shelf: &Shelf<'_>, svc: &Services, theme: &Them
 
     if items.is_empty() {
         if error.is_none() {
-            ui.label(RichText::new(t!("catalog.empty").as_ref()).size(theme.text_small).color(theme.muted));
+            ui.label(text::note(theme, t!("catalog.empty").as_ref()));
         }
 
         return heading_action;

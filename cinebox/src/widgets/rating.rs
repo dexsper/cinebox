@@ -4,9 +4,10 @@
 //! for the same movie/show, so the pill styling lives here instead of being
 //! duplicated per screen.
 
-use egui::{Align, Frame, Layout, Margin, RichText, Ui};
+use egui::{Align, Frame, Layout, Margin, Ui};
 
 use crate::theme::Theme;
+use crate::widgets::text;
 
 const PILL_MARGIN_X: i8 = 12;
 const PILL_MARGIN_Y: i8 = 6;
@@ -29,20 +30,20 @@ pub(crate) fn row(ui: &mut Ui, theme: &Theme, vote: Option<f32>, status: Option<
         if let Some(vote) = vote {
             pill(ui, theme, |ui| {
                 let score = format!("{vote:.1}");
-                ui.label(RichText::new(score).size(theme.text_subtitle).color(theme.rate));
-                ui.label(RichText::new("TMDB").size(theme.text_caption).color(theme.muted));
+                ui.label(text::plain(score, theme.text_subtitle, theme.rate));
+                ui.label(text::caption(theme, "TMDB"));
             });
         }
 
         if let Some(status) = status {
             pill(ui, theme, |ui| {
-                ui.label(RichText::new(status).size(theme.text_subtitle).color(theme.title));
+                ui.label(text::plain(status, theme.text_subtitle, theme.title));
             });
         }
 
         if let Some(cert) = cert {
             pill(ui, theme, |ui| {
-                ui.label(RichText::new(cert).size(theme.text_subtitle).color(theme.title));
+                ui.label(text::plain(cert, theme.text_subtitle, theme.title));
             });
         }
     });

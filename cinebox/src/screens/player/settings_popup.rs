@@ -2,13 +2,14 @@
 
 use cinebox_core::{TorrentPlaybackPrefs, VideoScale};
 use cinebox_player::{Features, Track, TrackKind};
-use egui::{Align, FontId, Label, Layout, RichText, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Color32, FontId, Label, Layout, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_ARROW_BACK, ICON_CHECK, ICON_CHEVRON_RIGHT};
 use rust_i18n::t;
 
 use crate::platform;
 use crate::theme::Theme;
 use crate::widgets::poster::{self, Wrap};
+use crate::widgets::text;
 use crate::widgets::{button, focus};
 
 const ROW_H: f32 = 36.0;
@@ -293,9 +294,19 @@ fn row_height(ui: &Ui) -> f32 {
     if platform::profile(ui.ctx()).is_handheld() { TOUCH_ROW_H } else { ROW_H }
 }
 
+/// The row's fill under the pointer and the D-pad, the selected one keeping its own.
+fn paint_row_fill(ui: &Ui, theme: &Theme, rect: egui::Rect, response: &egui::Response, selected: Option<Color32>) {
+    let fill = button::row_fill(theme, response, button::RowFills { idle: Color32::TRANSPARENT, selected });
+    if fill == Color32::TRANSPARENT {
+        return;
+    }
+
+    ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), fill);
+}
+
 fn hover_row(ui: &mut Ui, id_salt: &str) -> (egui::Rect, egui::Response) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_height(ui)), Sense::hover());
-    let response = button::pointing(ui.interact(rect, ui.id().with(id_salt), Sense::click()));
+    let response = button::click_rect(ui, ui.id().with(id_salt), rect);
 
     (rect, response)
 }
@@ -325,9 +336,7 @@ fn galley_y(rect: egui::Rect, height: f32) -> f32 {
 
 fn submenu_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> egui::Response {
     let (rect, mut response) = hover_row(ui, label);
-    if focus::lit(&response) {
-        ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), theme.widget_hover);
-    }
+    paint_row_fill(ui, theme, rect, &response, None);
 
     let inner = rect.shrink2(vec2(10.0, 4.0));
     let has_value = !value.is_empty();
@@ -381,16 +390,14 @@ fn submenu_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> egui::Re
 
 fn back_row(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
     let (rect, response) = hover_row(ui, "back");
-    if focus::lit(&response) {
-        ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), theme.widget_hover);
-    }
+    paint_row_fill(ui, theme, rect, &response, None);
 
     let inner = rect.shrink2(vec2(10.0, 4.0));
     let mut row = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
 
     row.label(ICON_ARROW_BACK.rich_text().size(theme.text_icon).color(theme.title));
     row.add_space(8.0);
-    row.label(RichText::new(title).size(theme.text_body).color(theme.title));
+    row.label(text::row_title(theme, title));
 
     ui.add_space(4.0);
     response.clicked()
@@ -402,12 +409,7 @@ fn radio_row(ui: &mut Ui, theme: &Theme, label: &str, is_selected: bool) -> bool
         focus::prefer(&response);
     }
 
-    let idle = if is_selected { theme.card_selected } else { egui::Color32::TRANSPARENT };
-    let fill = if focus::lit(&response) { theme.widget_hover } else { idle };
-
-    if fill != egui::Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), fill);
-    }
+    paint_row_fill(ui, theme, rect, &response, is_selected.then_some(theme.card_selected));
 
     let inner = rect.shrink2(vec2(10.0, 4.0));
 
@@ -463,7 +465,7 @@ fn stepper_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> f32 {
 
     row.add_sized(
         vec2(label_w, inner.height()),
-        Label::new(RichText::new(label).size(theme.text_small).color(theme.label)).truncate(),
+        Label::new(text::plain(label, theme.text_small, theme.label)).truncate(),
     );
 
     row.with_layout(Layout::right_to_left(Align::Center), |buttons| {
@@ -474,7 +476,7 @@ fn stepper_row(ui: &mut Ui, theme: &Theme, label: &str, value: &str) -> f32 {
             step = 1.0;
         }
 
-        buttons.label(RichText::new(value).size(theme.text_small).color(theme.muted_bright));
+        buttons.label(text::field_label(theme, value));
 
         if button::label(buttons, theme, "−", opts) {
             step = -1.0;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cinebox_core::{Section, language_key};
 use cinebox_tmdb::{ShelfRow, genres_for};
-use egui::{RichText, Ui, vec2};
+use egui::Ui;
 use egui_material_icons::icons::ICON_TUNE;
 use rust_i18n::t;
 
@@ -18,6 +18,7 @@ use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
+use crate::widgets::heading;
 use crate::widgets::page_state::{ErrorChoice, error_page};
 use crate::widgets::{self, scroll};
 
@@ -101,13 +102,7 @@ fn header(ui: &mut Ui, section: Section, theme: &Theme) -> Option<NavAction> {
     let mut action = None;
     let kind = section.primary_kind();
 
-    ui.add_space(8.0);
-    ui.label(
-        RichText::new(crate::i18n::section_title(section).as_ref())
-            .font(theme.title_font(theme.text_heading))
-            .color(theme.title),
-    );
-    ui.add_space(10.0);
+    heading::page(ui, theme, crate::i18n::section_title(section).as_ref());
 
     scroll::horizontal(ui, ("section-genres", section.as_key()), |ui| {
         ui.horizontal(|ui| {
@@ -115,7 +110,7 @@ fn header(ui: &mut Ui, section: Section, theme: &Theme) -> Option<NavAction> {
 
             let discover = t!("discover.title");
             let pad_y = button::icon_label_pad_y(ui, theme, ICON_TUNE, button::CHIP_H);
-            let opts = Opts::primary(vec2(button::CHIP_MIN_W, button::CHIP_H)).pad_y(pad_y);
+            let opts = Opts::chip(true).pad_y(pad_y);
             if button::icon_label(ui, theme, ICON_TUNE, discover.as_ref(), opts) {
                 action = Some(NavAction::OpenDiscover { section, filters: DiscoverFilters::new(kind) });
             }

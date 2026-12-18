@@ -5,8 +5,8 @@
 
 use cinebox_core::Section;
 use egui::{
-    Align2, Area, Context, FontId, Frame, Id, Margin, Order, Popup, PopupCloseBehavior, Rect, RectAlign, Sense,
-    SetOpenCommand, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align2, Area, Context, FontId, Id, Order, Popup, PopupCloseBehavior, Rect, RectAlign, Sense, SetOpenCommand, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::ICON_VIDEO_LIBRARY;
@@ -15,7 +15,8 @@ use rust_i18n::t;
 use crate::app::nav::RailEntry;
 use crate::platform;
 use crate::theme::Theme;
-use crate::widgets::button::pointing;
+use crate::widgets::button::click_rect;
+use crate::widgets::flyout;
 use crate::widgets::poster::{self, Wrap};
 use crate::widgets::rail::{self, ACCENT_W};
 
@@ -39,7 +40,6 @@ const ACCENT_LEN: f32 = 22.0;
 const ACCENT_INSET: f32 = 10.0;
 const MENU_W: f32 = 220.0;
 const MENU_ITEM_H: f32 = 48.0;
-const MENU_PAD: i8 = 8;
 const MENU_GAP: f32 = 8.0;
 /// Icon center and label start inside a menu row, as on the side rail.
 const MENU_ICON_X: f32 = 22.0;
@@ -143,7 +143,7 @@ pub(crate) fn bottom_bar(parent: &Ui, theme: &Theme, active: Option<RailEntry>) 
 fn paint_bar(ui: &Ui, theme: &Theme, back: Rect, home: Rect) {
     let painter = ui.painter();
     let radius = home.width() * 0.5;
-    let rule = Stroke::new(1.0, theme.window_edge);
+    let rule = theme.edge();
 
     painter.circle(home.center(), radius, theme.chrome_bg, rule);
     painter.rect_filled(back, 0.0, theme.chrome_bg);
@@ -191,7 +191,7 @@ pub(crate) fn slim_rail(parent: &Ui, body: Rect, theme: &Theme, active: Option<R
         ui.set_min_size(rect.size());
         ui.interact(rect, id, Sense::hover());
         ui.painter().rect_filled(rect, 0.0, theme.chrome_bg);
-        ui.painter().vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, theme.window_edge));
+        ui.painter().vline(rect.right() - 0.5, rect.y_range(), theme.edge());
 
         let column = Rect::from_min_max(pos2(rect.left() + edge, rect.top()), rect.max);
         rail_items(ui, theme, column, active)
@@ -222,7 +222,7 @@ fn rail_items(ui: &Ui, theme: &Theme, column: Rect, active: Option<RailEntry>) -
 
     top += SLIM_ITEM_H + ITEM_GAP;
     let rule_y = top + ITEM_GAP;
-    ui.painter().hline(left..=(left + item_size.x), rule_y, Stroke::new(1.0, theme.window_edge));
+    ui.painter().hline(left..=(left + item_size.x), rule_y, theme.edge());
 
     top += ITEM_GAP * 3.0;
     let library = Rect::from_min_size(pos2(left, top), item_size);
@@ -267,7 +267,7 @@ struct Place {
 /// An item with its icon above its label. `true` when tapped.
 fn side_item(ui: &Ui, theme: &Theme, place: Place, look: &SlotLook) -> bool {
     let Place { slot, rect, accent } = place;
-    let response = pointing(ui.interact(rect, slot_id(slot), Sense::click()));
+    let response = click_rect(ui, slot_id(slot), rect);
     let is_active = look.is_active;
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_active, &look.label));
 
@@ -320,7 +320,7 @@ fn paint_stacked(ui: &Ui, theme: &Theme, rect: Rect, look: &SlotLook) {
 
 /// Home: a larger round button standing out of the bar, icon only.
 fn home_item(ui: &Ui, theme: &Theme, disc: Rect, is_active: bool) -> bool {
-    let response = pointing(ui.interact(disc, slot_id(Slot::Home), Sense::click()));
+    let response = click_rect(ui, slot_id(Slot::Home), disc);
     let label = rail::label(RailEntry::Home);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_active, label.as_ref()));
 
@@ -360,11 +360,7 @@ fn sections_menu(
     active: Option<RailEntry>,
 ) -> Option<RailEntry> {
     let ctx = ui.ctx();
-    let frame = Frame::new()
-        .fill(theme.panel_elevated)
-        .stroke(Stroke::new(1.0, theme.window_edge))
-        .corner_radius(theme.rounding(theme.radius_dialog))
-        .inner_margin(Margin::same(MENU_PAD));
+    let frame = flyout::frame(theme, flyout::PAD);
 
     let shown = Popup::new(menu_id(), ctx.clone(), anchor.rect, ui.layer_id())
         .open_memory(is_toggled.then_some(SetOpenCommand::Toggle))
@@ -382,7 +378,7 @@ fn sections_menu(
 }
 
 fn menu_rows(ui: &mut Ui, theme: &Theme, active: Option<RailEntry>) -> Option<Section> {
-    let row_w = MENU_W - f32::from(MENU_PAD) * 2.0;
+    let row_w = MENU_W - f32::from(flyout::PAD) * 2.0;
     ui.set_width(row_w);
     ui.spacing_mut().item_spacing.y = ITEM_GAP;
     let mut picked = None;
@@ -402,7 +398,7 @@ fn menu_row(ui: &mut Ui, theme: &Theme, section: Section, is_active: bool) -> bo
     let label = rail::label(entry);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), MENU_ITEM_H), Sense::hover());
     let row_id = Id::new(("cinebox-sections-menu-row", section.as_key()));
-    let response = pointing(ui.interact(rect, row_id, Sense::click()));
+    let response = click_rect(ui, row_id, rect);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_active, label.as_ref()));
 
     let painter = ui.painter();

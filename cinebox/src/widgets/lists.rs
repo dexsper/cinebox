@@ -1,7 +1,7 @@
 //! Icons and the add-to-list popover for user lists.
 
 use cinebox_core::{LibraryList, LibraryMark, ListStatus};
-use egui::{Align, Layout, Rect, RichText, Sense, Ui, vec2};
+use egui::{Align, Color32, Layout, Rect, Sense, Ui, vec2};
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
     ICON_BOOKMARK_ADD, ICON_CHECK, ICON_CHECK_CIRCLE, ICON_DELETE, ICON_DO_NOT_DISTURB_ON, ICON_FAVORITE,
@@ -10,7 +10,8 @@ use egui_material_icons::icons::{
 use rust_i18n::t;
 
 use crate::theme::Theme;
-use crate::widgets::{button, focus};
+use crate::widgets::button;
+use crate::widgets::text;
 
 const ROW_H: f32 = 36.0;
 const MENU_W: f32 = 240.0;
@@ -99,15 +100,7 @@ struct Row<'a> {
     icon: MaterialIcon,
     label: &'a str,
     is_active: bool,
-    tint: egui::Color32,
-}
-
-fn row_fill(response: &egui::Response, is_active: bool, theme: &Theme) -> egui::Color32 {
-    if focus::lit(response) {
-        return theme.widget_hover;
-    }
-
-    if is_active { theme.widget_active } else { egui::Color32::TRANSPARENT }
+    tint: Color32,
 }
 
 fn row(ui: &mut Ui, theme: &Theme, row: &Row<'_>) -> bool {
@@ -117,13 +110,14 @@ fn row(ui: &mut Ui, theme: &Theme, row: &Row<'_>) -> bool {
     let response = button::pointing(response);
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, is_active, label));
 
-    ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), row_fill(&response, is_active, theme));
+    let fills = button::RowFills { idle: Color32::TRANSPARENT, selected: is_active.then_some(theme.widget_active) };
+    ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), button::row_fill(theme, &response, fills));
 
     let inner = Rect::from_min_max(rect.min + vec2(10.0, 0.0), rect.max - vec2(10.0, 0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         ui.label(icon.rich_text().size(theme.text_icon_md).color(tint));
-        ui.label(RichText::new(label).size(theme.text_body).color(theme.title));
+        ui.label(text::row_title(theme, label));
         if is_active {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(ICON_CHECK.rich_text().size(theme.text_icon).color(theme.title));

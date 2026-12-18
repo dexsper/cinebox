@@ -1,7 +1,7 @@
 //! Left navigation rail: icons only, widening over the content with labels while hovered.
 
 use cinebox_core::Section;
-use egui::{Area, Color32, CornerRadius, Id, Order, Rect, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Area, Color32, CornerRadius, Id, Order, Rect, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_AUTO_AWESOME, ICON_BOOKMARKS, ICON_HOME, ICON_LIVE_TV, ICON_MOVIE, ICON_TOYS};
 use rust_i18n::t;
@@ -9,7 +9,7 @@ use rust_i18n::t;
 use crate::app::nav::RailEntry;
 use crate::platform;
 use crate::theme::Theme;
-use crate::widgets::button::pointing;
+use crate::widgets::button::click_rect;
 use crate::widgets::focus;
 
 /// Width of the icon column while collapsed.
@@ -98,7 +98,7 @@ pub(crate) fn show(parent: &Ui, body: Rect, theme: &Theme, active: Option<RailEn
 
         ui.set_clip_rect(rect);
         ui.painter().rect_filled(rect, 0.0, theme.chrome_bg);
-        ui.painter().vline(rect.right() - 0.5, edge_top..=rect.bottom(), Stroke::new(1.0, theme.window_edge));
+        ui.painter().vline(rect.right() - 0.5, edge_top..=rect.bottom(), theme.edge());
 
         let column_left = rect.left() + edge;
         let mut top = body.top() + ITEM_INSET;
@@ -107,7 +107,7 @@ pub(crate) fn show(parent: &Ui, body: Rect, theme: &Theme, active: Option<RailEn
             if entry == RailEntry::Library {
                 let y = top + ITEM_GAP;
                 let x_range = (column_left + ITEM_INSET)..=(rect.right() - ITEM_INSET);
-                ui.painter().hline(x_range, y, Stroke::new(1.0, theme.window_edge));
+                ui.painter().hline(x_range, y, theme.edge());
                 top += ITEM_GAP * 3.0;
             }
 
@@ -181,7 +181,7 @@ pub(crate) fn item_fill(response: &egui::Response, is_active: bool, theme: &Them
 fn item_ui(ui: &Ui, item: &Item, theme: &Theme) -> bool {
     let Item { rect, entry, index, is_active, reveal } = *item;
     let text = label(entry);
-    let response = pointing(ui.interact(rect, item_id(index), Sense::click()));
+    let response = click_rect(ui, item_id(index), rect);
     // Open, the rail covers the page's first column: the D-pad measures from its closed edge.
     let collapsed = Rect::from_min_size(rect.min, vec2(WIDTH - ITEM_INSET * 2.0, ITEM_H));
     focus::rest_at(ui.ctx(), response.id, collapsed);

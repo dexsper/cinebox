@@ -61,7 +61,7 @@ pub(crate) fn header(ui: &mut Ui, theme: &Theme, header: Header, search: &mut Se
     let controls = bar - Margin::symmetric(edge.left, 0);
 
     ui.painter().rect_filled(bar, 0.0, theme.chrome_bg);
-    ui.painter().hline(bar.x_range(), bar.bottom() - 1.0, egui::Stroke::new(1.0, theme.window_edge));
+    ui.painter().hline(bar.x_range(), bar.bottom() - 1.0, theme.edge());
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -115,7 +115,7 @@ fn compact_header(ui: &mut Ui, theme: &Theme, is_settings_open: bool, search: &m
     let controls = bar - Margin { left: edge.left, right: edge.right, top: edge.top, bottom: 0 };
 
     ui.painter().rect_filled(bar, 0.0, theme.chrome_bg);
-    ui.painter().hline(bar.x_range(), bar.bottom() - 1.0, egui::Stroke::new(1.0, theme.window_edge));
+    ui.painter().hline(bar.x_range(), bar.bottom() - 1.0, theme.edge());
 
     let field_top = controls.center().y - COMPACT_SEARCH_H * 0.5;
     let side = Vec2::splat(COMPACT_SEARCH_H);
@@ -169,7 +169,7 @@ fn back_slot(ui: &mut Ui, theme: &Theme, bar: Rect, show: bool, center_x: Option
 
 /// 1px edge so an undecorated window still has a clear outline.
 pub(crate) fn window_outline(ui: &Ui, theme: &Theme) {
-    ui.painter().rect_stroke(ui.max_rect(), 0.0, egui::Stroke::new(1.0, theme.window_edge), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(ui.max_rect(), 0.0, theme.edge(), egui::StrokeKind::Inside);
 }
 
 /// Side and bottom resize grips. Skips the title bar so chrome buttons stay clickable.
@@ -362,27 +362,16 @@ fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: Ch
     let size = Vec2::splat(theme.title_bar_h - 8.0);
     let idle = if look == ChromeLook::Lit { theme.chrome_btn_hover } else { theme.chrome_btn_idle };
     let hover = if look == ChromeLook::Close { theme.chrome_close_hover } else { theme.chrome_btn_hover };
+    let ghost = button::Ghost {
+        icon,
+        icon_size: theme.text_icon,
+        hint,
+        size,
+        radius: theme.radius_badge,
+        idle,
+        hover,
+        is_enabled: true,
+    };
 
-    let clicked = ui
-        .scope(|ui| {
-            let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.bg_fill = idle;
-            widgets.inactive.weak_bg_fill = idle;
-            widgets.hovered.bg_fill = hover;
-            widgets.hovered.weak_bg_fill = hover;
-            widgets.active.bg_fill = hover;
-            widgets.active.weak_bg_fill = hover;
-
-            ui.add(
-                egui::Button::new(icon.rich_text().size(theme.text_icon).color(theme.title))
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(4)
-                    .min_size(size),
-            )
-        })
-        .inner;
-
-    let enabled = clicked.enabled();
-    clicked.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
-    clicked.on_hover_text(hint)
+    button::ghost(ui, theme, &ghost)
 }

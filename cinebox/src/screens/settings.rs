@@ -20,12 +20,14 @@ use crate::services::settings_input::{adopt_proxy_info, changed_value};
 use crate::theme::Theme;
 use crate::widgets::combo::Choices;
 use crate::widgets::drawer::Overlay;
+use crate::widgets::field;
+use crate::widgets::heading;
 use crate::widgets::{focus, scroll};
 use catalog::{CategoryId, Check, Field, MultiSelectId, SelectId, catalog, category};
 use controls::{
-    Action, Labeled, TextRow, category_row, clear_cache_row, drawer_title, error_line, field_warning,
-    multiselect_chip_row, nav_header, probe_row, probe_spinner, secret_row, select_row, select_row_with,
-    speed_test_row, text_row, toggle_row, visibility_chip_row, wizard_row,
+    Action, Labeled, TextRow, category_row, clear_cache_row, error_line, multiselect_chip_row, nav_header, probe_row,
+    probe_spinner, secret_row, select_row, select_row_with, speed_test_row, text_row, toggle_row, visibility_chip_row,
+    wizard_row,
 };
 use speed::SpeedMeter;
 
@@ -159,7 +161,7 @@ impl SettingsScreen {
     }
 
     fn paint_list(&mut self, ui: &mut Ui, svc: &Services, theme: &Theme) {
-        drawer_title(ui, theme, t!("settings.title").as_ref());
+        heading::drawer(ui, theme, t!("settings.title").as_ref());
         ui.add_space(4.0);
         paint_errors(ui, svc, theme);
         ui.add_space(12.0);
@@ -353,7 +355,7 @@ fn show_check(ui: &mut Ui, theme: &Theme, check: Option<Check>, value: &str) {
         return;
     };
 
-    field_warning(ui, theme, crate::i18n::tr(key).as_ref());
+    field::warning(ui, theme, crate::i18n::tr(key).as_ref());
 }
 
 fn paint_select(ui: &mut Ui, svc: &mut Services, theme: &Theme, field: Labeled<'_>, which: &SelectId) -> bool {

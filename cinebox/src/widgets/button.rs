@@ -10,6 +10,7 @@ use egui_material_icons::MaterialIcon;
 
 use crate::theme::Theme;
 use crate::widgets::focus;
+use crate::widgets::text;
 
 pub(crate) const PAD_X: f32 = 14.0;
 pub(crate) const PAD_Y: f32 = 8.0;
@@ -17,6 +18,10 @@ pub(crate) const CHIP_MIN_W: f32 = 88.0;
 
 pub(crate) const CONTROL_H: f32 = 32.0;
 pub(crate) const CHIP_H: f32 = CONTROL_H;
+/// Between a chip's icon and its label, on or off.
+const CHIP_GAP: f32 = 6.0;
+/// A control or row a finger hits on a phone.
+pub(crate) const TOUCH_H: f32 = 44.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -68,11 +73,11 @@ impl Opts {
 
     #[must_use]
     pub(crate) fn chip(active: bool) -> Self {
-        if active {
-            return Self::primary(vec2(CHIP_MIN_W, CHIP_H));
-        }
+        let size = vec2(CHIP_MIN_W, CHIP_H);
+        let opts = if active { Self::primary(size) } else { Self::secondary(size) };
 
-        Self::secondary(vec2(CHIP_MIN_W, CHIP_H))
+        // An icon chip keeps its icon in place as it turns on.
+        Self { gap: CHIP_GAP, ..opts }
     }
 }
 
@@ -108,20 +113,30 @@ pub(crate) fn icon_label_pad_y(ui: &Ui, theme: &Theme, icon: MaterialIcon, targe
     fit_pad_y(ui, target_h, &[icon_font, label_font])
 }
 
-/// Idle vs hover fill for clickable cards (previous frame’s hover).
-#[must_use]
-pub(crate) fn fill_for_hover(ui: &Ui, id: Id, idle: Color32, hover: Color32) -> Color32 {
-    let last_frame = ui.ctx().read_response(id);
-    let hovered = last_frame.is_some_and(|response| focus::lit(&response) || response.contains_pointer());
-
-    if hovered {
-        return hover;
-    }
-
-    idle
+/// What a list row is filled with at rest and while it is the chosen one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowFills {
+    pub idle: Color32,
+    /// `Some` while the row is the selected one.
+    pub selected: Option<Color32>,
 }
 
-pub(crate) fn click_rect(ui: &mut Ui, id: Id, rect: egui::Rect) -> Response {
+/// A list row's fill this frame: the selected row keeps its own under the
+/// pointer and the D-pad, any other lights up while [`focus::lit`].
+#[must_use]
+pub(crate) fn row_fill(theme: &Theme, response: &Response, fills: RowFills) -> Color32 {
+    if let Some(selected) = fills.selected {
+        return selected;
+    }
+
+    if focus::lit(response) {
+        return theme.widget_hover;
+    }
+
+    fills.idle
+}
+
+pub(crate) fn click_rect(ui: &Ui, id: Id, rect: egui::Rect) -> Response {
     pointing(ui.interact(rect, id, Sense::click()))
 }
 
@@ -187,15 +202,58 @@ pub(crate) fn icon_label(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: 
 }
 
 pub(crate) fn icon_label_response(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str, opts: Opts) -> Response {
+    let glyph = icon.rich_text().size(theme.text_icon).color(foreground(theme, opts.tone));
+
+    glyph_label(ui, theme, glyph, label, opts)
+}
+
+/// [`icon_label_response`] with an icon styled by the caller, like a larger or tinted one.
+pub(crate) fn glyph_label(ui: &mut Ui, theme: &Theme, glyph: RichText, label: &str, opts: Opts) -> Response {
     let fg = foreground(theme, opts.tone);
-    let atoms = (
-        Atom::grow(),
-        icon.rich_text().size(theme.text_icon).color(fg),
-        RichText::new(label).size(theme.text_body).color(fg),
-        Atom::grow(),
-    );
+    let atoms = (Atom::grow(), glyph, text::plain(label, theme.text_body, fg), Atom::grow());
 
     add_named(ui, theme, atoms, opts, Some(label))
+}
+
+/// A borderless icon button with no fill until it is hovered: the player's
+/// transport and the desktop title bar.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ghost<'a> {
+    pub icon: MaterialIcon,
+    pub icon_size: f32,
+    /// Its tooltip and accessible name.
+    pub hint: &'a str,
+    pub size: Vec2,
+    pub radius: f32,
+    pub idle: Color32,
+    pub hover: Color32,
+    pub is_enabled: bool,
+}
+
+/// The caller decides whether it joins D-pad focus through [`pointing`].
+pub(crate) fn ghost(ui: &mut Ui, theme: &Theme, ghost: &Ghost<'_>) -> Response {
+    let &Ghost { icon, icon_size, hint, size, radius, idle, hover, is_enabled } = ghost;
+
+    let response = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.bg_fill = idle;
+            widgets.inactive.weak_bg_fill = idle;
+            widgets.hovered.bg_fill = hover;
+            widgets.hovered.weak_bg_fill = hover;
+            widgets.active.bg_fill = hover;
+            widgets.active.weak_bg_fill = hover;
+
+            let glyph = icon.rich_text().size(icon_size).color(theme.title);
+            let button = egui::Button::new(glyph).stroke(Stroke::NONE).corner_radius(theme.rounding(radius));
+            ui.add_enabled(is_enabled, button.min_size(size))
+        })
+        .inner;
+
+    // A disabled parent turns the button off even when `is_enabled` asks for it.
+    let is_response_enabled = response.enabled();
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, is_response_enabled, hint));
+    response.on_hover_text(hint)
 }
 
 /// How long [`expanding_icon`] takes to open or close.
@@ -228,7 +286,7 @@ pub(crate) fn expanding_icon(ui: &mut Ui, theme: &Theme, button: &ExpandingIcon<
     let width = egui::lerp(height..=expanded_w, t);
 
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let response = pointing(ui.interact(rect, id, Sense::click()));
+    let response = click_rect(ui, id, rect);
     let enabled = response.enabled();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
 
@@ -262,8 +320,12 @@ pub(crate) fn expanding_icon(ui: &mut Ui, theme: &Theme, button: &ExpandingIcon<
 }
 
 pub(crate) fn label(ui: &mut Ui, theme: &Theme, text: &str, opts: Opts) -> bool {
+    label_response(ui, theme, text, opts).clicked()
+}
+
+pub(crate) fn label_response(ui: &mut Ui, theme: &Theme, text: &str, opts: Opts) -> Response {
     let fg = foreground(theme, opts.tone);
-    add_named(ui, theme, RichText::new(text).size(theme.text_body).color(fg), opts, Some(text)).clicked()
+    add_named(ui, theme, text::plain(text, theme.text_body, fg), opts, Some(text))
 }
 
 fn foreground(theme: &Theme, tone: Tone) -> Color32 {
@@ -287,7 +349,7 @@ fn primary_palette(theme: &Theme, selected: bool) -> Palette {
 }
 
 fn secondary_palette(theme: &Theme, selected: bool) -> Palette {
-    let stroke = Stroke::new(1.0, theme.window_edge);
+    let stroke = theme.edge();
     if selected {
         return Palette { idle: theme.widget_hover, hover: theme.widget_active, active: theme.widget_active, stroke };
     }

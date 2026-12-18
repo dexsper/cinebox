@@ -3,7 +3,7 @@
 use cinebox_player::{SEEK_SECS, format_clock};
 use egui::{
     Align, Align2, Area, Color32, CornerRadius, FontId, Frame, Id, Label, Layout, Margin, Order, Pos2, Rect, Response,
-    RichText, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+    Sense, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
@@ -15,7 +15,8 @@ use rust_i18n::t;
 
 use super::input::{SEEK_RUN_SECS, SeekRun, Third};
 use crate::theme::{self, Theme};
-use crate::widgets::{backdrop, flyout, focus};
+use crate::widgets::text;
+use crate::widgets::{backdrop, button, flyout, focus};
 
 /// Seconds the overlay stays fully visible after the last input.
 pub(super) const HOLD: f64 = 3.0;
@@ -38,7 +39,6 @@ const SEEK_RUN_INSET: f32 = 0.17;
 const SEEK_RUN_FADE: f64 = 0.25;
 /// Between the sheet and the screen edge on a phone.
 const SHEET_GAP: f32 = 8.0;
-const SHEET_STROKE: f32 = 1.0;
 /// The seek indicator's disc.
 const SEEK_RUN_RADIUS: f32 = 44.0;
 const THUMB_RADIUS: f32 = 6.0;
@@ -224,9 +224,7 @@ pub(super) fn header(ctx: &egui::Context, theme: &Theme, video: Rect, title: &st
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_max_width(max_w - 28.0);
-                    let font = theme.title_font(theme.text_subtitle);
-                    let text = RichText::new(title).font(font).color(theme.title);
-                    ui.add(Label::new(text).wrap());
+                    ui.add(Label::new(text::title(theme, title, theme.text_subtitle)).wrap());
                 });
         });
 }
@@ -267,9 +265,9 @@ pub(super) fn footer(ctx: &egui::Context, theme: &Theme, video: Rect, view: &Foo
 
 fn clock_row(ui: &mut Ui, theme: &Theme, view: &FooterView) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format_clock(view.time)).size(theme.text_small).color(theme.muted_bright));
+        ui.label(text::field_label(theme, format_clock(view.time)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(format_clock(view.duration)).size(theme.text_small).color(theme.muted_bright));
+            ui.label(text::field_label(theme, format_clock(view.duration)));
         });
     });
 }
@@ -278,7 +276,7 @@ fn seek_bar(ui: &mut Ui, theme: &Theme, view: &FooterView, out: &mut FooterOut) 
     let width = ui.available_width();
     let height = if view.is_touch { TOUCH_SEEK_H } else { SEEK_H };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
-    let response = crate::widgets::button::pointing(response);
+    let response = button::pointing(response);
     out.seek_rect = rect;
 
     if view.is_directional && response.has_focus() {
@@ -479,32 +477,18 @@ struct BtnLook {
 
 fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: BtnLook) -> Response {
     let BtnLook { size, is_enabled } = look;
-    let response = ui
-        .scope(|ui| {
-            let hover = theme.chrome_btn_hover;
-            let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.bg_fill = Color32::TRANSPARENT;
-            widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-            widgets.hovered.bg_fill = hover;
-            widgets.hovered.weak_bg_fill = hover;
-            widgets.active.bg_fill = hover;
-            widgets.active.weak_bg_fill = hover;
+    let ghost = button::Ghost {
+        icon,
+        icon_size: theme.text_cta_icon,
+        hint,
+        size,
+        radius: theme.radius_card,
+        idle: theme.chrome_btn_idle,
+        hover: theme.chrome_btn_hover,
+        is_enabled,
+    };
 
-            ui.add_enabled(
-                is_enabled,
-                egui::Button::new(icon.rich_text().size(theme.text_cta_icon).color(theme.title))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(8)
-                    .min_size(size),
-            )
-        })
-        .inner;
-
-    // A disabled parent turns the button off even when `is_enabled` asks for it.
-    let is_response_enabled = response.enabled();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, is_response_enabled, hint));
-
-    crate::widgets::button::pointing(response).on_hover_text(hint)
+    button::pointing(button::ghost(ui, theme, &ghost))
 }
 
 /// In hand the player's popups hang as a sheet down the right of the screen,
@@ -518,7 +502,7 @@ pub(super) fn side_sheet(
 ) -> flyout::FlyoutOut {
     let flyout::Placement { id, anchor, width } = placement;
     let safe = (ctx.content_rect() - crate::platform::edge_inset(ctx)).shrink(SHEET_GAP);
-    let frame_w = 2.0 * (f32::from(flyout::PAD) + SHEET_STROKE);
+    let frame_w = 2.0 * (f32::from(flyout::PAD) + theme::EDGE_W);
     let outer_w = (width + frame_w).min(safe.width());
     let inner = vec2(outer_w - frame_w, safe.height() - frame_w);
 
@@ -528,16 +512,11 @@ pub(super) fn side_sheet(
         .constrain(false)
         .show(ctx, |ui| {
             focus::trap(ui);
-            Frame::new()
-                .fill(theme.panel_elevated)
-                .stroke(Stroke::new(SHEET_STROKE, theme.window_edge))
-                .corner_radius(theme.rounding(theme.radius_dialog))
-                .inner_margin(Margin::same(flyout::PAD))
-                .show(ui, |ui| {
-                    ui.set_min_size(inner);
-                    ui.set_max_size(inner);
-                    content(ui, theme);
-                });
+            flyout::frame(theme, flyout::PAD).show(ui, |ui| {
+                ui.set_min_size(inner);
+                ui.set_max_size(inner);
+                content(ui, theme);
+            });
         })
         .response;
 

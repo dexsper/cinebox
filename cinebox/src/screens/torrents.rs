@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use cinebox_core::{MediaDetails, MediaKind, QualityBand, Store, StoreError, TmdbId, tmdb_image_url};
 use cinebox_torrserver::{AddSpec, TorrCard, encode_data};
-use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, Vec2, pos2};
+use egui::{Align, Layout, Rect, Ui, UiBuilder, Vec2, pos2};
 use egui_async::Bind;
 use futures_util::future::OptionFuture;
 use rust_i18n::t;
@@ -30,7 +30,9 @@ use crate::services::Services;
 use crate::services::jobs::{self, JobError};
 use crate::theme::Theme;
 use crate::widgets::drawer::Overlay;
+use crate::widgets::heading;
 use crate::widgets::page_state::ErrorChoice;
+use crate::widgets::text;
 use crate::widgets::{self, intro, poster, scroll};
 
 /// Releases loaded longer ago are searched again when the page is opened.
@@ -255,29 +257,17 @@ impl TorrentsScreen {
 fn left_pane(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, size: Vec2) {
     let Vec2 { x: poster_w, y: poster_h } = size;
 
-    let head = state.movie.head_line.as_str();
     let overview_size = theme.text_small * 1.5;
 
     scroll::vertical(ui, "torrent-movie", |ui| {
         // The order of the hero on the media page, in a narrow column.
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            let poster = poster::rounded_image(ui, Vec2::new(poster_w, poster_h), theme, || {
-                svc.images.poster_path(state.movie.poster_path.as_deref(), svc.settings.tmdb.poster_size)
-            });
-            let marks = svc.tile_marks(state.kind, state.id);
-            poster::paint_marks(ui, poster, marks, theme, poster::UNSCALED);
+            movie_poster(ui, svc, theme, state, Vec2::new(poster_w, poster_h));
 
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width());
-                if !head.is_empty() {
-                    ui.label(RichText::new(head).size(theme.text_section).color(theme.title));
-                    ui.add_space(4.0);
-                }
-
-                ui.label(
-                    RichText::new(&state.movie.title).font(theme.title_font(theme.text_display)).color(theme.title),
-                );
+                movie_names(ui, theme, state, head_sizes(theme, None));
                 ui.add_space(8.0);
 
                 widgets::rating::row(
@@ -293,7 +283,7 @@ fn left_pane(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, s
                 }
 
                 ui.add_space(6.0);
-                ui.label(RichText::new(&state.movie.genres_line).size(theme.text_small).color(theme.muted));
+                ui.label(text::note(theme, &state.movie.genres_line));
             });
         });
 
@@ -302,7 +292,7 @@ fn left_pane(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, s
         };
 
         ui.add_space(18.0);
-        ui.label(RichText::new(overview).size(overview_size).color(theme.body));
+        ui.label(text::plain(overview, overview_size, theme.body));
     });
 }
 
@@ -319,7 +309,7 @@ fn short_column(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState
         }
 
         ui.add_space(4.0);
-        ui.label(RichText::new(&state.movie.genres_line).size(theme.text_small).color(theme.muted));
+        ui.label(text::note(theme, &state.movie.genres_line));
     });
 }
 
@@ -339,22 +329,28 @@ fn narrow_head(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState,
 }
 
 fn movie_poster(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, size: Vec2) {
-    let poster = poster::rounded_image(ui, size, theme, || {
+    let marks = svc.tile_marks(state.kind, state.id);
+    poster::marked_image(ui, theme, size, marks, || {
         svc.images.poster_path(state.movie.poster_path.as_deref(), svc.settings.tmdb.poster_size)
     });
-    let marks = svc.tile_marks(state.kind, state.id);
-    poster::paint_marks(ui, poster, marks, theme, poster::UNSCALED);
+}
+
+/// The mark on a release or a file the user has begun watching.
+fn started_mark(theme: &Theme) -> egui::RichText {
+    text::plain(t!("torrents.started").as_ref(), theme.text_caption, theme.ok)
 }
 
 /// The head line over the title, at the sizes the media page's hero grows from.
 fn movie_names(ui: &mut Ui, theme: &Theme, state: &TorrentState, sizes: HeadSizes) {
-    let head = state.movie.head_line.as_str();
-    if !head.is_empty() {
-        ui.label(RichText::new(head).size(sizes.head).color(theme.title));
-        ui.add_space(4.0);
-    }
+    let names = heading::Names {
+        head: &state.movie.head_line,
+        title: &state.movie.title,
+        head_size: sizes.head,
+        title_size: sizes.title,
+        gap: heading::NAMES_GAP,
+    };
 
-    ui.label(RichText::new(&state.movie.title).font(theme.title_font(sizes.title)).color(theme.title));
+    heading::names(ui, theme, &names);
 }
 
 /// The page's area, the screen it lays out for and how far its intro has run.

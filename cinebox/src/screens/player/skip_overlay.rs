@@ -1,7 +1,7 @@
 //! Skip-segment banner rendered in the bottom-right corner of the video.
 
 use cinebox_skip::SegmentType;
-use egui::{Area, Color32, Frame, Id, Margin, Order, Rect, RichText, Vec2, pos2};
+use egui::{Area, Frame, Id, Margin, Order, Rect, Vec2, pos2};
 use rust_i18n::t;
 
 use super::skip::{ActiveSegment, SkipState};
@@ -16,8 +16,6 @@ const BTN_SIZE: Vec2 = Vec2::new(130.0, 36.0);
 const TOUCH_BTN_SIZE: Vec2 = Vec2::new(130.0, 48.0);
 const BTN_GAP: f32 = 8.0;
 const IDLE_OPACITY: f32 = 0.45;
-/// Semi-transparent white countdown fill painted on top of the Skip button.
-const COUNTDOWN_TINT: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
 
 #[derive(Debug, Default)]
 pub(super) struct SkipBannerOut {
@@ -107,9 +105,7 @@ fn skip_btn(ui: &mut egui::Ui, theme: &Theme, active: &ActiveSegment, look: Skip
         SegmentType::Preview => t!("player.skip_preview"),
     };
 
-    let text = RichText::new(caption.as_ref()).size(theme.text_body).color(theme.btn_primary_fg);
-
-    let response = button::add_named(ui, theme, text, Opts::primary(size), Some(caption.as_ref()));
+    let response = button::label_response(ui, theme, caption.as_ref(), Opts::primary(size));
 
     if countdown > 0.0 {
         let rect = response.rect;
@@ -117,7 +113,7 @@ fn skip_btn(ui: &mut egui::Ui, theme: &Theme, active: &ActiveSegment, look: Skip
         fill_rect.max.x = rect.left() + rect.width() * countdown;
 
         let radius = theme.rounding(theme.radius_card);
-        ui.painter().rect_filled(fill_rect, radius, COUNTDOWN_TINT);
+        ui.painter().rect_filled(fill_rect, radius, theme.countdown_tint);
     }
 
     if can_grab_focus {

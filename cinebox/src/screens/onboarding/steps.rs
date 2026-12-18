@@ -21,14 +21,14 @@ use crate::services::jobs::{self, JobError};
 use crate::services::settings_input::{InputKind, adopt_proxy_info, changed_value, tmdb_url_ok};
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
-use crate::widgets::{field, focus, overscan};
+use crate::widgets::chips;
+use crate::widgets::text;
+use crate::widgets::{self, field, focus, overscan};
 
 const LANGUAGES: [(UiLanguage, &str); 3] =
     [(UiLanguage::English, "English"), (UiLanguage::Russian, "Русский"), (UiLanguage::Ukrainian, "Українська")];
 
 const LINK_H: f32 = 30.0;
-/// Links a finger hits on a phone.
-const TOUCH_H: f32 = 44.0;
 
 /// Whether the step's service has a value, so "Next" does not read as "Skip".
 pub(super) fn is_set(step: Step, settings: &Settings) -> bool {
@@ -124,7 +124,7 @@ impl OnboardingScreen {
         }
 
         if !tmdb_url_ok(&svc.settings.tmdb.proxy_url) {
-            ui.label(small(theme, t!("settings.tmdb_url_needs_https"), theme.err));
+            field::warning(ui, theme, t!("settings.tmdb_url_needs_https").as_ref());
         }
     }
 
@@ -227,8 +227,7 @@ impl OnboardingScreen {
         }
 
         let auth_label = t!("wizard.torr_auth");
-        let auth = Opts::chip(self.show_torr_auth);
-        if button::label(ui, theme, &auth_label, auth) {
+        if chips::chip(ui, theme, &auth_label, self.show_torr_auth) {
             self.show_torr_auth = !self.show_torr_auth;
         }
 
@@ -364,10 +363,7 @@ where
 /// Discovery results once ready; draws "searching" or "nothing" otherwise.
 fn discovered<'a>(ui: &mut Ui, theme: &Theme, bind: &'a mut Bind<Discovery, JobError>) -> Option<&'a Discovery> {
     if bind.is_pending() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().color(theme.muted));
-            ui.label(small(theme, t!("wizard.searching"), theme.muted));
-        });
+        widgets::busy_line(ui, theme, t!("wizard.searching").as_ref());
         return None;
     }
 
@@ -425,7 +421,7 @@ fn found_parser(
 ) -> Option<FoundParser> {
     let discovery = discovered(ui, theme, bind)?;
     if discovery.parsers.is_empty() {
-        ui.label(small(theme, t!("wizard.found_nothing"), theme.muted));
+        ui.label(text::note(theme, t!("wizard.found_nothing")));
         return None;
     }
 
@@ -465,7 +461,7 @@ fn found_torrserver(
 ) -> Option<String> {
     let discovery = discovered(ui, theme, bind)?;
     if discovery.torrservers.is_empty() {
-        ui.label(small(theme, t!("wizard.found_nothing"), theme.muted));
+        ui.label(text::note(theme, t!("wizard.found_nothing")));
         return None;
     }
 
@@ -484,18 +480,7 @@ fn found_torrserver(
 
 /// Jackett / Prowlarr chips. `true` when the kind changed.
 fn parser_kind_row(ui: &mut Ui, theme: &Theme, svc: &mut Services) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        for kind in ParserKind::ALL {
-            let selected = svc.settings.parser.kind == *kind;
-            let opts = Opts::chip(selected);
-            if button::label(ui, theme, &kind.to_string(), opts) && !selected {
-                svc.settings.parser.kind = *kind;
-                changed = true;
-            }
-        }
-    });
-
+    let changed = chips::single_row(ui, theme, &mut svc.settings.parser.kind, ParserKind::ALL, |kind| kind.to_string());
     if changed {
         svc.persist();
     }
@@ -510,26 +495,23 @@ fn key_problem(ui: &mut Ui, theme: &Theme, problem: TmdbKeyProblem) {
         TmdbKeyProblem::BadFormat => t!("settings.tmdb_key_format"),
     };
 
-    ui.label(small(theme, hint, theme.err));
+    field::warning(ui, theme, hint.as_ref());
 }
 
 fn probe_status(ui: &mut Ui, theme: &Theme, bind: &mut Bind<String, JobError>) {
     if bind.is_pending() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().color(theme.muted));
-            ui.label(small(theme, t!("wizard.checking"), theme.muted));
-        });
+        widgets::busy_line(ui, theme, t!("wizard.checking").as_ref());
         return;
     }
 
     match bind.read() {
         None => {}
         Some(Ok(_)) => {
-            ui.label(small(theme, t!("wizard.connected"), theme.ok));
+            ui.label(text::success(theme, t!("wizard.connected")));
         }
         Some(Err(error)) => {
             let summary = UserError::from(error).summary();
-            ui.label(small(theme, summary, theme.err));
+            ui.label(text::error(theme, summary));
         }
     }
 }
@@ -564,8 +546,8 @@ fn summary_row(ui: &mut Ui, theme: &Theme, name: &str, readiness: Readiness) {
 
     ui.horizontal(|ui| {
         ui.label(icon_text(theme, icon, color));
-        ui.label(RichText::new(name).size(theme.text_body).color(theme.title));
-        ui.label(small(theme, status, theme.muted));
+        ui.label(text::row_title(theme, name));
+        ui.label(text::note(theme, status));
     });
 }
 
@@ -593,7 +575,7 @@ impl<'a> Input<'a> {
 
 /// Returns the raw draft once it commits (see [`field::committed_edit`]).
 fn edit(ui: &mut Ui, theme: &Theme, input: &Input<'_>, value: &str) -> Option<String> {
-    ui.label(small(theme, input.label, theme.muted_bright));
+    ui.label(text::field_label(theme, input.label));
     let id = Id::new(("wizard", input.id));
     let prompt = field::Prompt { placeholder: input.placeholder, purpose: input.purpose };
 
@@ -601,18 +583,13 @@ fn edit(ui: &mut Ui, theme: &Theme, input: &Input<'_>, value: &str) -> Option<St
 }
 
 fn section(ui: &mut Ui, theme: &Theme, text: &str) {
-    let font = theme.title_font(theme.text_section);
-    ui.label(RichText::new(text).font(font).color(theme.title));
+    ui.label(text::title(theme, text, theme.text_section));
 }
 
 fn link(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str) -> bool {
-    let height = if platform::compact(ui.ctx()).is_some() { TOUCH_H } else { LINK_H };
+    let height = if platform::compact(ui.ctx()).is_some() { button::TOUCH_H } else { LINK_H };
     let opts = Opts::secondary(egui::vec2(0.0, height));
     button::icon_label(ui, theme, icon, label, opts)
-}
-
-fn small(theme: &Theme, text: impl Into<String>, color: Color32) -> RichText {
-    RichText::new(text).size(theme.text_small).color(color)
 }
 
 fn icon_text(theme: &Theme, icon: MaterialIcon, color: Color32) -> RichText {

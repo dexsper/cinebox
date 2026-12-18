@@ -1,7 +1,7 @@
 //! "My lists": the user's status lists and liked titles, filterable by section.
 
 use cinebox_core::{LibraryList, ListStatus, Section};
-use egui::{RichText, Ui};
+use egui::Ui;
 use rust_i18n::t;
 
 use super::paged;
@@ -9,7 +9,9 @@ use crate::app::nav::NavAction;
 use crate::services::Services;
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
-use crate::widgets::{lists, scroll};
+use crate::widgets::chips;
+use crate::widgets::heading;
+use crate::widgets::{self, lists, scroll};
 
 pub(crate) struct LibraryScreen {
     list: LibraryList,
@@ -41,13 +43,7 @@ impl LibraryScreen {
         let mut action = None;
 
         scroll::page(ui, "library-page", is_scroll_reset, |ui| {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(t!("library.title").as_ref())
-                    .font(theme.title_font(theme.text_heading))
-                    .color(theme.title),
-            );
-            ui.add_space(10.0);
+            heading::page(ui, theme, t!("library.title").as_ref());
 
             if let Some(list) = list_tabs(ui, svc, theme, self.list, self.section) {
                 self.list = list;
@@ -84,9 +80,7 @@ fn list_tabs(
     section: Option<Section>,
 ) -> Option<LibraryList> {
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-
+    chips::row(ui, |ui| {
         for list in LibraryList::ALL {
             let icon = lists::list_icon(list);
             let count = svc.library.count(list, section);
@@ -105,16 +99,14 @@ fn list_tabs(
 
 fn section_tabs(ui: &mut Ui, theme: &Theme, current: Option<Section>) -> Option<SectionPick> {
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-
-        if button::label(ui, theme, t!("library.all").as_ref(), Opts::chip(current.is_none())) {
+    chips::row(ui, |ui| {
+        if chips::chip(ui, theme, t!("library.all").as_ref(), current.is_none()) {
             picked = Some(SectionPick::All);
         }
 
         for section in Section::ALL {
             let label = crate::i18n::section_title(section);
-            if button::label(ui, theme, label.as_ref(), Opts::chip(current == Some(section))) {
+            if chips::chip(ui, theme, label.as_ref(), current == Some(section)) {
                 picked = Some(SectionPick::One(section));
             }
         }
@@ -124,8 +116,6 @@ fn section_tabs(ui: &mut Ui, theme: &Theme, current: Option<Section>) -> Option<
 }
 
 fn empty_state(ui: &mut Ui, theme: &Theme) {
-    ui.add_space(24.0);
-    ui.label(RichText::new(t!("catalog.empty").as_ref()).font(theme.title_font(theme.text_display)).color(theme.muted));
-    ui.add_space(6.0);
-    ui.label(RichText::new(t!("library.empty_hint").as_ref()).size(theme.text_body).color(theme.muted));
+    let hint = t!("library.empty_hint");
+    widgets::empty_page(ui, theme, t!("catalog.empty").as_ref(), Some(hint.as_ref()));
 }

@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use egui::{Align, Frame, Id, Layout, Margin, Sense, Stroke, TextEdit, Ui, UiBuilder, vec2};
+use egui::{Align, Color32, Frame, Id, Layout, Margin, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, vec2};
 
 use crate::platform::{self, TextAction, TextInputSpec, TextPurpose};
 use crate::theme::Theme;
-use crate::widgets::focus;
+use crate::widgets::{focus, text};
 
 pub(crate) const INPUT_H: f32 = crate::widgets::button::CONTROL_H;
 pub(crate) const COMMIT_IDLE: f64 = 0.8;
@@ -83,16 +83,22 @@ fn store_draft(ui: &Ui, id: Id, draft: Draft, focused: bool) {
     ui.data_mut(|d| d.remove::<Draft>(id));
 }
 
+/// What is wrong with the value of the field just above, pulled up to it.
+pub(crate) fn warning(ui: &mut Ui, theme: &Theme, message: &str) {
+    ui.add_space(-6.0);
+    ui.label(text::plain(message, theme.text_caption, theme.err));
+}
+
+/// The box of a field and of every control drawn to look like one: the search
+/// bar, its square buttons, the overscan stepper, the wizard's choice cards.
+pub(crate) fn paint_box(ui: &Ui, theme: &Theme, rect: Rect, fill: Color32, stroke: Stroke) {
+    ui.painter().rect(rect, theme.rounding(theme.radius_card), fill, stroke, StrokeKind::Inside);
+}
+
 fn styled_edit(ui: &mut Ui, theme: &Theme, edit_id: Id, value: &mut String, prompt: Prompt<'_>) -> egui::Response {
     let Prompt { placeholder, purpose } = prompt;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), INPUT_H), Sense::hover());
-    ui.painter().rect(
-        rect,
-        theme.rounding(theme.radius_card),
-        theme.input_bg,
-        Stroke::new(1.0, theme.window_edge),
-        egui::StrokeKind::Inside,
-    );
+    paint_box(ui, theme, rect, theme.input_bg, theme.edge());
     let gate = focus::edit_gate(ui, rect, edit_id);
 
     let inner = rect.shrink2(vec2(10.0, 0.0));

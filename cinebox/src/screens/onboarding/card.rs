@@ -1,13 +1,14 @@
 //! The wizard's centered card over a dimmed window, and its selectable rows.
 
 use egui::{
-    Align2, Area, Context, FontId, Frame, Id, Margin, Order, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align2, Area, Context, FontId, Id, Order, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo, WidgetType,
+    pos2, vec2,
 };
 
 use crate::platform;
 use crate::theme::Theme;
-use crate::widgets::{button, focus};
+use crate::widgets::field;
+use crate::widgets::{button, flyout, focus};
 
 const CARD_W: f32 = 560.0;
 const WINDOW_GAP: f32 = 24.0;
@@ -82,13 +83,8 @@ fn card_rect(body: Rect, height: f32, t: f32, gap: f32) -> Rect {
 }
 
 fn card_frame(ui: &mut Ui, theme: &Theme, is_compact: bool, add: impl FnOnce(&mut Ui)) {
-    let radius = theme.rounding(theme.radius_dialog);
     let margin = if is_compact { COMPACT_MARGIN } else { MARGIN };
-    let frame = Frame::new()
-        .fill(theme.panel_elevated)
-        .stroke(Stroke::new(1.0, theme.window_edge))
-        .corner_radius(radius)
-        .inner_margin(Margin::same(margin));
+    let frame = flyout::frame(theme, margin);
 
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -139,11 +135,11 @@ pub(super) fn choice(ui: &mut Ui, theme: &Theme, title: &str, note: Option<&str>
     let kind = WidgetType::SelectableLabel;
     response.widget_info(|| WidgetInfo::selected(kind, enabled, selected, title));
 
-    let fill = choice_fill(theme, selected, focus::lit(&response));
+    let fills = button::RowFills { idle: theme.input_bg, selected: selected.then_some(theme.card_selected) };
+    let fill = button::row_fill(theme, &response, fills);
     let stroke = choice_stroke(theme, selected);
-    let radius = theme.rounding(theme.radius_card);
+    field::paint_box(ui, theme, rect, fill, stroke);
     let painter = ui.painter();
-    painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
 
     let left = rect.left() + CHOICE_PAD_X;
     let Some(note) = note else {
@@ -174,22 +170,10 @@ fn choice_height(note: Option<&str>) -> f32 {
     CHOICE_H
 }
 
-fn choice_fill(theme: &Theme, selected: bool, hovered: bool) -> egui::Color32 {
-    if selected {
-        return theme.card_selected;
-    }
-
-    if hovered {
-        return theme.widget_hover;
-    }
-
-    theme.input_bg
-}
-
 fn choice_stroke(theme: &Theme, selected: bool) -> Stroke {
     if selected {
         return Stroke::new(1.5, theme.btn_primary_bg);
     }
 
-    Stroke::new(1.0, theme.window_edge)
+    theme.edge()
 }

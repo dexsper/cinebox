@@ -16,6 +16,8 @@ use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
 use crate::widgets::combo::Choices;
 use crate::widgets::drawer::Overlay;
+use crate::widgets::heading;
+use crate::widgets::text;
 use crate::widgets::{chips, combo, scroll};
 
 const FILTERS_BTN_W: f32 = 152.0;
@@ -200,11 +202,9 @@ impl super::LiveTmdb for DiscoverScreen {
 fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: &mut Overlay, theme: &Theme) {
     let is_compact = platform::compact(ui.ctx()).is_some();
 
-    ui.add_space(8.0);
+    ui.add_space(heading::PAGE_TOP);
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(t!("discover.title").as_ref()).font(theme.title_font(theme.text_heading)).color(theme.title),
-        );
+        ui.label(text::title(theme, t!("discover.title").as_ref(), theme.text_heading));
         ui.label(
             RichText::new(crate::i18n::section_title(section).as_ref())
                 .font(theme.title_font(theme.text_heading))
@@ -250,7 +250,7 @@ fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: 
 fn kind_chips(ui: &mut Ui, theme: &Theme, section: Section, kind: &mut MediaKind) {
     for option in section.kinds() {
         let label = crate::i18n::kind_label(*option);
-        if button::label(ui, theme, label.as_ref(), Opts::chip(*kind == *option)) {
+        if chips::chip(ui, theme, label.as_ref(), *kind == *option) {
             *kind = *option;
         }
     }
@@ -259,14 +259,14 @@ fn kind_chips(ui: &mut Ui, theme: &Theme, section: Section, kind: &mut MediaKind
 /// "All genres" plus one toggle per genre; lays out in whatever row or wrap the caller opened.
 fn genre_chips(ui: &mut Ui, theme: &Theme, filters: &mut DiscoverFilters) {
     let all = t!("discover.all_genres");
-    if button::label(ui, theme, all.as_ref(), Opts::chip(filters.genres.is_empty())) {
+    if chips::chip(ui, theme, all.as_ref(), filters.genres.is_empty()) {
         filters.genres.clear();
     }
 
     for genre in genres_for(filters.kind) {
         let name = crate::i18n::genre_name(*genre);
         let active = filters.genres.contains(genre);
-        if button::label(ui, theme, name.as_ref(), Opts::chip(active)) {
+        if chips::chip(ui, theme, name.as_ref(), active) {
             chips::toggle(&mut filters.genres, *genre);
         }
     }
@@ -279,8 +279,7 @@ fn active_filters(ui: &mut Ui, filters: &mut DiscoverFilters, theme: &Theme) {
     }
 
     ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+    chips::row(ui, |ui| {
         if let Some(decade) = filters.decade
             && removable_chip(ui, theme, &decade.label())
         {
@@ -321,11 +320,7 @@ fn filters_button(ui: &mut Ui, theme: &Theme, open: bool, count: usize, min_w: f
 
 fn filters_drawer(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, theme: &Theme) {
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(t!("discover.filters").as_ref())
-                .font(theme.title_font(theme.text_display))
-                .color(theme.title),
-        );
+        heading::drawer(ui, theme, t!("discover.filters").as_ref());
 
         let defaults = DiscoverFilters::new(filters.kind);
         if *filters == defaults {
@@ -333,8 +328,7 @@ fn filters_drawer(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, 
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let size = vec2(button::CHIP_MIN_W, button::CHIP_H);
-            if button::label(ui, theme, t!("discover.reset").as_ref(), Opts::secondary(size)) {
+            if chips::chip(ui, theme, t!("discover.reset").as_ref(), false) {
                 *filters = defaults;
             }
         });
@@ -344,31 +338,31 @@ fn filters_drawer(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, 
     scroll::vertical(ui, "discover-filters", |ui| {
         if section.kinds().len() > 1 {
             section_label(ui, theme, t!("discover.type").as_ref());
-            wrapped(ui, |ui| kind_chips(ui, theme, section, &mut filters.kind));
+            chips::row(ui, |ui| kind_chips(ui, theme, section, &mut filters.kind));
         }
 
         section_label(ui, theme, t!("discover.genres").as_ref());
-        wrapped(ui, |ui| genre_chips(ui, theme, filters));
+        chips::row(ui, |ui| genre_chips(ui, theme, filters));
 
         section_label(ui, theme, t!("discover.decade").as_ref());
         let all_years = t!("discover.all_years");
-        wrapped(ui, |ui| {
+        chips::row(ui, |ui| {
             let decades = Choices { options: &Decade::ALL, label: Decade::label };
             optional_chips(ui, theme, &mut filters.decade, &all_years, &decades);
         });
 
         section_label(ui, theme, t!("discover.rating").as_ref());
         let any = t!("discover.any");
-        wrapped(ui, |ui| {
+        chips::row(ui, |ui| {
             let ratings = Choices { options: &RATINGS, label: |vote| format!("{vote}+") };
             optional_chips(ui, theme, &mut filters.min_vote, &any, &ratings);
         });
 
         section_label(ui, theme, t!("discover.sort").as_ref());
-        wrapped(ui, |ui| {
+        chips::row(ui, |ui| {
             for sort in DiscoverSort::available(filters.kind) {
                 let label = crate::i18n::discover_sort_label(*sort);
-                if button::label(ui, theme, label.as_ref(), Opts::chip(filters.sort == *sort)) {
+                if chips::chip(ui, theme, label.as_ref(), filters.sort == *sort) {
                     filters.sort = *sort;
                 }
             }
@@ -376,16 +370,9 @@ fn filters_drawer(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, 
     });
 }
 
-fn wrapped(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        add(ui);
-    });
-}
-
 fn section_label(ui: &mut Ui, theme: &Theme, label: &str) {
     ui.add_space(14.0);
-    ui.label(RichText::new(label).size(theme.text_small).color(theme.muted_bright));
+    ui.label(text::field_label(theme, label));
 }
 
 /// "Any" (`any_label`) or one of `options`.
@@ -396,13 +383,13 @@ fn optional_chips<T: Copy + PartialEq>(
     any_label: &str,
     choices: &Choices<'_, T, impl Fn(T) -> String>,
 ) {
-    if button::label(ui, theme, any_label, Opts::chip(value.is_none())) {
+    if chips::chip(ui, theme, any_label, value.is_none()) {
         *value = None;
     }
 
     for option in choices.options {
         let is_active = *value == Some(*option);
-        if button::label(ui, theme, &(choices.label)(*option), Opts::chip(is_active)) {
+        if chips::chip(ui, theme, &(choices.label)(*option), is_active) {
             *value = Some(*option);
         }
     }

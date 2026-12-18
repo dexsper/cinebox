@@ -7,10 +7,10 @@ use cinebox_indexer::{
     AudioLang, SortMode, TriChoice, VoiceFilter, hit_bitrate_mbps, season_options, voice_filter_options, year_options,
 };
 use egui::{
-    Align, Color32, CornerRadius, Direction, FontId, Frame, Galley, Layout, Margin, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Color32, Direction, FontId, Frame, Galley, Layout, Margin, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
-use egui_material_icons::icons::{ICON_CLOSE, ICON_FILTER_LIST, ICON_REFRESH, ICON_RESTART_ALT};
+use egui_material_icons::icons::{ICON_CLOSE, ICON_FILTER_LIST, ICON_REFRESH};
 use rust_i18n::t;
 
 use super::state::{TorrentHits, TorrentState};
@@ -19,13 +19,13 @@ use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
 use crate::widgets::combo::{Choices, Closed};
 use crate::widgets::drawer::Overlay;
+use crate::widgets::heading;
 use crate::widgets::page_state::{ErrorChoice, error_page};
+use crate::widgets::text;
 use crate::widgets::{self, chips, combo, focus, multiselect, scroll};
 
 const FILTERS_BTN_W: f32 = 152.0;
 const TOOLBAR_GAP: f32 = 8.0;
-/// A button a finger hits.
-const TOUCH_H: f32 = 44.0;
 
 /// What the user did in the hit list this frame.
 #[derive(Debug, Default)]
@@ -77,7 +77,7 @@ pub(super) fn list_pane(
             let rows = &mut state.rows;
 
             if visible.is_empty() {
-                widgets::page_message(ui, theme, t!("torrents.none").as_ref(), theme.muted);
+                widgets::empty_page(ui, theme, t!("torrents.none").as_ref(), None);
                 return outcome;
             }
 
@@ -174,8 +174,8 @@ fn toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters: &mut O
 fn compact_toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters: &mut Overlay) -> bool {
     let is_loading = matches!(state.hits, TorrentHits::Loading);
     let sort_labels = SortMode::ALL.iter().map(|&mode| sort_label(mode).into_owned());
-    let sort_size = vec2(combo::fit_width(ui, sort_labels), TOUCH_H);
-    let touch = vec2(TOUCH_H, TOUCH_H);
+    let sort_size = vec2(combo::fit_width(ui, sort_labels), button::TOUCH_H);
+    let touch = vec2(button::TOUCH_H, button::TOUCH_H);
     let edges = Margin { left: ring_inset(ui.ctx()), right: scroll::SCROLL_GUTTER, ..Margin::ZERO };
 
     let frame = Frame::new().inner_margin(edges).show(ui, |ui| {
@@ -184,7 +184,7 @@ fn compact_toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters
             ui.allocate_ui_with_layout(sort_size, Layout::left_to_right(Align::Center), |ui| {
                 let label = |mode| sort_label(mode).into_owned();
                 let choices = Choices { options: SortMode::ALL, label };
-                let closed = Closed { id: "torrent-sort", height: TOUCH_H };
+                let closed = Closed { id: "torrent-sort", height: button::TOUCH_H };
                 combo::show_sized(ui, theme, closed, &mut state.sort, choices);
             });
 
@@ -203,7 +203,7 @@ fn compact_toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters
             ui.add_space((room - shown_w).max(0.0));
 
             if let Some(pill) = shown {
-                count_pill(ui, theme, pill, TOUCH_H);
+                count_pill(ui, theme, pill, button::TOUCH_H);
             }
 
             let layout = Layout::centered_and_justified(Direction::LeftToRight);
@@ -212,7 +212,7 @@ fn compact_toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters
                     ui.disable();
                 }
 
-                refresh_button(ui, theme, TOUCH_H)
+                refresh_button(ui, theme, button::TOUCH_H)
             })
             .inner
         });
@@ -227,12 +227,12 @@ fn compact_toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters
 fn filters_icon(ui: &mut Ui, theme: &Theme, open: bool, count: usize) -> Response {
     let title = t!("filter.filters");
     let icon = ICON_FILTER_LIST.rich_text().size(theme.text_icon).color(theme.title);
-    let opts = Opts::secondary(vec2(TOUCH_H, TOUCH_H)).selected(open || count > 0);
+    let opts = Opts::secondary(vec2(button::TOUCH_H, button::TOUCH_H)).selected(open || count > 0);
     if count == 0 {
         return button::add_named(ui, theme, icon, opts, Some(&title));
     }
 
-    let number = RichText::new(count.to_string()).size(theme.text_body).color(theme.title);
+    let number = text::row_title(theme, count.to_string());
     button::add_named(ui, theme, (icon, number), opts, Some(&title))
 }
 
@@ -256,7 +256,7 @@ fn count_pill(ui: &mut Ui, theme: &Theme, text: Arc<Galley>, height: f32) {
     let label = text.text().to_owned();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &label));
 
-    let stroke = Stroke::new(1.0, theme.window_edge);
+    let stroke = theme.edge();
     let radius = theme.rounding(theme.radius_card);
     ui.painter().rect(rect, radius, theme.input_bg, stroke, StrokeKind::Inside);
 
@@ -337,9 +337,7 @@ fn reset_chip(ui: &mut Ui, theme: &Theme) -> Response {
 }
 
 pub(super) fn filters_drawer(ui: &mut Ui, state: &mut TorrentState, theme: &Theme) {
-    ui.label(
-        RichText::new(t!("filter.filters").as_ref()).font(theme.title_font(theme.text_display)).color(theme.title),
-    );
+    heading::drawer(ui, theme, t!("filter.filters").as_ref());
 
     ui.add_space(12.0);
     if reset_button(ui, theme) {
@@ -394,18 +392,11 @@ pub(super) fn filters_drawer(ui: &mut Ui, state: &mut TorrentState, theme: &Them
 
 fn section_label(ui: &mut Ui, theme: &Theme, label: &str) {
     ui.add_space(4.0);
-    ui.label(RichText::new(label).size(theme.text_small).color(theme.muted_bright));
+    ui.label(text::field_label(theme, label));
 }
 
 fn tri_row(ui: &mut Ui, theme: &Theme, value: &mut TriChoice) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for choice in TriChoice::ALL {
-            if chip(ui, theme, tri_label(*choice).as_ref(), *value == *choice) {
-                *value = *choice;
-            }
-        }
-    });
+    chips::single_row(ui, theme, value, TriChoice::ALL, tri_label);
 }
 
 fn tri_label(choice: TriChoice) -> std::borrow::Cow<'static, str> {
@@ -447,14 +438,10 @@ fn audio_lang_label(lang: AudioLang) -> std::borrow::Cow<'static, str> {
     }
 }
 
-fn chip(ui: &mut Ui, theme: &Theme, label: &str, active: bool) -> bool {
-    button::label(ui, theme, label, Opts::chip(active))
-}
-
 fn reset_button(ui: &mut Ui, theme: &Theme) -> bool {
     let width = ui.available_width();
-    let height = if platform::compact(ui.ctx()).is_some() { TOUCH_H } else { 36.0 };
-    button::icon_label(ui, theme, ICON_RESTART_ALT, t!("filter.reset").as_ref(), Opts::secondary(vec2(width, height)))
+    let height = if platform::compact(ui.ctx()).is_some() { button::TOUCH_H } else { 36.0 };
+    button::icon_label(ui, theme, ICON_CLOSE, t!("filter.reset").as_ref(), Opts::secondary(vec2(width, height)))
 }
 
 /// What every row needs from the title the list is for.
@@ -545,15 +532,14 @@ fn source_line(ui: &mut Ui, hit: &cinebox_indexer::TorrentHit, theme: &Theme) {
     let date = crate::i18n::format_release_date(&hit.published);
     let date = if date.is_empty() { String::from("—") } else { date };
 
-    ui.label(RichText::new(date).size(META_SIZE).color(theme.muted));
+    ui.label(text::plain(date, META_SIZE, theme.muted));
 
     if hit.local_rank.is_some() || hit.started {
-        let started = RichText::new(t!("torrents.started").as_ref()).size(META_SIZE).color(theme.ok);
-        ui.label(started);
+        ui.label(super::started_mark(theme));
     }
 
     // Aggregators list every tracker that has it; that list gives way first.
-    let trackers = RichText::new(&hit.tracker).size(META_SIZE).color(theme.muted);
+    let trackers = text::plain(&hit.tracker, META_SIZE, theme.muted);
     ui.add(egui::Label::new(trackers).truncate());
 }
 
@@ -605,7 +591,7 @@ fn narrow_meta(ui: &mut Ui, hit: &cinebox_indexer::TorrentHit, context: RowConte
 fn metric_ltr(ui: &mut Ui, theme: &Theme, metric: &Metric) {
     if let Some(label) = &metric.label {
         ui.spacing_mut().item_spacing.x = METRIC_LABEL_GAP;
-        ui.label(RichText::new(label).size(META_SIZE).color(theme.muted));
+        ui.label(text::plain(label, META_SIZE, theme.muted));
     }
 
     ui.spacing_mut().item_spacing.x = METRIC_GAP;
@@ -826,7 +812,7 @@ fn paint_tag(ui: &mut Ui, theme: &Theme, tag: &Tag) {
     let (fill, stroke, text) = match tag.tone {
         TagTone::Picture => (theme.metric_bg, Stroke::NONE, theme.title),
         TagTone::Sound => (theme.size_pill_bg, Stroke::NONE, theme.label),
-        TagTone::Studio => (Color32::TRANSPARENT, Stroke::new(1.0, theme.window_edge), theme.muted_bright),
+        TagTone::Studio => (Color32::TRANSPARENT, theme.edge(), theme.muted_bright),
     };
 
     let font = theme.ui_font(TAG_SIZE);
@@ -834,7 +820,7 @@ fn paint_tag(ui: &mut Ui, theme: &Theme, tag: &Tag) {
     let size = vec2(galley.size().x + 2.0 * TAG_PAD_X, TAG_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
 
-    ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, StrokeKind::Inside);
+    ui.painter().rect(rect, theme.rounding(theme.radius_badge), fill, stroke, StrokeKind::Inside);
     let pos = pos2(rect.left() + TAG_PAD_X, rect.center().y - galley.size().y * 0.5);
     ui.painter().galley(pos, galley, text);
 }
@@ -899,20 +885,24 @@ fn metric_pair(ui: &mut Ui, label: &str, value: &str, theme: &Theme) {
     pill(ui, theme, value, theme.metric_bg, theme.title);
 
     ui.spacing_mut().item_spacing.x = METRIC_GAP;
-    ui.label(RichText::new(label).size(META_SIZE).color(theme.muted));
+    ui.label(text::plain(label, META_SIZE, theme.muted));
 }
 
 /// Fixed `METRIC_VAL_H` content height keeps every pill in the row the same height.
 fn pill(ui: &mut Ui, theme: &Theme, text: &str, bg: Color32, fg: Color32) {
-    Frame::new().fill(bg).corner_radius(4).inner_margin(Margin::symmetric(PILL_PAD_X, 4)).show(ui, |ui| {
-        let font = theme.ui_font(META_SIZE);
-        let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
-        let size = Vec2::new(galley.size().x, METRIC_VAL_H);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let pos = pos2(rect.left(), rect.center().y - galley.size().y * 0.5);
+    Frame::new()
+        .fill(bg)
+        .corner_radius(theme.rounding(theme.radius_badge))
+        .inner_margin(Margin::symmetric(PILL_PAD_X, 4))
+        .show(ui, |ui| {
+            let font = theme.ui_font(META_SIZE);
+            let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
+            let size = Vec2::new(galley.size().x, METRIC_VAL_H);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let pos = pos2(rect.left(), rect.center().y - galley.size().y * 0.5);
 
-        ui.painter().galley(pos, galley, fg);
-    });
+            ui.painter().galley(pos, galley, fg);
+        });
 }
 
 #[cfg(test)]

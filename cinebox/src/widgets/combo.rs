@@ -1,18 +1,16 @@
 //! `ComboBox` chrome shared by settings and torrent filters.
 
 use egui::style::StyleModifier;
-use egui::{Color32, ComboBox, CursorIcon, Margin, RichText, Stroke, TextStyle, Ui, vec2};
+use egui::{Color32, ComboBox, CursorIcon, Margin, RichText, TextStyle, Ui, vec2};
 
 use super::button::{self, PAD_X, PAD_Y};
 
 use crate::platform;
 use crate::theme::Theme;
+use crate::widgets::flyout;
 use crate::widgets::focus;
 
 pub(crate) const HEIGHT: f32 = button::CONTROL_H;
-const MENU_MARGIN: i8 = 8;
-/// An option row on a phone: a full tap target.
-const TOUCH_ROW_H: f32 = 44.0;
 /// The open list keeps this far from the screen's edges.
 const SCREEN_GAP: f32 = 8.0;
 
@@ -40,7 +38,7 @@ fn apply_sized_visuals(ui: &mut Ui, theme: &Theme, height: f32) {
     ui.style_mut().interaction.selectable_labels = false;
 
     let radius = theme.rounding(theme.radius_card);
-    let stroke = Stroke::new(1.0, theme.window_edge);
+    let stroke = theme.edge();
     let widgets = &mut ui.visuals_mut().widgets;
 
     widgets.inactive.weak_bg_fill = theme.input_bg;
@@ -108,7 +106,7 @@ pub(crate) fn popup_style(theme: &Theme) -> StyleModifier {
         style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
         style.spacing.item_spacing.y = 4.0;
         style.spacing.button_padding = vec2(PAD_X, PAD_Y);
-        style.spacing.menu_margin = Margin::same(MENU_MARGIN);
+        style.spacing.menu_margin = Margin::same(flyout::PAD);
     })
 }
 
@@ -123,14 +121,14 @@ pub(crate) fn fit_popup(ui: &Ui, theme: &Theme, combo: ComboBox) -> ComboBox {
     let edge = platform::edge_inset(ctx);
     let covered = platform::keyboard_inset(ctx).max(edge.bottomf());
     let usable_h = ctx.content_rect().height() - edge.topf() - covered;
-    let menu_margin = f32::from(MENU_MARGIN) * 2.0;
+    let menu_margin = f32::from(flyout::PAD) * 2.0;
     let room = (usable_h - HEIGHT) / 2.0 - menu_margin - SCREEN_GAP;
-    let height = ui.spacing().combo_height.min(room).max(TOUCH_ROW_H);
+    let height = ui.spacing().combo_height.min(room).max(button::TOUCH_H);
 
     let base = popup_style(theme);
     let style = StyleModifier::new(move |style| {
         base.apply(style);
-        style.spacing.interact_size.y = TOUCH_ROW_H;
+        style.spacing.interact_size.y = button::TOUCH_H;
     });
 
     combo.popup_style(style).height(height)

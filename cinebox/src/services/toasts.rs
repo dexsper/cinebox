@@ -1,8 +1,9 @@
 //! Non-blocking toasts. Colors come from [`crate::theme::Theme`].
 
-use egui::{Align2, Area, Color32, Frame, Id, Order, RichText, Sense, Vec2, vec2};
+use egui::{Align2, Area, Color32, Frame, Id, Order, Sense, Vec2, vec2};
 
 use crate::theme::{self, Theme};
+use crate::widgets::text;
 
 const HOLD_SECS: f64 = 4.0;
 const FADE_SECS: f64 = 0.4;
@@ -95,7 +96,7 @@ impl Toasts {
                         .corner_radius(theme.rounding(theme.radius_card))
                         .inner_margin(10.0)
                         .show(ui, |ui| {
-                            ui.label(RichText::new(&toast.text).color(fg).size(theme.text_body));
+                            ui.label(text::plain(&toast.text, theme.text_body, fg));
                         })
                         .response;
 

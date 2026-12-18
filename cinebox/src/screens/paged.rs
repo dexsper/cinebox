@@ -5,7 +5,7 @@ use std::future::Future;
 
 use cinebox_core::CatalogItem;
 use cinebox_tmdb::CatalogPage;
-use egui::{AsIdSalt, RichText, Sense, Ui, vec2};
+use egui::{AsIdSalt, Sense, Ui, vec2};
 use egui_async::Bind;
 use rust_i18n::t;
 
@@ -14,8 +14,9 @@ use crate::i18n::errors::UserError;
 use crate::services::Services;
 use crate::services::jobs::JobError;
 use crate::theme::Theme;
-use crate::widgets::button::{self, Opts};
+use crate::widgets::page_state::{self, ErrorChoice};
 use crate::widgets::poster::{self, GridFit, TileLook};
+use crate::widgets::text;
 use crate::widgets::{self, scroll};
 
 /// Infinite poster grid over one TMDB list.
@@ -124,33 +125,31 @@ impl PagedGrid {
     {
         self.take_page();
 
-        let error = self.error().map(|error| UserError::from(error).summary());
+        let error = self.error().map(UserError::from);
         let mut is_near_end = false;
         let mut is_retry_clicked = false;
         let mut action = None;
 
         scroll::page(ui, view.scroll_salt, view.is_scroll_reset, |ui| {
             (view.header)(ui);
+            if self.items.is_empty() {
+                let is_pending = self.is_loading || self.has_more;
+                let choice = empty_grid(ui, theme, error.as_ref(), is_pending);
+                is_retry_clicked = choice == Some(ErrorChoice::Retry);
+                action = choice.and_then(ErrorChoice::nav);
+                return;
+            }
+
             action = tile_grid(ui, svc, theme, &self.items);
             is_near_end = is_end_in_view(ui);
 
             if let Some(error) = &error {
-                is_retry_clicked = retry_row(ui, theme, error);
+                is_retry_clicked = retry_row(ui, theme, &error.summary());
                 return;
             }
 
-            if self.is_loading || (self.items.is_empty() && self.has_more) {
+            if self.is_loading {
                 loading_row(ui, theme);
-                return;
-            }
-
-            if self.items.is_empty() {
-                ui.add_space(24.0);
-                ui.label(
-                    RichText::new(t!("catalog.empty").as_ref())
-                        .font(theme.title_font(theme.text_display))
-                        .color(theme.muted),
-                );
             }
         });
 
@@ -267,11 +266,31 @@ pub(super) fn loading_row(ui: &mut Ui, theme: &Theme) {
 /// Inline load error under a grid; `true` when retry was clicked.
 pub(super) fn retry_row(ui: &mut Ui, theme: &Theme, message: &str) -> bool {
     ui.add_space(12.0);
-    ui.label(RichText::new(message).size(theme.text_small).color(theme.err));
+    ui.label(text::error(theme, message));
     ui.add_space(8.0);
 
-    let opts = Opts::secondary(vec2(128.0, widgets::combo::HEIGHT));
-    button::label(ui, theme, t!("common.retry").as_ref(), opts)
+    page_state::retry_button(ui, theme)
+}
+
+/// A grid with no tiles yet: the spinner while the first page is on its way,
+/// the error with its buttons, or that nothing was found.
+pub(super) fn empty_grid(
+    ui: &mut Ui,
+    theme: &Theme,
+    error: Option<&UserError>,
+    is_pending: bool,
+) -> Option<ErrorChoice> {
+    if let Some(error) = error {
+        return page_state::error_page(ui, theme, error);
+    }
+
+    if is_pending {
+        widgets::page_spinner(ui, theme);
+        return None;
+    }
+
+    widgets::empty_page(ui, theme, t!("catalog.empty").as_ref(), None);
+    None
 }
 
 #[cfg(test)]

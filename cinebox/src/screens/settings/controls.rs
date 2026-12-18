@@ -1,7 +1,7 @@
 //! Shared styled controls for the settings drawer.
 
 use cinebox_core::SecretString;
-use egui::{Align, Atom, FontId, Layout, Rect, RichText, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Align, Color32, FontId, Layout, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use egui_async::Bind;
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
@@ -15,8 +15,10 @@ use crate::i18n::errors::UserError;
 use crate::platform::{self, TextPurpose};
 use crate::services::jobs::JobError;
 use crate::theme::Theme;
+use crate::widgets::chips;
 use crate::widgets::combo::Choices;
-use crate::widgets::field;
+use crate::widgets::text;
+use crate::widgets::{self, button, field};
 
 const CATEGORY_H: f32 = 72.0;
 const ICON_WELL: f32 = 40.0;
@@ -26,8 +28,6 @@ const TOGGLE_GAP: f32 = 12.0;
 const HINT_GAP: f32 = 3.0;
 const ROW_PAD_Y: f32 = 4.0;
 const ACTION_H: f32 = 36.0;
-/// Buttons a finger hits on a phone.
-const TOUCH_H: f32 = 44.0;
 const NAV_PAD: Vec2 = vec2(12.0, 10.0);
 const NAV_GAP: f32 = 12.0;
 
@@ -86,9 +86,7 @@ fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
     let text_w = nav_text_width(ui, theme, row_w);
     let height = if is_compact { nav_row_height(ui, theme, nav, text_w) } else { CATEGORY_H };
     let (rect, _) = ui.allocate_exact_size(vec2(row_w, height), Sense::hover());
-    if ui.rect_contains_pointer(rect) {
-        ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), theme.widget_hover);
-    }
+    let fill_slot = ui.painter().add(egui::Shape::Noop);
 
     let inner = rect.shrink2(NAV_PAD);
     let mut row = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
@@ -102,8 +100,8 @@ fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
             text.set_max_width(text_w);
         }
 
-        text.label(RichText::new(nav.title).font(theme.title_font(theme.text_section)).color(theme.title));
-        text.label(RichText::new(nav.subtitle).size(theme.text_small).color(theme.muted));
+        text.label(text::title(theme, nav.title, theme.text_section));
+        text.label(text::note(theme, nav.subtitle));
     });
 
     row.with_layout(Layout::right_to_left(Align::Center), |trailing| {
@@ -111,7 +109,12 @@ fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
     });
 
     // Last so it sits above labels and eats the click instead of text selection.
-    hit_on_top(ui, rect, nav.id)
+    let response = hit_on_top(ui, rect, nav.id);
+    let fill = button::row_fill(theme, &response, button::RowFills { idle: Color32::TRANSPARENT, selected: None });
+    let radius = theme.rounding(theme.radius_card);
+    ui.painter().set(fill_slot, egui::Shape::rect_filled(rect, radius, fill));
+
+    response
 }
 
 /// Room for the title and subtitle between the icon well and the chevron.
@@ -136,7 +139,7 @@ fn nav_row_height(ui: &Ui, theme: &Theme, nav: &NavRow<'_>, text_w: f32) -> f32 
 
 /// Taller on a phone, where a finger presses it.
 fn control_height(ui: &Ui, height: f32) -> f32 {
-    if platform::compact(ui.ctx()).is_some() { TOUCH_H } else { height }
+    if platform::compact(ui.ctx()).is_some() { button::TOUCH_H } else { height }
 }
 
 fn icon_well(ui: &mut Ui, theme: &Theme, icon: MaterialIcon) {
@@ -154,27 +157,23 @@ pub(super) fn nav_header(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
     let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
 
-    let back = crate::widgets::button::add(
+    let back = button::add(
         &mut row,
         theme,
         ICON_ARROW_BACK.rich_text().size(theme.text_icon_md).color(theme.title),
-        crate::widgets::button::Opts::secondary(vec2(back_side, back_side)),
+        button::Opts::secondary(vec2(back_side, back_side)),
     )
     .on_hover_text(t!("nav.back").as_ref())
     .clicked();
 
     row.add_space(8.0);
-    row.label(RichText::new(title).font(theme.title_font(theme.text_heading)).color(theme.title));
+    row.label(text::title(theme, title, theme.text_heading));
 
     back
 }
 
-pub(super) fn drawer_title(ui: &mut Ui, theme: &Theme, title: &str) {
-    ui.label(RichText::new(title).font(theme.title_font(theme.text_display)).color(theme.title));
-}
-
 pub(super) fn error_line(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(RichText::new(text).size(theme.text_small).color(theme.err));
+    ui.label(text::error(theme, text));
 }
 
 pub(super) fn toggle_row(ui: &mut Ui, theme: &Theme, label: &str, hint: Option<&str>, value: &mut bool) -> bool {
@@ -276,12 +275,6 @@ pub(super) fn secret_row(
     field::committed_edit(ui, theme, id, secret.expose(), prompt)
 }
 
-/// Inline validation message under a field.
-pub(super) fn field_warning(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.add_space(-6.0);
-    ui.label(RichText::new(text).size(theme.text_caption).color(theme.err));
-}
-
 pub(super) fn select_row<T: Copy + PartialEq + std::fmt::Display>(
     ui: &mut Ui,
     theme: &Theme,
@@ -290,7 +283,7 @@ pub(super) fn select_row<T: Copy + PartialEq + std::fmt::Display>(
     options: &[T],
 ) -> bool {
     field_label(ui, theme, field.label, field.hint);
-    crate::widgets::combo::show(ui, theme, field.id, value, options)
+    widgets::combo::show(ui, theme, field.id, value, options)
 }
 
 pub(super) fn select_row_with<T: Copy + PartialEq>(
@@ -301,7 +294,7 @@ pub(super) fn select_row_with<T: Copy + PartialEq>(
     choices: Choices<'_, T, impl Fn(T) -> String>,
 ) -> bool {
     field_label(ui, theme, field.label, field.hint);
-    crate::widgets::combo::show_with(ui, theme, field.id, value, choices)
+    widgets::combo::show_with(ui, theme, field.id, value, choices)
 }
 
 pub(super) fn multiselect_chip_row<T: Copy + PartialEq>(
@@ -312,7 +305,7 @@ pub(super) fn multiselect_chip_row<T: Copy + PartialEq>(
     choices: Choices<'_, T, impl Fn(T) -> String>,
 ) -> bool {
     field_label(ui, theme, field.label, field.hint);
-    crate::widgets::chips::multi_row(ui, theme, selected, choices.options, choices.label)
+    chips::multi_row(ui, theme, selected, choices.options, choices.label)
 }
 
 /// One chip per option, on while the option is not in `hidden`.
@@ -327,13 +320,12 @@ pub(super) fn visibility_chip_row<T: Copy + PartialEq>(
     field_label(ui, theme, field.label, field.hint);
     let mut changed = false;
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+    chips::row(ui, |ui| {
         for option in options {
             let shown = !hidden.contains(option);
-            let opts = crate::widgets::button::Opts::chip(shown);
-            if crate::widgets::button::label(ui, theme, &option_label(*option), opts) {
-                crate::widgets::chips::toggle(hidden, *option);
+            let opts = button::Opts::chip(shown);
+            if button::label(ui, theme, &option_label(*option), opts) {
+                chips::toggle(hidden, *option);
                 changed = true;
             }
         }
@@ -397,60 +389,38 @@ pub(super) fn clear_cache_row(ui: &mut Ui, theme: &Theme) -> bool {
 fn field_label(ui: &mut Ui, theme: &Theme, label: &str, hint: Option<&str>) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = HINT_GAP;
-        ui.label(RichText::new(label).size(theme.text_small).color(theme.muted_bright));
+        ui.label(text::field_label(theme, label));
 
         let Some(hint) = hint else {
             return;
         };
 
-        ui.label(RichText::new(hint).size(theme.text_caption).color(theme.muted));
+        ui.label(text::caption(theme, hint));
     });
 }
 
 fn action_button(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str, primary: bool) -> bool {
     let width = ui.available_width();
     let size = vec2(width, control_height(ui, ACTION_H));
-    let opts = action_opts(primary, size);
-    let fg = action_fg(theme, primary);
 
-    crate::widgets::button::add_named(
-        ui,
-        theme,
-        (
-            Atom::grow(),
-            icon.rich_text().size(theme.text_icon_md).color(fg),
-            RichText::new(label).size(theme.text_body).color(fg),
-            Atom::grow(),
-        ),
-        opts,
-        Some(label),
-    )
-    .clicked()
+    button::icon_label(ui, theme, icon, label, action_opts(primary, size))
 }
 
-fn action_opts(primary: bool, size: Vec2) -> crate::widgets::button::Opts {
+fn action_opts(primary: bool, size: Vec2) -> button::Opts {
     if primary {
-        return crate::widgets::button::Opts::primary(size);
+        return button::Opts::primary(size);
     }
 
-    crate::widgets::button::Opts::secondary(size)
-}
-
-fn action_fg(theme: &Theme, primary: bool) -> egui::Color32 {
-    if primary {
-        return theme.btn_primary_fg;
-    }
-
-    theme.title
+    button::Opts::secondary(size)
 }
 
 fn hit_on_top(ui: &mut Ui, rect: Rect, id: &str) -> egui::Response {
-    crate::widgets::button::pointing(ui.interact(rect, ui.id().with(id), Sense::click()))
+    button::click_rect(ui, ui.id().with(id), rect)
 }
 
 /// What a running check shows in place of its result.
 pub(super) fn probe_spinner(ui: &mut Ui, theme: &Theme) {
-    ui.add(egui::Spinner::new().color(theme.muted));
+    widgets::busy_line(ui, theme, t!("wizard.checking").as_ref());
 }
 
 fn show_probe(ui: &mut Ui, bind: &mut Bind<String, JobError>, theme: &Theme) {
@@ -462,11 +432,11 @@ fn show_probe(ui: &mut Ui, bind: &mut Bind<String, JobError>, theme: &Theme) {
     match bind.read() {
         None => {}
         Some(Ok(msg)) => {
-            ui.label(RichText::new(msg).size(theme.text_small).color(theme.ok));
+            ui.label(text::success(theme, msg));
         }
         Some(Err(error)) => {
             let msg = UserError::from(error).summary();
-            ui.label(RichText::new(msg).size(theme.text_small).color(theme.err));
+            ui.label(text::error(theme, msg));
         }
     }
 }

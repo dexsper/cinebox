@@ -20,11 +20,10 @@ use crate::services::discovery::{Discovery, DiscoveryCtx, discover_services};
 use crate::services::jobs::{self, JobError};
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
+use crate::widgets::text;
 use crate::widgets::{focus, intro};
 
 const FOOTER_BUTTON: egui::Vec2 = vec2(132.0, 36.0);
-/// Buttons a finger hits on a phone.
-const TOUCH_H: f32 = 44.0;
 /// Header, title, and footer around the scrolling step body.
 const CARD_CHROME_H: f32 = 220.0;
 
@@ -224,8 +223,8 @@ impl OnboardingScreen {
         let mut later = false;
         let label = t!("wizard.later");
         let is_compact = platform::compact(ui.ctx()).is_some();
-        let opts = Opts::secondary(vec2(0.0, if is_compact { TOUCH_H } else { 28.0 }));
-        let counter = RichText::new(counter).size(theme.text_small).color(theme.muted);
+        let opts = Opts::secondary(vec2(0.0, if is_compact { button::TOUCH_H } else { 28.0 }));
+        let counter = text::note(theme, counter);
         if is_compact && !header_fits(ui, theme, &counter, &label, opts) {
             // A long counter and button take a line each, the button at the right.
             ui.label(counter);
@@ -248,16 +247,15 @@ impl OnboardingScreen {
 
     fn title(&self, ui: &mut Ui, svc: &Services, theme: &Theme) {
         let (title, subtitle) = step_copy(self.step, svc);
-        let title_font = theme.title_font(theme.text_display);
-        ui.label(RichText::new(title).font(title_font).color(theme.title));
+        ui.label(text::title(theme, title, theme.text_display));
         ui.add_space(6.0);
-        ui.label(RichText::new(subtitle).size(theme.text_body).color(theme.muted_bright));
+        ui.label(text::plain(subtitle, theme.text_body, theme.muted_bright));
     }
 
     fn footer(&mut self, ui: &mut Ui, svc: &Services, theme: &Theme) -> Option<WizardNav> {
         let mut nav = None;
         let is_compact = platform::compact(ui.ctx()).is_some();
-        let size = if is_compact { vec2(FOOTER_BUTTON.x, TOUCH_H) } else { FOOTER_BUTTON };
+        let size = if is_compact { vec2(FOOTER_BUTTON.x, button::TOUCH_H) } else { FOOTER_BUTTON };
         let back_label = (self.step != Step::Language).then(|| t!("wizard.back"));
         let label = self.next_label(svc);
         let buttons = FooterButtons { back: back_label.as_deref(), next: &label, size };

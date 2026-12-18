@@ -537,6 +537,8 @@ impl PlayerScreen {
                 subtitle: view.subtitle.as_deref(),
                 subtitle_scale: self.sub_scale,
                 background: theme.video_bg,
+                subtitle_fill: theme.subtitle_fill,
+                subtitle_outline: theme.subtitle_outline,
             };
             paint_video(ui, rect, svc.player.clone(), &mut self.video_cb, &frame);
         }
@@ -1419,6 +1421,8 @@ struct VideoFrame<'a> {
     subtitle_scale: f64,
     /// Fills the rect wherever the picture does not.
     background: Color32,
+    subtitle_fill: Color32,
+    subtitle_outline: Color32,
 }
 
 /// Returns the cached render callback, rebuilding it only when the player
@@ -1473,7 +1477,7 @@ fn paint_video(
     }
 
     if let Some(text) = frame.subtitle {
-        paint_subtitle(ui, rect, text, frame.subtitle_scale);
+        paint_subtitle(ui, rect, text, frame);
     }
 }
 
@@ -1527,12 +1531,12 @@ const SUBTITLE_MARGIN_SHARE: f32 = 0.05;
 /// Outline width in points, drawn as offset copies (egui text has no stroke).
 const SUBTITLE_OUTLINE: f32 = 2.0;
 
-fn paint_subtitle(ui: &Ui, rect: Rect, text: &str, scale: f64) {
-    let size = rect.height() * SUBTITLE_SHARE * theme::narrow(scale);
+fn paint_subtitle(ui: &Ui, rect: Rect, text: &str, frame: &VideoFrame<'_>) {
+    let size = rect.height() * SUBTITLE_SHARE * theme::narrow(frame.subtitle_scale);
     let font = egui::FontId::proportional(size);
     let wrap = rect.width() * 0.9;
 
-    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, Color32::WHITE, wrap);
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, frame.subtitle_fill, wrap);
     job.halign = Align::Center;
     let galley = ui.painter().layout_job(job);
 
@@ -1545,10 +1549,10 @@ fn paint_subtitle(ui: &Ui, rect: Rect, text: &str, scale: f64) {
     for dx in [-SUBTITLE_OUTLINE, 0.0, SUBTITLE_OUTLINE] {
         for dy in [-SUBTITLE_OUTLINE, 0.0, SUBTITLE_OUTLINE] {
             let offset = egui::vec2(dx, dy);
-            painter.galley_with_override_text_color(anchor + offset, galley.clone(), Color32::BLACK);
+            painter.galley_with_override_text_color(anchor + offset, galley.clone(), frame.subtitle_outline);
         }
     }
-    painter.galley(anchor, galley, Color32::WHITE);
+    painter.galley(anchor, galley, frame.subtitle_fill);
 }
 
 fn stream_error(error: cinebox_torrserver::Error) -> String {

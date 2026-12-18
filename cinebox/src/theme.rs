@@ -7,6 +7,8 @@ use egui::{Color32, CornerRadius, CursorIcon, FontId, Margin, Stroke, Style, Vis
 use crate::platform::Profile;
 
 pub(crate) const PAGE_BG_RGB: [u8; 3] = [0x2B, 0x2D, 0x31];
+/// Width of [`Theme::edge`], for sizing content inside an outlined frame.
+pub(crate) const EDGE_W: f32 = 1.0;
 
 /// Application theme. Screens and widgets take `&Theme`; they do not pick colors.
 #[derive(Clone, Debug)]
@@ -37,6 +39,10 @@ pub(crate) struct Theme {
     pub toast_ok: Color32,
     pub toast_err: Color32,
     pub video_bg: Color32,
+    pub subtitle_fill: Color32,
+    pub subtitle_outline: Color32,
+    /// Countdown painted over the Skip button, already premultiplied.
+    pub countdown_tint: Color32,
     pub metric_bg: Color32,
     pub rating_pill: Color32,
     pub chrome_bg: Color32,
@@ -121,6 +127,9 @@ impl Theme {
             toast_ok: Color32::from_rgb(115, 209, 140),
             toast_err: Color32::from_rgb(255, 56, 56),
             video_bg: Color32::BLACK,
+            subtitle_fill: Color32::WHITE,
+            subtitle_outline: Color32::BLACK,
+            countdown_tint: Color32::from_rgba_premultiplied(40, 40, 40, 40),
             metric_bg: Color32::from_white_alpha(28),
             rating_pill: Color32::from_black_alpha(89),
             chrome_bg: Color32::from_rgb(22, 23, 27),
@@ -192,6 +201,12 @@ impl Theme {
         }
 
         self
+    }
+
+    /// The one-point outline of panels, inputs, secondary buttons and bar rules.
+    #[must_use]
+    pub(crate) fn edge(&self) -> Stroke {
+        Stroke::new(EDGE_W, self.window_edge)
     }
 
     #[must_use]

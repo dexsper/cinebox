@@ -1,11 +1,12 @@
 //! Centered empty and error states: icon, title, explanation, buttons.
 
-use egui::{Align2, Color32, FontId, Id, Label, RichText, Sense, Ui, Vec2, vec2};
+use egui::{Align2, Color32, FontId, Id, Label, Sense, Ui, Vec2, vec2};
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_ERROR, ICON_REFRESH, ICON_SETTINGS};
 use rust_i18n::t;
 
 use super::button::{self, Opts, Tone};
+use super::text;
 use crate::app::nav::{NavAction, SettingsPage};
 use crate::i18n::errors::UserError;
 use crate::theme::Theme;
@@ -17,8 +18,6 @@ const BADGE_GAP: f32 = 16.0;
 pub(crate) const BADGE_BLOCK: f32 = BADGE + BADGE_GAP;
 const BUTTON_MIN_W: f32 = 140.0;
 const BUTTON_GAP: f32 = 8.0;
-/// A page button on a phone: a full tap target.
-const TOUCH_BUTTON_H: f32 = 44.0;
 
 pub(crate) struct PageAction<T> {
     pub icon: MaterialIcon,
@@ -73,12 +72,7 @@ pub(crate) fn error_page(ui: &mut Ui, theme: &Theme, error: &UserError) -> Optio
         });
     }
 
-    actions.push(PageAction {
-        icon: ICON_REFRESH,
-        label: t!("common.retry").into_owned(),
-        tone: Tone::Secondary,
-        value: ErrorChoice::Retry,
-    });
+    actions.push(retry_action());
 
     let state = PageState {
         icon: ICON_ERROR,
@@ -92,19 +86,36 @@ pub(crate) fn error_page(ui: &mut Ui, theme: &Theme, error: &UserError) -> Optio
     page_state(ui, theme, &state)
 }
 
+/// The Retry of an [`error_page`] on its own, as under a list whose next page failed.
+pub(crate) fn retry_button(ui: &mut Ui, theme: &Theme) -> bool {
+    let retry = retry_action();
+    let opts = action_opts(ui, theme, &retry, vec2(BUTTON_MIN_W, super::combo::HEIGHT));
+
+    button::icon_label(ui, theme, retry.icon, &retry.label, opts)
+}
+
+fn retry_action() -> PageAction<ErrorChoice> {
+    PageAction {
+        icon: ICON_REFRESH,
+        label: t!("common.retry").into_owned(),
+        tone: Tone::Secondary,
+        value: ErrorChoice::Retry,
+    }
+}
+
 fn state_body<T: Copy>(ui: &mut Ui, theme: &Theme, state: &PageState<'_, T>) -> Option<T> {
     icon_badge(ui, theme, state.icon, state.accent);
     ui.add_space(BADGE_GAP);
-    ui.label(title_text(theme, state.title));
+    ui.label(text::title(theme, state.title, theme.text_display));
 
     if let Some(body) = state.body {
         ui.add_space(6.0);
-        ui.label(body_text(theme, body));
+        ui.label(text::plain(body, theme.text_body, theme.muted_bright));
     }
 
     if let Some(detail) = state.detail {
         ui.add_space(8.0);
-        ui.add(Label::new(detail_text(theme, detail)).selectable(true));
+        ui.add(Label::new(text::caption(theme, detail)).selectable(true));
     }
 
     if state.actions.is_empty() {
@@ -113,21 +124,6 @@ fn state_body<T: Copy>(ui: &mut Ui, theme: &Theme, state: &PageState<'_, T>) -> 
 
     ui.add_space(20.0);
     action_row(ui, theme, &state.actions)
-}
-
-fn title_text(theme: &Theme, text: &str) -> RichText {
-    let font = theme.title_font(theme.text_display);
-    RichText::new(text).font(font).color(theme.title)
-}
-
-fn body_text(theme: &Theme, text: &str) -> RichText {
-    let size = theme.text_body;
-    RichText::new(text).size(size).color(theme.muted_bright)
-}
-
-fn detail_text(theme: &Theme, text: &str) -> RichText {
-    let size = theme.text_caption;
-    RichText::new(text).size(size).color(theme.muted)
 }
 
 fn icon_badge(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, accent: Color32) {
@@ -157,7 +153,7 @@ fn action_row<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>]) ->
         ui.add_space(indent);
         ui.spacing_mut().item_spacing.x = BUTTON_GAP;
         for action in actions {
-            let opts = tone_opts(action.tone);
+            let opts = action_opts(ui, theme, action, vec2(BUTTON_MIN_W, super::combo::HEIGHT));
             if button::icon_label(ui, theme, action.icon, &action.label, opts) {
                 picked = Some(action.value);
             }
@@ -174,7 +170,7 @@ fn action_row<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>]) ->
 fn touch_actions<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>]) -> Option<T> {
     let available = ui.available_width();
     let spans = actions.iter().map(|action| {
-        let opts = touch_opts(action.tone, BUTTON_MIN_W);
+        let opts = action_opts(ui, theme, action, vec2(BUTTON_MIN_W, button::TOUCH_H));
         button::icon_label_width(ui, theme, action.icon, &action.label, opts) + BUTTON_GAP
     });
     let row_w = spans.sum::<f32>() - BUTTON_GAP;
@@ -185,7 +181,7 @@ fn touch_actions<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>])
             ui.add_space((available - row_w) / 2.0);
             ui.spacing_mut().item_spacing.x = BUTTON_GAP;
             for action in actions {
-                let opts = touch_opts(action.tone, BUTTON_MIN_W);
+                let opts = action_opts(ui, theme, action, vec2(BUTTON_MIN_W, button::TOUCH_H));
                 if button::icon_label(ui, theme, action.icon, &action.label, opts) {
                     picked = Some(action.value);
                 }
@@ -197,20 +193,13 @@ fn touch_actions<T: Copy>(ui: &mut Ui, theme: &Theme, actions: &[PageAction<T>])
 
     ui.spacing_mut().item_spacing.y = BUTTON_GAP;
     for action in actions {
-        if button::icon_label(ui, theme, action.icon, &action.label, touch_opts(action.tone, available)) {
+        let opts = action_opts(ui, theme, action, vec2(available, button::TOUCH_H));
+        if button::icon_label(ui, theme, action.icon, &action.label, opts) {
             picked = Some(action.value);
         }
     }
 
     picked
-}
-
-fn touch_opts(tone: Tone, min_w: f32) -> Opts {
-    let size = vec2(min_w, TOUCH_BUTTON_H);
-    match tone {
-        Tone::Primary => Opts::primary(size),
-        Tone::Secondary => Opts::secondary(size),
-    }
 }
 
 fn remember_row_width(ui: &Ui, id: Id, remembered: Option<f32>, measured: f32) {
@@ -223,10 +212,13 @@ fn remember_row_width(ui: &Ui, id: Id, remembered: Option<f32>, measured: f32) {
     ui.ctx().request_repaint();
 }
 
-fn tone_opts(tone: Tone) -> Opts {
-    let size = vec2(BUTTON_MIN_W, super::combo::HEIGHT);
-    match tone {
+/// A button `size` tall at most, however tall its icon's font row runs.
+fn action_opts<T>(ui: &Ui, theme: &Theme, action: &PageAction<T>, size: Vec2) -> Opts {
+    let pad_y = button::icon_label_pad_y(ui, theme, action.icon, size.y);
+    let opts = match action.tone {
         Tone::Primary => Opts::primary(size),
         Tone::Secondary => Opts::secondary(size),
-    }
+    };
+
+    opts.pad_y(pad_y)
 }

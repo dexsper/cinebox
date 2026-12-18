@@ -2,7 +2,7 @@ use cinebox_core::{
     CacheHit, CacheKey, CatalogItem, CreditPerson, DETAILS_TTL, KIND_PERSON, PersonDetails, TmdbId, language_key,
     person_cache_id, tmdb_image_url,
 };
-use egui::{RichText, Ui, Vec2};
+use egui::{Ui, Vec2};
 use rust_i18n::t;
 
 use super::{gate, paged};
@@ -12,8 +12,10 @@ use crate::platform::{self, Compact};
 use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
+use crate::widgets::heading;
 use crate::widgets::page_state::{ErrorChoice, error_page};
 use crate::widgets::poster::TileLook;
+use crate::widgets::text;
 use crate::widgets::{self, intro, poster, scroll, skeleton};
 
 const FROM_W: f32 = 100.0;
@@ -191,26 +193,21 @@ fn ready(ui: &mut Ui, details: &PersonDetails, svc: &Services, theme: &Theme, la
     scroll_page(ui, details.id, layout.is_scroll_reset, |ui| {
         hero(ui, svc, theme, &card, |ui| {
             if let Some(born) = details.birthday.as_deref() {
-                ui.label(RichText::new(born).size(theme.text_small).color(theme.muted));
+                ui.label(text::note(theme, born));
             }
 
             if let Some(place) = details.place_of_birth.as_deref() {
-                ui.label(RichText::new(place).size(theme.text_small).color(theme.muted));
+                ui.label(text::note(theme, place));
             }
         });
 
         if let Some(bio) = details.biography.as_deref() {
             ui.add_space(12.0);
-            ui.label(RichText::new(bio).size(theme.text_body).color(theme.body));
+            ui.label(text::plain(bio, theme.text_body, theme.body));
         }
 
         if !details.credits.is_empty() {
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new(t!("person.credits").as_ref())
-                    .font(theme.title_font(theme.text_section))
-                    .color(theme.title),
-            );
+            heading::section(ui, theme, t!("person.credits").as_ref());
 
             action = credits(ui, svc, theme, &details.credits);
         }
@@ -280,7 +277,7 @@ fn hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, extra: impl
     if platform::compact(ui.ctx()) == Some(Compact::Narrow) {
         ui.vertical_centered(|ui| {
             photo(ui, svc, theme, hero);
-            ui.label(RichText::new(hero.name).font(theme.title_font(hero.name_size)).color(theme.title));
+            ui.label(text::title(theme, hero.name, hero.name_size));
             extra(ui);
         });
         return;
@@ -290,7 +287,7 @@ fn hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, extra: impl
         photo(ui, svc, theme, hero);
 
         ui.vertical(|ui| {
-            ui.label(RichText::new(hero.name).font(theme.title_font(hero.name_size)).color(theme.title));
+            ui.label(text::title(theme, hero.name, hero.name_size));
             extra(ui);
         });
     });

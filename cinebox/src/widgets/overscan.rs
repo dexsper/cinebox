@@ -3,14 +3,15 @@
 
 use cinebox_core::Overscan;
 use egui::{
-    Align2, Context, FontId, Id, Key, LayerId, Order, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
-    Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align2, Context, FontId, Id, Key, LayerId, Order, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT};
 
 use crate::platform::{self, Direction, UiSound};
 use crate::theme::Theme;
+use crate::widgets::field;
 use crate::widgets::{button, focus};
 
 const STEPPER_H: f32 = 44.0;
@@ -131,10 +132,8 @@ fn on_changed(ui: &Ui, change: Change) {
 fn paint(ui: &Ui, theme: &Theme, response: &Response, rect: Rect, overscan: Overscan) {
     let fill = if focus::lit(response) { theme.widget_hover } else { theme.input_bg };
 
+    field::paint_box(ui, theme, rect, fill, theme.edge());
     let painter = ui.painter();
-    let radius = theme.rounding(theme.radius_card);
-    let edge = Stroke::new(1.0, theme.window_edge);
-    painter.rect(rect, radius, fill, edge, StrokeKind::Inside);
 
     let font = theme.ui_font(theme.text_label);
     let value = percent(overscan);

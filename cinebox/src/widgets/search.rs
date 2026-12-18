@@ -13,7 +13,8 @@ use rust_i18n::t;
 use crate::app::nav::NavAction;
 use crate::platform::{self, SpeechEvent, SpeechRequest, TextAction, TextInputSpec, TextPurpose};
 use crate::theme::{self, Theme};
-use crate::widgets::button::{self, pointing};
+use crate::widgets::button::{self, click_rect};
+use crate::widgets::field;
 use crate::widgets::{flyout, focus};
 
 pub(crate) const SEARCH_W: f32 = 380.0;
@@ -26,8 +27,6 @@ const ROW_ICON_GAP: f32 = 8.0;
 /// Between the field and the square buttons beside it.
 pub(crate) const MIC_GAP: f32 = 6.0;
 const LISTEN_PULSE_SECS: f64 = 1.6;
-/// A history row on a phone: a full tap target.
-const TOUCH_ROW_H: f32 = 44.0;
 /// The open history keeps this far above the keyboard or the screen's bottom.
 const HISTORY_FLOOR_GAP: f32 = 8.0;
 
@@ -50,7 +49,7 @@ impl Sizes {
             return Self { row_h: theme.search_h, field_font: theme.text_search, row_font: theme.text_body };
         }
 
-        Self { row_h: TOUCH_ROW_H, field_font: theme.text_label, row_font: theme.text_label }
+        Self { row_h: button::TOUCH_H, field_font: theme.text_label, row_font: theme.text_label }
     }
 }
 
@@ -281,13 +280,7 @@ impl SearchBar {
         let focused = ui.ctx().memory(|mem| mem.has_focus(Id::new(EDIT_ID)));
         let edge = if focused || self.history_open { theme.selection } else { theme.window_edge };
 
-        ui.painter().rect(
-            rect,
-            theme.rounding(theme.radius_card),
-            theme.input_bg,
-            Stroke::new(1.0, edge),
-            StrokeKind::Inside,
-        );
+        field::paint_box(ui, theme, rect, theme.input_bg, Stroke::new(theme::EDGE_W, edge));
 
         self.paint_contents(ui, theme, rect)
     }
@@ -453,7 +446,7 @@ fn search_icon(ui: &mut Ui, theme: &Theme, rect: Rect, directional: bool) -> boo
     }
 
     let id = Id::new("cinebox-search-icon");
-    pointing(ui.interact(rect, id, Sense::click())).clicked()
+    click_rect(ui, id, rect).clicked()
 }
 
 fn paint_search_icon(ui: &Ui, theme: &Theme, rect: Rect) {
@@ -488,7 +481,7 @@ pub(crate) fn stop_ids() -> [Id; 2] {
 
 fn mic_button(ui: &mut Ui, theme: &Theme, rect: Rect, listening: bool) -> bool {
     let hint = t!("search.voice");
-    let response = button::click_rect(ui, Id::new(MIC_ID), rect);
+    let response = click_rect(ui, Id::new(MIC_ID), rect);
     focus::chrome_mark(&response);
     let info = || WidgetInfo::selected(WidgetType::Button, true, listening, hint.as_ref());
     response.widget_info(info);
@@ -501,7 +494,7 @@ fn mic_button(ui: &mut Ui, theme: &Theme, rect: Rect, listening: bool) -> bool {
 
 #[must_use]
 pub(crate) fn square_button(ui: &mut Ui, theme: &Theme, rect: Rect, square: SquareButton<'_>) -> egui::Response {
-    let response = button::click_rect(ui, square.id, rect);
+    let response = click_rect(ui, square.id, rect);
     let enabled = response.enabled();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, square.hint));
 
@@ -513,9 +506,7 @@ pub(crate) fn square_button(ui: &mut Ui, theme: &Theme, rect: Rect, square: Squa
 }
 
 fn paint_square(ui: &Ui, theme: &Theme, rect: Rect, icon: MaterialIcon, colors: SquareColors) {
-    let radius = theme.rounding(theme.radius_card);
-    let edge = Stroke::new(1.0, theme.window_edge);
-    ui.painter().rect(rect, radius, colors.fill, edge, StrokeKind::Inside);
+    field::paint_box(ui, theme, rect, colors.fill, theme.edge());
 
     let font = FontId::new(theme.text_icon, icon.font_family());
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon.codepoint, font, colors.icon);
@@ -543,10 +534,10 @@ fn history_row(ui: &mut Ui, theme: &Theme, query: &str, sizes: Sizes) -> bool {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
 
     let id = ui.id().with(query);
-    let response = pointing(ui.interact(rect, id, Sense::click()));
+    let response = click_rect(ui, id, rect);
 
     focus::chrome_mark(&response);
-    let fill = button::fill_for_hover(ui, id, Color32::TRANSPARENT, theme.widget_hover);
+    let fill = button::row_fill(theme, &response, button::RowFills { idle: Color32::TRANSPARENT, selected: None });
     ui.painter().rect_filled(rect, theme.rounding(theme.radius_card), fill);
 
     let icon_font = FontId::new(theme.text_icon, ICON_SCHEDULE.font_family());

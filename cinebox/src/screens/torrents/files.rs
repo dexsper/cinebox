@@ -1,7 +1,7 @@
 //! Files modal and per-file rows.
 
 use cinebox_core::MediaKind;
-use egui::{Align, CornerRadius, Frame, Id, Layout, Modal, RichText, Sense, Ui, Vec2};
+use egui::{Align, Frame, Id, Layout, Margin, Modal, RichText, Ui};
 use rust_i18n::t;
 
 use super::state::{FilesPane, ReadyFiles, TorrentFileRow, TorrentState, season_episode_line};
@@ -9,10 +9,8 @@ use crate::platform::{self, Compact};
 use crate::services::Services;
 use crate::theme::Theme;
 use crate::widgets::page_state::{ErrorChoice, error_page};
-use crate::widgets::{self, button, focus, poster, scroll};
-
-/// The share of the still a phone shows, as the player's playlist does.
-const COMPACT_STILL_SCALE: f32 = 0.66;
+use crate::widgets::text;
+use crate::widgets::{self, dialog, focus, media_row, scroll};
 
 /// What the user did in the files modal this frame.
 #[derive(Debug, Default)]
@@ -30,7 +28,7 @@ pub(super) fn files_modal(
 ) -> FilesOutcome {
     let mut outcome = FilesOutcome::default();
     let screen = ctx.content_rect().size();
-    let size = files_modal_size(screen);
+    let size = dialog::size(screen);
 
     let modal = Modal::new(Id::new("torrent-files")).backdrop_color(theme.overlay).frame(panel_frame(theme));
     let shown = modal.show(ctx, |ui| {
@@ -56,19 +54,13 @@ pub(super) fn files_panel(ui: &mut Ui, state: &mut TorrentState, svc: &Services,
 }
 
 fn panel_frame(theme: &Theme) -> Frame {
-    Frame::new()
-        .inner_margin(egui::Margin::same(20))
-        .corner_radius(theme.rounding(theme.radius_dialog))
-        .fill(theme.panel_elevated)
+    dialog::frame(theme, Margin::same(dialog::MARGIN), theme.radius_dialog)
 }
 
 /// The title and the files under it.
 fn files_page(ui: &mut Ui, state: &mut TorrentState, svc: &Services, theme: &Theme) -> FilesOutcome {
     let mut outcome = FilesOutcome::default();
-    ui.label(
-        RichText::new(t!("torrents.files").as_ref()).font(theme.title_font(theme.text_subtitle)).color(theme.title),
-    );
-    ui.add_space(12.0);
+    dialog::heading(ui, theme, t!("torrents.files").as_ref());
 
     match &mut state.files {
         FilesPane::Closed | FilesPane::Loading => {
@@ -103,12 +95,12 @@ fn file_list(
     theme: &Theme,
 ) -> Option<i32> {
     if files.files.is_empty() {
-        ui.label(RichText::new(t!("torrents.no_playable").as_ref()).color(theme.muted));
+        widgets::empty_page(ui, theme, t!("torrents.no_playable").as_ref(), None);
         return None;
     }
 
     if files.resume_id.is_some() && files.selected_id == files.resume_id {
-        ui.label(RichText::new(t!("torrents.started").as_ref()).size(theme.text_caption).color(theme.ok));
+        ui.label(super::started_mark(theme));
     }
 
     let serial = media.kind == MediaKind::Tv;
@@ -121,57 +113,43 @@ fn file_list(
         let show_headers = serial && files.files.iter().any(|file| file.season.is_some());
         for file in &files.files {
             if show_headers && last_season != Some(file.season) {
-                ui.label(
-                    RichText::new(format!("{} {}", t!("media.season"), file.season.unwrap_or(1)))
-                        .size(theme.text_small)
-                        .color(theme.muted),
-                );
+                ui.label(text::note(theme, format!("{} {}", t!("media.season"), file.season.unwrap_or(1))));
                 last_season = Some(file.season);
             }
 
             let selected = files.selected_id == Some(file.id);
             let row_id = ui.id().with(("torrent-file", file.id));
-            let idle = if selected { theme.card_selected } else { theme.panel };
+            let still_size = dialog::still_size(theme, media.compact);
+            let look = media_row::Look { id: row_id, still: still_size, is_selected: selected };
+            let still = || {
+                let poster = || svc.images.poster_path(media.poster_path, svc.settings.tmdb.poster_size);
 
-            let bg = button::fill_for_hover(ui, row_id, idle, theme.widget_hover);
+                svc.images.slot(file.still_url.as_deref()).or_else(poster)
+            };
 
-            let shown = Frame::new().fill(bg).corner_radius(6).inner_margin(12.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    poster::rounded_image(ui, still_size(theme, media.compact), theme, || {
-                        let poster = || svc.images.poster_path(media.poster_path, svc.settings.tmdb.poster_size);
+            let response = media_row::show(ui, theme, look, still, |ui| {
+                title_line(ui, theme, file, media.compact);
 
-                        svc.images.slot(file.still_url.as_deref()).or_else(poster)
-                    });
+                if serial {
+                    let season = file.season.unwrap_or(1);
+                    let mut line = season_episode_line(season, file.episode);
+                    if file.episode.is_none() {
+                        line = format!("{line}  ·  {}", file.number);
+                    }
 
-                    ui.vertical(|ui| {
-                        ui.set_min_width(ui.available_width());
-                        title_line(ui, theme, file, media.compact);
+                    ui.label(text::note(theme, line));
+                }
 
-                        if serial {
-                            let season = file.season.unwrap_or(1);
-                            let mut line = season_episode_line(season, file.episode);
-                            if file.episode.is_none() {
-                                line = format!("{line}  ·  {}", file.number);
-                            }
+                if let Some(air) = file.air_date.as_deref() {
+                    ui.label(text::caption(theme, air));
+                }
 
-                            ui.label(RichText::new(line).size(theme.text_small).color(theme.muted));
-                        }
-
-                        if let Some(air) = file.air_date.as_deref() {
-                            ui.label(RichText::new(air).size(theme.text_caption).color(theme.muted));
-                        }
-
-                        ui.add_space(6.0);
-                        progress(ui, file.progress(), theme);
-                    });
-                });
+                media_row::progress(ui, theme, file.progress());
             });
 
-            let response = button::click_rect(ui, row_id, shown.response.rect);
             let reveal = selected && files.reveal_selected;
             if reveal {
-                shown.response.scroll_to_me(Some(Align::Center));
+                response.scroll_to_me(Some(Align::Center));
                 focus::enter_popup(&response);
                 revealed = true;
             }
@@ -192,7 +170,7 @@ fn file_list(
 /// The file's name with its size: on one line on the TV and the desktop, on a
 /// phone the name wraps and the size goes under it.
 fn title_line(ui: &mut Ui, theme: &Theme, file: &TorrentFileRow, compact: Option<Compact>) {
-    let title = RichText::new(&file.title).size(theme.text_section).color(theme.title);
+    let title = text::plain(&file.title, theme.text_section, theme.title);
     let size = RichText::new(cinebox_indexer::format_bytes(file.length)).color(theme.muted_bright);
     if compact.is_some() {
         ui.label(title);
@@ -208,58 +186,10 @@ fn title_line(ui: &mut Ui, theme: &Theme, file: &TorrentFileRow, compact: Option
     });
 }
 
-/// The episode still; a phone leaves the name beside it room.
-fn still_size(theme: &Theme, compact: Option<Compact>) -> Vec2 {
-    let still = Vec2::new(theme.still_w, theme.still_h);
-    if compact.is_some() {
-        return still * COMPACT_STILL_SCALE;
-    }
-
-    still
-}
-
-fn progress(ui: &mut Ui, value: f32, theme: &Theme) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(3), theme.progress_track);
-
-    if value > 0.0 {
-        let mut fill = rect;
-        fill.max.x = rect.left() + rect.width() * value.clamp(0.0, 1.0);
-        ui.painter().rect_filled(fill, CornerRadius::same(3), theme.progress_fill);
-    }
-}
-
-const FILES_MODAL_MIN_W: f32 = 720.0;
-const FILES_MODAL_MIN_H: f32 = 480.0;
-const FILES_MODAL_EDGE: f32 = 64.0;
-
-pub(super) fn files_modal_size(screen: Vec2) -> Vec2 {
-    let max = (screen - Vec2::splat(FILES_MODAL_EDGE)).max(Vec2::splat(320.0));
-    Vec2::new(
-        (screen.x * 0.72).clamp(FILES_MODAL_MIN_W.min(max.x), max.x),
-        (screen.y * 0.72).clamp(FILES_MODAL_MIN_H.min(max.y), max.y),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::screens::torrents::state::{TorrentFileRow, test_row};
-
-    #[test]
-    fn files_modal_keeps_min_size_inside_window() {
-        let size = files_modal_size(Vec2::new(1280.0, 800.0));
-        assert!(size.x >= FILES_MODAL_MIN_W);
-        assert!(size.y >= FILES_MODAL_MIN_H);
-        assert!(size.x <= 1280.0 - FILES_MODAL_EDGE);
-        assert!(size.y <= 800.0 - FILES_MODAL_EDGE);
-
-        let tight = files_modal_size(Vec2::new(800.0, 600.0));
-        assert!(tight.x <= 800.0 - FILES_MODAL_EDGE);
-        assert!(tight.y <= 600.0 - FILES_MODAL_EDGE);
-        assert!(tight.x >= 320.0);
-        assert!(tight.y >= 320.0);
-    }
 
     #[test]
     fn ready_files_scrolls_to_resume_once() {

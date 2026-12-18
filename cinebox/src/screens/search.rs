@@ -11,8 +11,8 @@ use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::services::{Services, jobs};
 use crate::theme::Theme;
-use crate::widgets::button::{self, Opts};
-use crate::widgets::page_state::{ErrorChoice, error_page};
+use crate::widgets::chips;
+use crate::widgets::page_state::ErrorChoice;
 use crate::widgets::{self, scroll};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +85,7 @@ impl SearchScreen {
         }
 
         if self.query.is_empty() {
-            widgets::page_message(ui, theme, t!("catalog.empty").as_ref(), theme.muted);
+            widgets::empty_page(ui, theme, t!("catalog.empty").as_ref(), None);
             return None;
         }
 
@@ -120,11 +120,9 @@ impl SearchScreen {
 
     fn paint_tabs(&mut self, ui: &mut Ui, theme: &Theme) {
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-
+        chips::row(ui, |ui| {
             for tab in SearchTab::ALL {
-                if button::label(ui, theme, tab.label().as_ref(), Opts::chip(self.tab == tab)) {
+                if chips::chip(ui, theme, tab.label().as_ref(), self.tab == tab) {
                     self.tab = tab;
                 }
             }
@@ -174,28 +172,18 @@ impl SearchScreen {
 
     fn empty_view(&mut self, ui: &mut Ui, theme: &Theme) -> Option<NavAction> {
         let grid = self.current_mut();
-
-        if let Some(error) = grid.error().map(UserError::from) {
-            let choice = error_page(ui, theme, &error);
-            if choice == Some(ErrorChoice::Retry) {
-                grid.retry();
-            }
-
-            return choice.and_then(ErrorChoice::nav);
-        }
-
         if grid.is_loading() {
             ui.ctx().request_repaint();
         }
 
-        if grid.is_loading() || grid.has_more() {
-            widgets::page_spinner(ui, theme);
-            return None;
+        let error = grid.error().map(UserError::from);
+        let is_pending = grid.is_loading() || grid.has_more();
+        let choice = paged::empty_grid(ui, theme, error.as_ref(), is_pending);
+        if choice == Some(ErrorChoice::Retry) {
+            grid.retry();
         }
 
-        widgets::page_message(ui, theme, t!("catalog.empty").as_ref(), theme.muted);
-
-        None
+        choice.and_then(ErrorChoice::nav)
     }
 
     fn start_load(&mut self, svc: &Services) {

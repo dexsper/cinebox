@@ -1,7 +1,7 @@
 //! Trailer picker modal on the media card.
 
 use cinebox_core::Trailer;
-use egui::{Frame, Id, Margin, Modal, RichText, Vec2};
+use egui::{Id, Margin, Modal, Vec2};
 use egui_async::Bind;
 use rust_i18n::t;
 use tracing::warn;
@@ -13,7 +13,8 @@ use crate::services::Services;
 use crate::services::jobs::{self, JobError};
 use crate::theme::Theme;
 use crate::widgets::page_state::{ErrorChoice, error_page};
-use crate::widgets::{self, button, focus, poster, scroll};
+use crate::widgets::text;
+use crate::widgets::{self, dialog, focus, media_row, scroll};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TrailersPhase {
@@ -145,21 +146,11 @@ impl TrailersModal {
 
             let modal = Modal::new(Id::new("media-trailers"))
                 .backdrop_color(theme.overlay)
-                .frame(
-                    Frame::new()
-                        .inner_margin(frame_margin)
-                        .corner_radius(theme.rounding(radius))
-                        .fill(theme.panel_elevated),
-                )
+                .frame(dialog::frame(theme, frame_margin, radius))
                 .show(ctx, |ui| {
                     ui.set_min_size(size);
                     ui.set_max_size(size);
-                    ui.label(
-                        RichText::new(t!("media.trailers").as_ref())
-                            .font(theme.title_font(theme.text_subtitle))
-                            .color(theme.title),
-                    );
-                    ui.add_space(12.0);
+                    dialog::heading(ui, theme, t!("media.trailers").as_ref());
 
                     match phase {
                         TrailersPhase::List => {
@@ -266,7 +257,7 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
     let &TrailerList { poster_path, items, picked, compact } = list;
 
     if items.is_empty() {
-        ui.label(RichText::new(t!("common.failed").as_ref()).color(theme.muted));
+        widgets::empty_page(ui, theme, t!("common.failed").as_ref(), None);
         return None;
     }
 
@@ -277,23 +268,12 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
 
         for (index, trailer) in items.iter().enumerate() {
             let row_id = ui.id().with(("media-trailer", index));
-            let bg = button::fill_for_hover(ui, row_id, theme.panel, theme.widget_hover);
+            let look = media_row::Look { id: row_id, still: dialog::still_size(theme, compact), is_selected: false };
+            let still = || svc.images.poster_path(poster_path, svc.settings.tmdb.poster_size);
 
-            let shown = Frame::new().fill(bg).corner_radius(6).inner_margin(12.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    poster::rounded_image(ui, still_size(theme, compact), theme, || {
-                        svc.images.poster_path(poster_path, svc.settings.tmdb.poster_size)
-                    });
-
-                    ui.vertical(|ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.label(RichText::new(&trailer.name).size(theme.text_section).color(theme.title));
-                    });
-                });
+            let response = media_row::show(ui, theme, look, still, |ui| {
+                ui.label(text::plain(&trailer.name, theme.text_section, theme.title));
             });
-
-            let response = button::click_rect(ui, row_id, shown.response.rect);
 
             if picked == Some(index) {
                 focus::prefer(&response);
@@ -311,7 +291,7 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
 /// On a phone the list fills the screen; its content keeps clear of the system bars and the cutout.
 fn modal_margin(ctx: &egui::Context, compact: Option<Compact>) -> Margin {
     if compact.is_none() {
-        return Margin::same(20);
+        return Margin::same(dialog::MARGIN);
     }
 
     platform::edge_inset(ctx) + COMPACT_PAD
@@ -320,57 +300,18 @@ fn modal_margin(ctx: &egui::Context, compact: Option<Compact>) -> Margin {
 fn modal_size(ctx: &egui::Context, compact: Option<Compact>, margin: Margin) -> Vec2 {
     let screen = ctx.content_rect().size();
     if compact.is_none() {
-        return trailers_modal_size(screen);
+        return dialog::size(screen);
     }
 
     screen - margin.sum()
 }
 
-/// The trailer's picture; a phone leaves the name beside it room.
-fn still_size(theme: &Theme, compact: Option<Compact>) -> Vec2 {
-    let still = Vec2::new(theme.still_w, theme.still_h);
-    if compact.is_some() {
-        return still * COMPACT_STILL_SCALE;
-    }
-
-    still
-}
-
 /// Around the full-screen list on a phone.
 const COMPACT_PAD: i8 = 16;
-/// The share of the still a phone shows, as the player's playlist does.
-const COMPACT_STILL_SCALE: f32 = 0.66;
-
-const TRAILERS_MODAL_MIN_W: f32 = 720.0;
-const TRAILERS_MODAL_MIN_H: f32 = 480.0;
-const TRAILERS_MODAL_EDGE: f32 = 64.0;
-
-fn trailers_modal_size(screen: Vec2) -> Vec2 {
-    let max = (screen - Vec2::splat(TRAILERS_MODAL_EDGE)).max(Vec2::splat(320.0));
-    Vec2::new(
-        (screen.x * 0.72).clamp(TRAILERS_MODAL_MIN_W.min(max.x), max.x),
-        (screen.y * 0.72).clamp(TRAILERS_MODAL_MIN_H.min(max.y), max.y),
-    )
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn trailers_modal_keeps_min_size_inside_window() {
-        let size = trailers_modal_size(Vec2::new(1280.0, 800.0));
-        assert!(size.x >= TRAILERS_MODAL_MIN_W);
-        assert!(size.y >= TRAILERS_MODAL_MIN_H);
-        assert!(size.x <= 1280.0 - TRAILERS_MODAL_EDGE);
-        assert!(size.y <= 800.0 - TRAILERS_MODAL_EDGE);
-
-        let tight = trailers_modal_size(Vec2::new(800.0, 600.0));
-        assert!(tight.x <= 800.0 - TRAILERS_MODAL_EDGE);
-        assert!(tight.y <= 600.0 - TRAILERS_MODAL_EDGE);
-        assert!(tight.x >= 320.0);
-        assert!(tight.y >= 320.0);
-    }
 
     #[test]
     fn open_ignores_empty_list() {

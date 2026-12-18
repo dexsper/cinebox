@@ -2,7 +2,7 @@
 
 use cinebox_core::{CatalogItem, UiLanguage};
 use cinebox_tmdb::ShelfId;
-use egui::{RichText, Ui};
+use egui::Ui;
 
 use super::gate;
 use crate::app::nav::NavAction;
@@ -10,6 +10,7 @@ use crate::screens::paged::{GridView, PagedGrid, Source};
 use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
+use crate::widgets::heading;
 
 #[derive(Default)]
 pub(crate) struct CategoryScreen {
@@ -46,13 +47,7 @@ impl CategoryScreen {
         self.lang = Some(lang);
 
         let header = |header_ui: &mut Ui| {
-            header_ui.add_space(8.0);
-            header_ui.label(
-                RichText::new(crate::i18n::shelf_title(id).as_ref())
-                    .font(theme.title_font(theme.text_heading))
-                    .color(theme.title),
-            );
-            header_ui.add_space(12.0);
+            heading::page(header_ui, theme, crate::i18n::shelf_title(id).as_ref());
         };
 
         let is_scroll_reset = std::mem::take(&mut self.is_scroll_reset);
