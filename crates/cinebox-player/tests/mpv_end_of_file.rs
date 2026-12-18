@@ -72,12 +72,12 @@ fn wait_for_end(player: &MpvPlayer) {
     assert!(is_ended, "no poll saw the end: {:?}", player.snapshot());
 }
 
-/// The end reached and held: the last frame, paused, with the file loaded.
+/// The end reached and held: the last frame, with the file loaded.
 fn assert_end_held(player: &MpvPlayer) {
     wait_for_end(player);
 
     for snapshot in watch(player) {
-        assert!(snapshot.eof && snapshot.paused, "the end was not held: {snapshot:?}");
+        assert!(snapshot.eof, "the end was not held: {snapshot:?}");
         assert!(snapshot.duration > 0.0 && snapshot.time > 0.0, "the file was unloaded: {snapshot:?}");
     }
 }
@@ -118,18 +118,20 @@ fn load_after_the_end_plays() -> Result<(), Error> {
     Ok(())
 }
 
-/// Play pressed on the last frame, as after the sleep timer's pause: the
-/// player pauses again at once, so a poll may never see it unpaused.
+/// Play pressed on the last frame after the sleep timer's pause, by the
+/// media keys too: every poll sees it, so the timer can wake the screen.
 #[test]
-fn play_at_the_end_pauses_again() -> Result<(), Error> {
+fn play_at_the_end_stays_unpaused() -> Result<(), Error> {
     let player = MpvPlayer::headless()?;
     load(&player)?;
     wait_for_end(&player);
 
+    player.set_paused(true)?;
     player.set_paused(false)?;
 
-    let last = watch(&player).pop().expect("polled at least once");
-    assert!(last.eof && last.paused, "the end was left: {last:?}");
+    for snapshot in watch(&player) {
+        assert!(snapshot.eof && !snapshot.paused, "play was undone: {snapshot:?}");
+    }
 
     Ok(())
 }

@@ -139,9 +139,8 @@ impl SleepTimer {
         self.screen = Screen::Released;
     }
 
-    /// The viewer pressed play. It wakes the screen without waiting to see
-    /// playback unpaused: on the last frame mpv pauses again at once, and
-    /// the end must then move on to the next file.
+    /// The viewer pressed play in the app. It wakes the screen without
+    /// waiting for a snapshot to show playback unpaused.
     pub(super) fn on_resume(&mut self) {
         if matches!(self.screen, Screen::Released | Screen::Asleep) {
             self.screen = Screen::Waking;

@@ -425,8 +425,6 @@ impl PlayerScreen {
 
         if is_restart_due {
             self.seek_abs(svc, 0.0);
-            // mpv may have reached the last frame first, and paused there.
-            log_player("set_paused", player.set_paused(false));
         }
 
         if let Some(Err(error)) = self.viewed_job.take() {

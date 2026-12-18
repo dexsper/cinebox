@@ -349,8 +349,7 @@ fn load_file(mpv: &Mpv, media: &Media<'_>) -> Result<(), Error> {
     apply_play_opts(mpv, media)?;
     mpv.command("loadfile", &[media.url, "replace"]).map_err(Error::mpv)?;
 
-    // After `loadfile`: mpv keeps the pause across it, `keep-open` pauses at
-    // every end, and an unpause on the old file's end is paused again at once.
+    // After `loadfile`: mpv keeps the pause across it.
     mpv.set_property("pause", false).map_err(|error| Error::mpv_prop("pause", error))
 }
 
@@ -363,8 +362,12 @@ fn init_options(init: &MpvInitializer, vo: &str) -> Result<(), libmpv2::Error> {
     init.set_option("osd-level", 1i64)?;
     // Without it mpv unloads the file at its end and clears `eof-reached` at
     // once, so a poll once a frame never sees the end; with it the last frame
-    // stays, paused, and the end stays visible.
+    // stays, and the end stays visible.
     init.set_option("keep-open", "yes")?;
+    // Its own pause there would undo at once any unpause on the last frame,
+    // the media keys' too (they set `pause` past the app), so a poll could
+    // never see Play pressed after the sleep timer's pause.
+    init.set_option("keep-open-pause", false)?;
 
     match init.set_option("osc", false) {
         Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
