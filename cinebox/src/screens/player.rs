@@ -93,7 +93,7 @@ impl PlayerState {
     /// opened at its very end, watched before: it starts over rather than
     /// ending at once and handing over to the next file.
     fn track_tail(&mut self, time: f64, duration: f64) -> bool {
-        let tail = duration - FINISHED_TAIL_SECS.min(duration / 10.0);
+        let tail = finished_tail(duration);
         if time < tail {
             self.has_played_before_tail = true;
         }
@@ -413,7 +413,9 @@ impl PlayerScreen {
         }
 
         let is_restart_due = snapshot.duration > 1.0 && state.track_tail(snapshot.time, snapshot.duration);
-        let is_finished = snapshot.eof && state.has_played_before_tail;
+        // mpv also stops, at its end, on a stream that broke off mid-file: only an end in the tail finishes it.
+        let is_in_tail = snapshot.time >= finished_tail(snapshot.duration);
+        let is_finished = snapshot.eof && is_in_tail && state.has_played_before_tail;
         let can_go_next = is_finished && svc.settings.player.auto_next && state.has_next();
         let is_sleep_due = has_run_out || (is_finished && self.sleep.waits_for_end());
 
@@ -423,6 +425,8 @@ impl PlayerScreen {
 
         if is_restart_due {
             self.seek_abs(svc, 0.0);
+            // mpv may have reached the last frame first, and paused there.
+            log_player("set_paused", player.set_paused(false));
         }
 
         if let Some(Err(error)) = self.viewed_job.take() {
@@ -1025,6 +1029,11 @@ const PLAYLIST_SHEET_W: f32 = 380.0;
 const SLEEP_SHEET_W: f32 = 280.0;
 /// Content width of the sleep timer flyout.
 const SLEEP_FLYOUT_W: f32 = 240.0;
+
+/// Where a file of `duration` seconds counts as watched to its end.
+fn finished_tail(duration: f64) -> f64 {
+    duration - FINISHED_TAIL_SECS.min(duration / 10.0)
+}
 
 /// The player can report `duration == 0` while the clock already advances.
 fn http_stream_started(time: f64, duration: f64) -> bool {

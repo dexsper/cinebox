@@ -10,8 +10,8 @@ use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cinebox_core::VideoScale;
-use libmpv2::Mpv;
 use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
+use libmpv2::{Mpv, MpvInitializer};
 use tracing::{info, warn};
 
 use crate::error::Error;
@@ -74,31 +74,7 @@ impl MpvPlayer {
     ///
     /// Missing bundled libmpv, or render-context creation failure.
     pub fn attach(loader: GlLoader, display: NativeDisplay) -> Result<Self, Error> {
-        let mpv = Box::new(
-            Mpv::with_initializer(|init| {
-                init.set_option("vo", "libmpv")?;
-                init.set_option("video-timing-offset", 0i64)?;
-                init.set_option("input-vo-keyboard", false)?;
-                init.set_option("input-default-bindings", false)?;
-                init.set_option("osd-level", 1i64)?;
-
-                match init.set_option("osc", false) {
-                    Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
-                    Err(error) => return Err(error),
-                }
-
-                // OS media session (SMTC on Windows): headset buttons and media
-                // keys reach the player. libmpv leaves it off; older system
-                // libmpv on Linux has no such option.
-                match init.set_option("media-controls", true) {
-                    Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
-                    Err(error) => return Err(error),
-                }
-
-                Ok(())
-            })
-            .map_err(|_| Error::MpvInit)?,
-        );
+        let mpv = Box::new(Mpv::with_initializer(|init| init_options(&init, "libmpv")).map_err(|_| Error::MpvInit)?);
         // SAFETY: `mpv` is boxed, and `Engine` declares `render` before `mpv`, so the
         // context is dropped first.
         let render = unsafe { create_render(&mpv, loader, display)? };
@@ -106,6 +82,22 @@ impl MpvPlayer {
 
         let engine = Engine { render: Some(render), mpv };
         Ok(Self { engine: Mutex::new(engine) })
+    }
+
+    /// Without a window, with the app's options: no picture and no sound,
+    /// and [`Player::render`] fails. For tests of playback itself.
+    ///
+    /// # Errors
+    ///
+    /// Missing bundled libmpv.
+    pub fn headless() -> Result<Self, Error> {
+        let options = |init: MpvInitializer| {
+            init_options(&init, "null")?;
+            init.set_option("ao", "null")
+        };
+
+        let mpv = Box::new(Mpv::with_initializer(options).map_err(|_| Error::MpvInit)?);
+        Ok(Self { engine: Mutex::new(Engine { render: None, mpv }) })
     }
 
     fn engine(&self) -> MutexGuard<'_, Engine> {
@@ -139,10 +131,7 @@ impl Player for MpvPlayer {
     }
 
     fn load(&self, media: &Media<'_>) -> Result<(), Error> {
-        let engine = self.engine();
-        apply_play_opts(&engine.mpv, media)?;
-
-        engine.mpv.command("loadfile", &[media.url, "replace"]).map_err(Error::mpv)
+        load_file(&self.engine().mpv, media)
     }
 
     fn stop(&self) {
@@ -353,6 +342,44 @@ fn start_option(start_seconds: f64) -> String {
     let is_resume = start_seconds.is_finite() && start_seconds > 0.5;
 
     if is_resume { format!("{start_seconds}") } else { String::from("none") }
+}
+
+/// Replaces the file playing with `media`, playing.
+fn load_file(mpv: &Mpv, media: &Media<'_>) -> Result<(), Error> {
+    apply_play_opts(mpv, media)?;
+    mpv.command("loadfile", &[media.url, "replace"]).map_err(Error::mpv)?;
+
+    // After `loadfile`: mpv keeps the pause across it, `keep-open` pauses at
+    // every end, and an unpause on the old file's end is paused again at once.
+    mpv.set_property("pause", false).map_err(|error| Error::mpv_prop("pause", error))
+}
+
+/// The options every player starts with; `vo` is `libmpv` in the app.
+fn init_options(init: &MpvInitializer, vo: &str) -> Result<(), libmpv2::Error> {
+    init.set_option("vo", vo)?;
+    init.set_option("video-timing-offset", 0i64)?;
+    init.set_option("input-vo-keyboard", false)?;
+    init.set_option("input-default-bindings", false)?;
+    init.set_option("osd-level", 1i64)?;
+    // Without it mpv unloads the file at its end and clears `eof-reached` at
+    // once, so a poll once a frame never sees the end; with it the last frame
+    // stays, paused, and the end stays visible.
+    init.set_option("keep-open", "yes")?;
+
+    match init.set_option("osc", false) {
+        Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
+        Err(error) => return Err(error),
+    }
+
+    // OS media session (SMTC on Windows): headset buttons and media
+    // keys reach the player. libmpv leaves it off; older system
+    // libmpv on Linux has no such option.
+    match init.set_option("media-controls", true) {
+        Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
+        Err(error) => return Err(error),
+    }
+
+    Ok(())
 }
 
 /// Header fields, external audio, proxy, start and `af` are always written (an

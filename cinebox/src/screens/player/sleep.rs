@@ -52,6 +52,8 @@ enum Screen {
     Released,
     /// Dark until playback resumes.
     Asleep,
+    /// Play was pressed: the next frame keeps the screen on, paused or not.
+    Waking,
 }
 
 #[derive(Debug)]
@@ -137,11 +139,12 @@ impl SleepTimer {
         self.screen = Screen::Released;
     }
 
-    /// The viewer asked to play. The snapshot may still show the timer's
-    /// pause as not yet applied, so the next unpaused frame wakes the screen.
+    /// The viewer pressed play. It wakes the screen without waiting to see
+    /// playback unpaused: on the last frame mpv pauses again at once, and
+    /// the end must then move on to the next file.
     pub(super) fn on_resume(&mut self) {
-        if matches!(self.screen, Screen::Released) {
-            self.screen = Screen::Asleep;
+        if matches!(self.screen, Screen::Released | Screen::Asleep) {
+            self.screen = Screen::Waking;
         }
     }
 
@@ -154,6 +157,10 @@ impl SleepTimer {
                 false
             }
             Screen::Asleep if !is_paused => {
+                self.screen = Screen::Kept;
+                true
+            }
+            Screen::Waking => {
                 self.screen = Screen::Kept;
                 true
             }
