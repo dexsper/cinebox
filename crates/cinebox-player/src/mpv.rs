@@ -369,9 +369,12 @@ fn init_options(init: &MpvInitializer, vo: &str) -> Result<(), libmpv2::Error> {
     // never see Play pressed after the sleep timer's pause.
     init.set_option("keep-open-pause", false)?;
 
-    match init.set_option("osc", false) {
-        Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
-        Err(error) => return Err(error),
+    // stats.lua and console.lua observe `current-window-scale` and `focused`,
+    // whose getters wait on the VO thread under the core lock. Under the render
+    // API that thread waits for our render, so each resize froze the UI until
+    // mpv's 200 ms timeout. Both are unreachable here: default bindings are off.
+    for name in ["osc", "load-stats-overlay", "load-console"] {
+        disable_optional(init, name)?;
     }
 
     // OS media session (SMTC on Windows): headset buttons and media
@@ -383,6 +386,14 @@ fn init_options(init: &MpvInitializer, vo: &str) -> Result<(), libmpv2::Error> {
     }
 
     Ok(())
+}
+
+/// Turns off an option that an older system libmpv may not have.
+fn disable_optional(init: &MpvInitializer, name: &str) -> Result<(), libmpv2::Error> {
+    match init.set_option(name, false) {
+        Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Header fields, external audio, proxy, start and `af` are always written (an
