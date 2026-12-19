@@ -47,6 +47,11 @@ impl Screen {
         )
     }
 
+    #[must_use]
+    pub(crate) const fn is_player(self) -> bool {
+        matches!(self, Self::Player { .. })
+    }
+
     /// Opened from the side menu itself rather than from another screen.
     #[must_use]
     pub(crate) const fn is_rail_destination(self) -> bool {

@@ -2,6 +2,7 @@ package io.github.dexsper.cinebox;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Rect;
 import android.graphics.Region;
 import android.os.Handler;
 import android.os.Looper;
@@ -68,6 +69,8 @@ final class VideoPlayer {
     private static final int SUBTITLES_OFF = 0;
 
     private final Activity activity;
+    private final PictureInPicture pip;
+
     private final SurfaceView view;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
@@ -76,6 +79,10 @@ final class VideoPlayer {
     /** Track ids chosen before the file's tracks were known; applied once they are. */
     private int pendingAudio = NO_CHOICE;
     private int pendingSubtitle = NO_CHOICE;
+
+    /** Where {@link #place} put the picture, in window pixels. */
+    @Nullable
+    private Rect placed;
 
     private volatile long positionMs;
     private volatile long durationMs;
@@ -89,8 +96,11 @@ final class VideoPlayer {
     private volatile int failure = FAILURE_NONE;
     private volatile String failureMessage;
 
-    VideoPlayer(Activity activity) {
+    /** The floating window follows what plays: {@code pip} hears of every change. */
+    VideoPlayer(Activity activity, PictureInPicture pip) {
         this.activity = activity;
+        this.pip = pip;
+
         view = new UnderlayView(activity);
         view.setVisibility(View.GONE);
     }
@@ -134,6 +144,8 @@ final class VideoPlayer {
 
             clearState();
             view.setVisibility(View.GONE);
+            updatePip();
+
             Natives.onPlayerChanged();
         });
     }
@@ -173,6 +185,9 @@ final class VideoPlayer {
             params.leftMargin = x;
             params.topMargin = y;
             view.setLayoutParams(params);
+
+            placed = new Rect(x, y, x + width, y + height);
+            updatePip();
         });
     }
 
@@ -260,6 +275,31 @@ final class VideoPlayer {
             command.accept(player);
             publish(player);
         });
+    }
+
+    private void updatePip() {
+        pip.update(isPlaying(), videoWidth, videoHeight, placed);
+    }
+
+    /**
+     * Playing counts while the stream buffers too, so the window does not come
+     * and go with every stall; a failed or finished stream is not playing.
+     */
+    private boolean isPlaying() {
+        if (player == null) {
+            return false;
+        }
+
+        if (view.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+
+        if (!player.getPlayWhenReady()) {
+            return false;
+        }
+
+        int state = player.getPlaybackState();
+        return state == Player.STATE_BUFFERING || state == Player.STATE_READY;
     }
 
     private ExoPlayer getOrCreatePlayer() {
@@ -468,6 +508,8 @@ final class VideoPlayer {
         @Override
         public void onEvents(Player changed, Player.Events events) {
             publish(changed);
+            updatePip();
+
             Natives.onPlayerChanged();
         }
 

@@ -310,6 +310,11 @@ fn title_drag(ui: &Ui, rect: Rect, id: &'static str) {
     }
 }
 
+/// Moves the window with the pointer that is down now, as a title bar does.
+pub(crate) fn drag_window(ctx: &egui::Context) {
+    hand_pointer_to_os(ctx, ViewportCommand::StartDrag);
+}
+
 fn os_grab_id() -> Id {
     Id::new("cinebox-os-pointer-grab")
 }

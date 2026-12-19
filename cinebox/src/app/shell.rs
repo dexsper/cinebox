@@ -36,9 +36,11 @@ struct PageInset {
 impl App {
     pub(super) fn show_window(&mut self, ui: &mut Ui, theme: &Theme) -> WindowActions {
         let screen = self.nav.current();
-        let on_player = matches!(screen, Screen::Player { .. });
+        let on_player = screen.is_player();
         let profile = platform::profile(ui.ctx());
-        let player_fullscreen = on_player && self.player.fills_screen(profile);
+        let is_video_only = on_player && self.player.fills_screen(profile);
+        let is_edge_to_edge = on_player && self.player.is_fullscreen();
+        let has_window_frame = profile.is_desktop_window() && !is_edge_to_edge;
         let outline = if profile.is_desktop_window() { 1.0 } else { 0.0 };
 
         let mut actions = WindowActions { chrome: None, screen: None };
@@ -46,7 +48,7 @@ impl App {
         let fill = self.page_fill(on_player);
         CentralPanel::default().frame(Frame::new().fill(fill)).show(ui, |ui| {
             self.paint_backdrop(ui);
-            let with_rail = screen.shows_rail() && !player_fullscreen;
+            let with_rail = screen.shows_rail() && !is_video_only;
 
             // Inside the window outline, starting at the title bar's bottom edge.
             let window = ui.max_rect();
@@ -59,7 +61,7 @@ impl App {
             let rail_column = rail::column_center(ui.ctx(), rail_body.left());
             let back_x = with_rail.then_some(rail_column);
 
-            let header = if player_fullscreen {
+            let header = if is_video_only {
                 None
             } else {
                 let bar = chrome::Header { screen, is_settings_open: self.settings_screen.is_open(), back_x };
@@ -70,7 +72,7 @@ impl App {
             let content = self.content(ui, screen, theme, with_rail);
 
             focus::set_content(ui.ctx(), content.rect);
-            if !player_fullscreen && profile.is_desktop_window() {
+            if has_window_frame {
                 chrome::resize_edges(ui, theme);
                 chrome::window_outline(ui, theme);
             }
@@ -174,7 +176,7 @@ fn navigation(ui: &Ui, body: Rect, theme: &Theme, active: Option<RailEntry>) -> 
 /// A phone's page keeps the small side padding, clears the slim rail or the
 /// bottom bar, and ends above the keyboard so a focused field scrolls into view.
 fn compact_inset(ctx: &Context, screen: Screen, compact: Compact, with_rail: bool) -> PageInset {
-    if matches!(screen, Screen::Player { .. }) {
+    if screen.is_player() {
         return PageInset { left: 0.0, right: 0.0, bottom: 0.0 };
     }
 

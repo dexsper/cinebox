@@ -3,20 +3,34 @@
 use egui::Context;
 
 use super::App;
-use super::nav::Screen;
-use crate::platform::{DeviceEvent, MediaCommand, SpeechEvent};
+use crate::platform::{self, DeviceEvent, MediaCommand, SpeechEvent};
 
 impl App {
-    /// Home button or another app on top: the film should not keep playing unseen.
+    /// Home button or another app on top: the film should not keep playing
+    /// unseen. It goes on in a floating window if the OS has one for it.
     pub(super) fn pause_in_background(&mut self, ctx: &Context) {
-        let focused = ctx.input(|i| i.viewport().focused);
-        let backgrounded = focused == Some(false) && self.foreground;
-        self.foreground = focused != Some(false);
-
-        let on_player = matches!(self.nav.current(), Screen::Player { .. });
-        if backgrounded && on_player {
-            self.player.pause(&self.services);
+        if !self.has_left_foreground(ctx) {
+            return;
         }
+
+        if !self.nav.current().is_player() {
+            return;
+        }
+
+        if platform::device(ctx).picture_in_picture().can_float() {
+            return;
+        }
+
+        self.player.pause(&self.services);
+    }
+
+    /// The window lost focus since the last frame.
+    fn has_left_foreground(&mut self, ctx: &Context) -> bool {
+        let is_focused = ctx.input(|i| i.viewport().focused) != Some(false);
+        let has_left = self.foreground && !is_focused;
+        self.foreground = is_focused;
+
+        has_left
     }
 
     pub(super) fn handle_device_events(&mut self, ctx: &Context) {
@@ -32,8 +46,7 @@ impl App {
     }
 
     fn media_command(&mut self, command: MediaCommand, ctx: &Context) {
-        let on_player = matches!(self.nav.current(), Screen::Player { .. });
-        if on_player {
+        if self.nav.current().is_player() {
             self.player.apply(command, &mut self.services, ctx);
         }
     }

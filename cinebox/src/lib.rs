@@ -24,6 +24,9 @@ const ICON_PX: u32 = 256;
 /// desktop shows the right name and icon for the window.
 const APP_ID: &str = "io.github.dexsper.cinebox";
 
+/// The desktop window's smallest size, in points.
+pub(crate) const MIN_WINDOW_SIZE: egui::Vec2 = egui::vec2(800.0, 600.0);
+
 /// Run the desktop shell.
 ///
 /// # Errors
@@ -42,7 +45,7 @@ pub fn native_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 600.0])
+            .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_decorations(false)
             .with_title(title.as_ref())
             .with_app_id(APP_ID)

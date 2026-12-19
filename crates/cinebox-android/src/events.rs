@@ -2,17 +2,23 @@
 //! window's key router) and handed to the app on its next frame.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU16, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use cinebox::platform::{DeviceEvent, EdgePixels};
+use cinebox::platform::{DeviceEvent, EdgePixels, PictureInPicture};
 use eframe::egui;
 
 static QUEUE: Mutex<VecDeque<DeviceEvent>> = Mutex::new(VecDeque::new());
 static COVERED: Mutex<EdgePixels> = Mutex::new(EdgePixels { left: 0, top: 0, right: 0, bottom: 0 });
 /// Physical pixels the on-screen keyboard covers at the bottom.
 static KEYBOARD: AtomicU16 = AtomicU16::new(0);
+/// `PictureInPicture.STATE_*` in Java.
+static PIP: AtomicU8 = AtomicU8::new(PIP_OFF);
 static UI: OnceLock<egui::Context> = OnceLock::new();
+
+const PIP_OFF: u8 = 0;
+const PIP_READY: u8 = 1;
+const PIP_SHOWN: u8 = 2;
 
 pub fn attach(ctx: &egui::Context) {
     let _ = UI.set(ctx.clone());
@@ -55,4 +61,20 @@ pub fn covered() -> EdgePixels {
 
 pub fn keyboard() -> u16 {
     KEYBOARD.load(Ordering::Relaxed)
+}
+
+/// Unknown codes count as off.
+pub fn set_picture_in_picture(state: u8) {
+    PIP.store(state, Ordering::Relaxed);
+    if let Some(ctx) = UI.get() {
+        ctx.request_repaint();
+    }
+}
+
+pub fn picture_in_picture() -> PictureInPicture {
+    match PIP.load(Ordering::Relaxed) {
+        PIP_READY => PictureInPicture::Ready,
+        PIP_SHOWN => PictureInPicture::Shown,
+        _ => PictureInPicture::Off,
+    }
 }

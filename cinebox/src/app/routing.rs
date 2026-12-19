@@ -90,7 +90,7 @@ impl App {
             return;
         }
 
-        if matches!(self.nav.current(), Screen::Player { .. }) {
+        if self.nav.current().is_player() {
             let played = self.player.stop(&mut self.services, ctx);
             self.nav.pop();
             if matches!(self.nav.current(), Screen::Torrents { .. }) {
@@ -140,7 +140,7 @@ impl App {
         }
 
         let ctx = ui.ctx();
-        let on_player = matches!(self.nav.current(), Screen::Player { .. });
+        let on_player = self.nav.current().is_player();
 
         // Escape closes an open dropdown; on TV, Back while typing only leaves the field.
         let popup_consumed = egui::Popup::is_any_open(ctx);

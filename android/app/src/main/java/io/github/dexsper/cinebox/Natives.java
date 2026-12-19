@@ -28,6 +28,9 @@ final class Natives {
     /** The video player has something new to show. */
     static native void onPlayerChanged();
 
+    /** {@code state} is one of {@code PictureInPicture.STATE_*}. */
+    static native void onPictureInPictureChanged(int state);
+
     /**
      * Physical pixels of the window covered by system bars or a display cutout, per edge, and by the
      * on-screen keyboard at the bottom.

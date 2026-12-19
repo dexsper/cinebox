@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use cinebox::platform::{
-    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaSessionState, Orientation, Profile, SpeechRequest,
-    TextAction, TextInputSpec, TextPurpose, UiSound,
+    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaSessionState, Orientation, PictureInPicture, Profile,
+    SpeechRequest, TextAction, TextInputSpec, TextPurpose, UiSound,
 };
 use eframe::egui;
 use jni::objects::{JByteArray, JObject, JValue};
@@ -153,6 +153,10 @@ impl Device for AndroidDevice {
             let sig = jni_sig!("(ZJZZ)V");
             env.call_method(activity, jni_str!("setMediaPlayback"), sig, &args)?.v()
         });
+    }
+
+    fn picture_in_picture(&self) -> PictureInPicture {
+        events::picture_in_picture()
     }
 
     fn speech_input_available(&self) -> bool {

@@ -1,8 +1,9 @@
 //! In-window player: full-bleed video, floating auto-hiding chrome, popups,
-//! true OS fullscreen, and a TorrServer buffering phase.
+//! true OS fullscreen, a floating window, and a TorrServer buffering phase.
 
 mod banner;
 mod buffering;
+mod floating;
 mod input;
 mod menu_row;
 mod overlay;
@@ -15,6 +16,7 @@ mod skip_overlay;
 mod sleep;
 mod sleep_overlay;
 mod volume;
+mod window;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,6 +32,7 @@ use tracing::{info, trace, warn};
 use self::buffering::{Buffering, PreloadMeter};
 use self::overlay::{Activity, FooterOut, FooterView, SeekMark};
 use self::sleep::SleepTimer;
+use self::window::{PlayerWindow, Stage};
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{MediaCommand, Orientation};
@@ -190,9 +193,7 @@ struct VideoCallback {
 #[expect(clippy::struct_excessive_bools, reason = "independent screen flags, each set and cleared on its own")]
 pub(crate) struct PlayerScreen {
     phase: Option<PlayerPhase>,
-    is_fullscreen: bool,
-    /// The window was maximized before fullscreen and is maximized again after it.
-    was_maximized: bool,
+    window: PlayerWindow,
     activity: Activity,
     /// TV: the D-pad was on the transport controls, so Back hides them first.
     has_controls_focus: bool,
@@ -227,8 +228,7 @@ impl Default for PlayerScreen {
     fn default() -> Self {
         Self {
             phase: None,
-            is_fullscreen: false,
-            was_maximized: false,
+            window: PlayerWindow::default(),
             activity: Activity::new(),
             has_controls_focus: false,
             is_play_focus_pending: false,
@@ -295,7 +295,7 @@ impl PlayerScreen {
             self.is_volume_dirty = false;
         }
 
-        self.set_fullscreen(ctx, false);
+        self.window.set(ctx, Stage::Windowed);
         let device = crate::platform::device(ctx);
         device.keep_screen_on(false);
         device.set_orientation(Orientation::Free);
@@ -347,19 +347,25 @@ impl PlayerScreen {
         }
     }
 
-    /// Video with nothing of the app's chrome around it. Where the OS owns the
-    /// window there is no fullscreen to toggle: the player always fills it.
+    /// Video with nothing of the app's chrome around it: fullscreen or floating.
+    /// Where the OS owns the window the player always fills it.
     #[must_use]
     pub(crate) fn fills_screen(&self, profile: crate::platform::Profile) -> bool {
         if !profile.is_desktop_window() {
             return true;
         }
 
-        self.is_fullscreen
+        self.window.stage() != Stage::Windowed
+    }
+
+    /// The window spans the screen edge to edge, with no outline or resize grips.
+    #[must_use]
+    pub(crate) fn is_fullscreen(&self) -> bool {
+        self.window.stage() == Stage::Fullscreen
     }
 
     pub(crate) fn tick(&mut self, svc: &mut Services, ctx: &egui::Context) {
-        self.sync_fullscreen(ctx);
+        self.window.sync(ctx);
         self.poll_buffering(svc);
 
         let is_playing = matches!(&self.phase, Some(PlayerPhase::Playing(state)) if !state.is_paused);
@@ -544,7 +550,9 @@ impl PlayerScreen {
 
         let (rect, _) = ui.allocate_exact_size(video.size(), Sense::hover());
         buffering::paint(ui, rect, svc, theme, state);
-        overlay::header(ui.ctx(), theme, rect, &state.title, 1.0);
+        if !self.is_floating(ui.ctx()) {
+            overlay::header(ui.ctx(), theme, rect, &state.title, 1.0);
+        }
     }
 
     fn playing_ui(&mut self, ui: &mut Ui, svc: &mut Services, theme: &Theme, video: Rect) {
@@ -577,6 +585,23 @@ impl PlayerScreen {
             paint_video(ui, rect, svc.player.clone(), &mut self.video_cb, &frame);
         }
 
+        // The OS draws the floating window's buttons and takes its taps; an
+        // armed skip still jumps past the intro.
+        if is_os_floating(&ctx) {
+            self.tick_skip(svc, &ctx, &view, now);
+            return;
+        }
+
+        let alpha = self.activity.visual_t(now);
+        if self.window.stage() == Stage::Floating {
+            let floating = floating::controls(ui, theme, rect, view.is_paused, alpha);
+            self.apply_floating(svc, &ctx, &view, &floating);
+
+            hide_resting_cursor(&ctx, rect, alpha);
+            repaint_chrome(&ctx, alpha);
+            return;
+        }
+
         let is_video_clicked = view.error.is_none() && !was_popup_open && response.clicked();
         let is_touch = crate::platform::profile(&ctx).is_handheld();
         let click = match (is_touch, is_video_clicked) {
@@ -592,7 +617,6 @@ impl PlayerScreen {
             overlay::seek_run(ui, theme, rect, run, now);
         }
 
-        let alpha = self.activity.visual_t(now);
         overlay::header(&ctx, theme, rect, &view.title, alpha);
 
         let footer_view = self.footer_view(&view, svc, &ctx);
@@ -619,6 +643,35 @@ impl PlayerScreen {
         // Last, so that it wins over the pointing hand of the clickable video.
         hide_resting_cursor(&ctx, rect, alpha);
         repaint_chrome(&ctx, alpha);
+    }
+
+    /// The video is all the window shows: the OS's floating window or the desktop's.
+    fn is_floating(&self, ctx: &egui::Context) -> bool {
+        self.window.stage() == Stage::Floating || is_os_floating(ctx)
+    }
+
+    /// An armed skip still jumps past the intro; its banner has no room here.
+    fn apply_floating(
+        &mut self,
+        svc: &mut Services,
+        ctx: &egui::Context,
+        view: &PlayingView,
+        out: &floating::FloatingOut,
+    ) {
+        let now = ctx.input(|i| i.time);
+        self.tick_skip(svc, ctx, view, now);
+
+        if out.is_pause_toggled {
+            self.toggle(svc);
+        }
+
+        if let Some(delta) = out.seek_rel {
+            self.seek_rel(svc, delta, now);
+        }
+
+        if out.is_back_clicked {
+            self.window.set(ctx, Stage::Windowed);
+        }
     }
 
     fn video_click(&mut self, ctx: &egui::Context, response: &egui::Response, is_clicked: bool) -> VideoClick {
@@ -665,8 +718,8 @@ impl PlayerScreen {
             file_count: view.file_count,
             file_index: view.file_index,
             has_next: view.has_next,
-            is_fullscreen: self.is_fullscreen,
-            can_fullscreen: profile.is_desktop_window(),
+            is_fullscreen: self.is_fullscreen(),
+            has_window_stages: profile.is_desktop_window(),
             is_directional: profile.is_directional(),
             seek_mark: self.seek_mark.and_then(|mark| mark.shown(now)),
             is_sleep_on: self.sleep.is_on(),
@@ -769,8 +822,13 @@ impl PlayerScreen {
         }
 
         if footer.is_fullscreen_clicked || click.is_fullscreen_toggled {
-            let next = !self.is_fullscreen;
-            self.set_fullscreen(ctx, next);
+            let next = if self.is_fullscreen() { Stage::Windowed } else { Stage::Fullscreen };
+            self.window.set(ctx, next);
+        }
+
+        if footer.is_floating_clicked {
+            self.popup = Popup::None;
+            self.window.set(ctx, Stage::Floating);
         }
 
         if footer.is_volume_hovered && self.popup == Popup::None {
@@ -1563,6 +1621,12 @@ fn video_callback(cache: &mut Option<VideoCallback>, player: Arc<dyn Player>) ->
     *cache = Some(VideoCallback { player, callback: Arc::clone(&callback) });
 
     callback
+}
+
+/// The app is drawn in the OS's floating video window (picture in picture),
+/// whose buttons the OS draws.
+fn is_os_floating(ctx: &egui::Context) -> bool {
+    crate::platform::device(ctx).picture_in_picture().is_shown()
 }
 
 fn paint_video(

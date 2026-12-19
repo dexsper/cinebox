@@ -126,6 +126,8 @@ player:
   volume: "Гучність"
   fullscreen: "На весь екран"
   exit_fullscreen: "Вийти з повноекранного режиму"
+  floating: "Картинка в картинці"
+  floating_back: "Повернути у вікно"
   cancel: "Скасувати"
   skip_intro: "Пропустити інтро"
   skip_recap: "Пропустити «раніше»"

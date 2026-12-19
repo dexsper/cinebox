@@ -116,6 +116,15 @@ pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onPlayerChanged(
     crate::player::wake();
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onPictureInPictureChanged(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    state: jint,
+) {
+    events::set_picture_in_picture(u8::try_from(state).unwrap_or(0));
+}
+
 /// In physical pixels.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onInsetsChanged(

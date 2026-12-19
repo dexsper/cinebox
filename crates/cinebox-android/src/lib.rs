@@ -9,6 +9,7 @@ mod events;
 mod jvm;
 mod keys;
 mod natives;
+mod paused;
 mod player;
 
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use winit::platform::android::activity::AndroidApp;
 
 use device::AndroidDevice;
 use keys::KeyRouter;
+use paused::PausedPainter;
 use player::ExoPlayer;
 
 #[expect(unsafe_code, reason = "android-activity looks up `android_main` by its symbol name")]
@@ -51,6 +53,7 @@ fn android_main(app: AndroidApp) {
 }
 
 fn run(app: AndroidApp, profile: Profile, device: AndroidDevice, player: Option<ExoPlayer>) -> eframe::Result {
+    let android = app.clone();
     let event_loop = EventLoop::<UserEvent>::with_user_event().with_android_app(app).build()?;
 
     let player = player.map(|player| Arc::new(player) as Arc<dyn cinebox_player::Player>);
@@ -63,7 +66,7 @@ fn run(app: AndroidApp, profile: Profile, device: AndroidDevice, player: Option<
     let creator = cinebox::app_creator(host);
     let eframe_app = eframe::create_native(&cinebox::app_name(), options, creator, &event_loop);
 
-    event_loop.run_app(&mut KeyRouter::new(eframe_app))?;
+    event_loop.run_app(&mut PausedPainter::new(KeyRouter::new(eframe_app), android))?;
     Ok(())
 }
 

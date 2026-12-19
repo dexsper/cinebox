@@ -7,9 +7,9 @@ use egui::{
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
-    ICON_BEDTIME, ICON_FORWARD_10, ICON_FULLSCREEN, ICON_FULLSCREEN_EXIT, ICON_PAUSE, ICON_PLAY_ARROW,
-    ICON_PLAYLIST_PLAY, ICON_REPLAY_10, ICON_SETTINGS, ICON_SKIP_NEXT, ICON_SKIP_PREVIOUS, ICON_VOLUME_MUTE,
-    ICON_VOLUME_OFF, ICON_VOLUME_UP,
+    ICON_BEDTIME, ICON_FORWARD_10, ICON_FULLSCREEN, ICON_FULLSCREEN_EXIT, ICON_PAUSE, ICON_PICTURE_IN_PICTURE_ALT,
+    ICON_PLAY_ARROW, ICON_PLAYLIST_PLAY, ICON_REPLAY_10, ICON_SETTINGS, ICON_SKIP_NEXT, ICON_SKIP_PREVIOUS,
+    ICON_VOLUME_MUTE, ICON_VOLUME_OFF, ICON_VOLUME_UP,
 };
 use rust_i18n::t;
 
@@ -24,8 +24,8 @@ pub(super) const HOLD: f64 = 3.0;
 pub(super) const FADE: f64 = 0.3;
 
 const FOOTER_H: f32 = 116.0;
-const BTN: f32 = 44.0;
-const BTN_GAP: f32 = 8.0;
+pub(super) const BTN: f32 = 44.0;
+pub(super) const BTN_GAP: f32 = 8.0;
 const SEEK_H: f32 = 18.0;
 const SEEK_TRACK_H: f32 = 4.0;
 /// In hand: buttons and the seek bar's grip sized for a finger, the track as thin.
@@ -147,7 +147,8 @@ pub(super) struct FooterView {
     pub file_index: usize,
     pub has_next: bool,
     pub is_fullscreen: bool,
-    pub can_fullscreen: bool,
+    /// The desktop window, which can go fullscreen or float above other apps.
+    pub has_window_stages: bool,
     /// The arrows scrub the seek bar while it has focus.
     pub is_directional: bool,
     /// Fingers: bigger buttons and seek grip.
@@ -173,6 +174,7 @@ pub(super) struct FooterOut {
     pub is_volume_clicked: bool,
     pub is_volume_hovered: bool,
     pub is_fullscreen_clicked: bool,
+    pub is_floating_clicked: bool,
     pub seek_rect: Rect,
     /// The controls, from the clock down; `Rect::NOTHING` while hidden.
     pub rect: Rect,
@@ -198,6 +200,7 @@ impl FooterOut {
             is_volume_clicked: false,
             is_volume_hovered: false,
             is_fullscreen_clicked: false,
+            is_floating_clicked: false,
             seek_rect: Rect::NOTHING,
             rect: Rect::NOTHING,
             playlist_rect: Rect::NOTHING,
@@ -379,9 +382,9 @@ fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Row, out: 
     let width = f32::from(count) * row.btn + f32::from(count - 1) * BTN_GAP;
     let mut cluster = Rect::from_center_size(row.rect.center(), vec2(width, row.rect.height()));
 
-    // A phone turning upright passes through frames too narrow for both clusters.
+    // A phone turning upright, or the narrowest desktop window with a playlist, is too narrow for both clusters.
     let overlap = cluster.right() + BTN_GAP - row.right_left;
-    if view.is_touch && overlap > 0.0 {
+    if overlap > 0.0 {
         cluster = cluster.translate(vec2(-overlap, 0.0));
     }
 
@@ -425,7 +428,7 @@ fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: 
     let mut right = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
     right.spacing_mut().item_spacing.x = BTN_GAP;
 
-    if view.can_fullscreen {
+    if view.has_window_stages {
         let (fullscreen_icon, fullscreen_hint) = if view.is_fullscreen {
             (ICON_FULLSCREEN_EXIT, t!("player.exit_fullscreen"))
         } else {
@@ -433,6 +436,9 @@ fn right_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Rect, out: 
         };
         let fullscreen = icon_btn(&mut right, theme, fullscreen_icon, fullscreen_hint.as_ref(), on);
         out.is_fullscreen_clicked = fullscreen.clicked();
+
+        let floating = icon_btn(&mut right, theme, ICON_PICTURE_IN_PICTURE_ALT, t!("player.floating").as_ref(), on);
+        out.is_floating_clicked = floating.clicked();
     }
 
     if view.has_volume_control {
@@ -481,13 +487,13 @@ fn volume_icon(view: &FooterView) -> MaterialIcon {
 
 /// A footer button's size, whether it takes clicks and whether what it turns on is on.
 #[derive(Clone, Copy)]
-struct BtnLook {
-    size: Vec2,
-    is_enabled: bool,
-    is_active: bool,
+pub(super) struct BtnLook {
+    pub size: Vec2,
+    pub is_enabled: bool,
+    pub is_active: bool,
 }
 
-fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: BtnLook) -> Response {
+pub(super) fn icon_btn(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, hint: &str, look: BtnLook) -> Response {
     let BtnLook { size, is_enabled, is_active } = look;
     let ghost = button::Ghost {
         icon,

@@ -31,6 +31,10 @@ pub trait Device: Send + Sync {
     /// `None` once nothing is playing.
     fn update_media_session(&self, _state: Option<&MediaSessionState>) {}
 
+    fn picture_in_picture(&self) -> PictureInPicture {
+        PictureInPicture::Off
+    }
+
     fn speech_input_available(&self) -> bool {
         false
     }
@@ -114,6 +118,33 @@ pub enum MediaCommand {
     SeekBy(f64),
     Next,
     Previous,
+}
+
+/// The OS's floating video window (picture in picture).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PictureInPicture {
+    #[default]
+    Off,
+    /// A video plays, and leaving the app moves it into the window, where it keeps playing.
+    Ready,
+    /// The app is drawn in the window, too small for anything but the video.
+    Shown,
+}
+
+impl PictureInPicture {
+    /// The video goes on unseen: in the window, or in it as soon as the app leaves.
+    #[must_use]
+    pub fn can_float(self) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Ready | Self::Shown => true,
+        }
+    }
+
+    #[must_use]
+    pub fn is_shown(self) -> bool {
+        self == Self::Shown
+    }
 }
 
 /// What the system media session shows and accepts. Times are in seconds.

@@ -1,11 +1,12 @@
-//! Keyboard shortcuts, escape handling, and OS fullscreen bookkeeping.
+//! Keyboard shortcuts, escape handling, clicks and taps on the video.
 
 use std::time::Duration;
 
 use cinebox_player::SEEK_SECS;
-use egui::{Id, Key, Response, Ui, Vec2, ViewportCommand};
+use egui::{Id, Key, Response, Ui, Vec2};
 
 use super::settings_popup::Page;
+use super::window::Stage;
 use super::{PlayerPhase, PlayerScreen, Popup};
 use crate::platform;
 use crate::services::Services;
@@ -13,7 +14,8 @@ use crate::widgets::focus;
 
 impl PlayerScreen {
     /// Escape while the player is on screen: leave a settings submenu, close
-    /// a popup, then exit fullscreen. `true` when consumed (navigation must not pop).
+    /// a popup, then return the window from fullscreen or floating. `true`
+    /// when consumed (navigation must not pop).
     pub(crate) fn consume_escape(&mut self, ctx: &egui::Context) -> bool {
         match self.popup {
             Popup::None => {}
@@ -27,8 +29,8 @@ impl PlayerScreen {
             }
         }
 
-        if self.is_fullscreen {
-            self.set_fullscreen(ctx, false);
+        if self.window.stage() != Stage::Windowed {
+            self.window.set(ctx, Stage::Windowed);
             return true;
         }
 
@@ -160,54 +162,6 @@ impl PlayerScreen {
         }
 
         self.activity.poke(now);
-    }
-
-    pub(super) fn set_fullscreen(&mut self, ctx: &egui::Context, is_on: bool) {
-        if self.is_fullscreen == is_on {
-            return;
-        }
-
-        // A window the OS owns is always full screen.
-        if !platform::profile(ctx).is_desktop_window() {
-            return;
-        }
-
-        self.is_fullscreen = is_on;
-        if is_on {
-            // A maximized undecorated window overhangs the screen edges on
-            // Windows; going borderless-fullscreen from it keeps that stale
-            // geometry (footer lands below the screen). Un-maximize first.
-            self.was_maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
-            if self.was_maximized {
-                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
-            }
-
-            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
-            return;
-        }
-
-        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
-        if self.was_maximized {
-            self.was_maximized = false;
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
-        }
-    }
-
-    pub(super) fn sync_fullscreen(&mut self, ctx: &egui::Context) {
-        if !self.is_fullscreen {
-            return;
-        }
-
-        let is_maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
-        if is_maximized {
-            self.was_maximized = true;
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
-        }
-
-        let is_os_fullscreen = ctx.input(|i| i.viewport().fullscreen).unwrap_or(true);
-        if !is_os_fullscreen {
-            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
-        }
     }
 }
 
@@ -394,6 +348,7 @@ impl Clicks {
 #[cfg(test)]
 mod tests {
     use super::super::settings_popup::Page;
+    use super::super::window::{PlayerWindow, Stage};
     use super::super::{PlayerScreen, Popup};
 
     #[test]
@@ -412,14 +367,15 @@ mod tests {
     #[test]
     fn escape_closes_popup_before_leaving_fullscreen() {
         let ctx = egui::Context::default();
-        let mut screen = PlayerScreen { is_fullscreen: true, popup: Popup::Playlist, ..PlayerScreen::default() };
+        let window = PlayerWindow::with_stage(Stage::Fullscreen);
+        let mut screen = PlayerScreen { window, popup: Popup::Playlist, ..PlayerScreen::default() };
 
         assert!(screen.consume_escape(&ctx));
         assert!(screen.popup == Popup::None);
-        assert!(screen.is_fullscreen);
+        assert_eq!(screen.window.stage(), Stage::Fullscreen);
 
         assert!(screen.consume_escape(&ctx));
-        assert!(!screen.is_fullscreen);
+        assert_eq!(screen.window.stage(), Stage::Windowed);
 
         assert!(!screen.consume_escape(&ctx));
     }

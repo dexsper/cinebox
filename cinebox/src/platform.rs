@@ -24,8 +24,8 @@ use crate::theme;
 pub(crate) use common::SessionPublisher;
 pub use common::{
     Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaCommand, MediaSessionState, Navigation, NoDevice,
-    Orientation, Profile, SpeechEvent, SpeechRequest, TextAction, TextInputEvent, TextInputSpec, TextPurpose, UiSound,
-    Viewing, Windowing,
+    Orientation, PictureInPicture, Profile, SpeechEvent, SpeechRequest, TextAction, TextInputEvent, TextInputSpec,
+    TextPurpose, UiSound, Viewing, Windowing,
 };
 pub(crate) use ui::{begin_frame, end_frame, take_input, text_input};
 

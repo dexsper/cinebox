@@ -126,6 +126,8 @@ player:
   volume: "Volume"
   fullscreen: "Fullscreen"
   exit_fullscreen: "Exit fullscreen"
+  floating: "Picture in picture"
+  floating_back: "Back to the window"
   cancel: "Cancel"
   skip_intro: "Skip intro"
   skip_recap: "Skip recap"

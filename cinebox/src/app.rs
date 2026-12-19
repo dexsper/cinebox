@@ -190,7 +190,7 @@ impl eframe::App for App {
             self.home.refresh();
         }
 
-        if matches!(self.nav.current(), Screen::Player { .. }) {
+        if self.nav.current().is_player() {
             self.player.tick(&mut self.services, ctx);
             ctx.request_repaint_after(Duration::from_millis(250));
         }

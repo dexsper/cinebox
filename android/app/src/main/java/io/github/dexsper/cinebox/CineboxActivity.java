@@ -34,6 +34,7 @@ public final class CineboxActivity extends NativeActivity {
     private MediaSessionController mediaSession;
     private TextInputView textInput;
     private SpeechInput speech;
+    private PictureInPicture pip;
     private VideoPlayer videoPlayer;
 
     @Override
@@ -42,7 +43,9 @@ public final class CineboxActivity extends NativeActivity {
         mediaSession = new MediaSessionController(this);
         textInput = new TextInputView(this);
         speech = new SpeechInput(this);
-        videoPlayer = new VideoPlayer(this);
+
+        pip = new PictureInPicture(this, isTelevision());
+        videoPlayer = new VideoPlayer(this, pip);
 
         super.onCreate(savedInstanceState);
         addContentView(textInput, new ViewGroup.LayoutParams(1, 1));
@@ -60,6 +63,28 @@ public final class CineboxActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             takeBack();
         }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        pip.onUserLeaveHint();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inWindow, Configuration config) {
+        super.onPictureInPictureModeChanged(inWindow, config);
+        pip.onModeChanged(inWindow);
+    }
+
+    /**
+     * Nothing of the app is seen any more: the floating window was closed, or
+     * the app left without one. The Rust side may draw no frame now to pause.
+     */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        videoPlayer.setPaused(true);
     }
 
     @Override
