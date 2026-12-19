@@ -1,6 +1,6 @@
 //! Settings categories and the field list the drawer renders.
 
-use cinebox_core::{SecretString, Settings};
+use cinebox_core::{DecodingMode, SecretString, Settings};
 use cinebox_player::Features;
 
 use crate::app::nav::SettingsPage;
@@ -50,6 +50,7 @@ pub(super) struct Category {
 }
 
 pub(super) enum SelectId {
+    Decoding,
     Language,
     ParserKind,
     PosterSize,
@@ -216,12 +217,41 @@ const GENERAL: &[Field] = &[
 const PLAYER: &[Field] = &[
     Field::PlayerOnly {
         needs: |features| features.decoder_choice,
-        field: &Field::Toggle {
+        field: &Field::Select {
+            id: "decoding",
             label: "settings.hardware_decoding",
             hint: Some("settings.hardware_decoding_hint"),
-            get: |s| s.player.hardware_decoding,
-            set: |s, v| s.player.hardware_decoding = v,
-            forced: None,
+            which: SelectId::Decoding,
+        },
+    },
+    Field::PlayerOnly {
+        needs: |features| features.decoder_choice,
+        field: &Field::When {
+            visible: |s| s.player.decoding_mode() == DecodingMode::Custom,
+            field: &Field::Text {
+                label: "settings.hwdec",
+                hint: Some("settings.hwdec_hint"),
+                placeholder: "v4l2request",
+                kind: InputKind::Key,
+                check: None,
+                get: |s| s.player.hwdec.clone(),
+                set: |s, v| s.player.hwdec = v,
+            },
+        },
+    },
+    Field::PlayerOnly {
+        needs: |features| features.decoder_choice,
+        field: &Field::When {
+            visible: |s| s.player.decoding_mode() == DecodingMode::Custom,
+            field: &Field::Text {
+                label: "settings.hwdec_codecs",
+                hint: Some("settings.hwdec_codecs_hint"),
+                placeholder: "h264",
+                kind: InputKind::Key,
+                check: None,
+                get: |s| s.player.hwdec_codecs.clone(),
+                set: |s, v| s.player.hwdec_codecs = v,
+            },
         },
     },
     Field::PlayerOnly {

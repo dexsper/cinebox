@@ -32,6 +32,7 @@ pub use paths::AppDirs;
 pub use presets::{ParserPreset, ServicePresets, TmdbPreset, TorrPresets};
 pub use section::Section;
 pub use settings::{
-    GeneralSettings, Overscan, ParserKind, ParserSettings, PlayerSettings, PosterSize, QualityBand, SecretString,
-    Settings, SettingsError, SettingsStore, SkipSegmentsSettings, TorrServerSettings, UiLanguage, VideoScale,
+    DecodingMode, GeneralSettings, Overscan, ParserKind, ParserSettings, PlayerSettings, PosterSize, QualityBand,
+    SecretString, Settings, SettingsError, SettingsStore, SkipSegmentsSettings, TorrServerSettings, UiLanguage,
+    VideoScale,
 };

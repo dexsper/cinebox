@@ -342,12 +342,33 @@ impl Default for SkipSegmentsSettings {
     }
 }
 
+/// How video is decoded, as the settings offer it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodingMode {
+    Off,
+    Auto,
+    /// mpv gets [`PlayerSettings::hwdec`] and [`PlayerSettings::hwdec_codecs`] as written.
+    Custom,
+}
+
+impl DecodingMode {
+    pub const ALL: &[Self] = &[Self::Off, Self::Auto, Self::Custom];
+}
+
 /// Player category.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent user toggles, stored as JSON booleans")]
 pub struct PlayerSettings {
     pub loudnorm: bool,
+    /// Off is [`DecodingMode::Off`]; on is `Auto` or, with `custom_hwdec`, `Custom`.
     pub hardware_decoding: bool,
+    /// Absent in files written before the custom mode, so they keep their `Off` or `Auto`.
+    pub custom_hwdec: bool,
+    /// mpv `hwdec` for [`DecodingMode::Custom`], such as `v4l2request`. Empty means `auto`.
+    pub hwdec: String,
+    /// mpv `hwdec-codecs` for [`DecodingMode::Custom`], such as `h264`. Empty means mpv's own list.
+    pub hwdec_codecs: String,
     pub auto_next: bool,
     pub volume: f64,
     pub skip_segments: SkipSegmentsSettings,
@@ -358,10 +379,30 @@ impl Default for PlayerSettings {
         Self {
             loudnorm: false,
             hardware_decoding: true,
+            custom_hwdec: false,
+            hwdec: String::new(),
+            hwdec_codecs: String::new(),
             auto_next: true,
             volume: 90.0,
             skip_segments: SkipSegmentsSettings::default(),
         }
+    }
+}
+
+impl PlayerSettings {
+    #[must_use]
+    pub fn decoding_mode(&self) -> DecodingMode {
+        if !self.hardware_decoding {
+            return DecodingMode::Off;
+        }
+
+        if self.custom_hwdec { DecodingMode::Custom } else { DecodingMode::Auto }
+    }
+
+    /// Keeps the typed `hwdec` and `hwdec_codecs` for a later switch back to `Custom`.
+    pub fn set_decoding_mode(&mut self, mode: DecodingMode) {
+        self.hardware_decoding = mode != DecodingMode::Off;
+        self.custom_hwdec = mode == DecodingMode::Custom;
     }
 }
 

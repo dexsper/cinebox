@@ -7,7 +7,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cinebox_player::{Error, Media, MpvPlayer, Player, Snapshot};
+use cinebox_player::{Decoding, Error, Media, MpvPlayer, Player, Snapshot};
 
 /// A generated clip, so the tests need no media file.
 const CLIP: &str = "av://lavfi:testsrc=duration=1:size=64x48:rate=25";
@@ -29,7 +29,7 @@ fn load(player: &MpvPlayer) -> Result<(), Error> {
         http_proxy: None,
         start_seconds: 0.0,
         loudnorm: false,
-        hardware_decoding: false,
+        decoding: Decoding::Software,
     };
     player.load(&media)?;
 

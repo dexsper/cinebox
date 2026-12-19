@@ -21,8 +21,8 @@ mod window;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cinebox_core::{MediaKind, TmdbId, TorrentPlaybackPrefs, VideoScale};
-use cinebox_player::{Area, Failure, Media, Player, Track, VideoOutput, fit_video};
+use cinebox_core::{DecodingMode, MediaKind, PlayerSettings, TmdbId, TorrentPlaybackPrefs, VideoScale};
+use cinebox_player::{Area, Decoding, Failure, Media, Player, Track, VideoOutput, fit_video};
 use cinebox_skip::SegmentType;
 use egui::{Align, Align2, Color32, CursorIcon, Rect, RichText, Sense, Ui, pos2};
 use egui_async::Bind;
@@ -1335,7 +1335,7 @@ impl PlayerScreen {
             http_proxy: load.proxy.as_deref(),
             start_seconds: load.start,
             loudnorm: svc.settings.player.loudnorm,
-            hardware_decoding: svc.settings.player.hardware_decoding,
+            decoding: decoding(&svc.settings.player),
         };
 
         if let Err(error) = player.load(&media) {
@@ -1518,6 +1518,14 @@ impl PlayerScreen {
         if let Some(PlayerPhase::Playing(state)) = &mut self.phase {
             state.time = to;
         }
+    }
+}
+
+fn decoding(settings: &PlayerSettings) -> Decoding<'_> {
+    match settings.decoding_mode() {
+        DecodingMode::Off => Decoding::Software,
+        DecodingMode::Auto => Decoding::Auto,
+        DecodingMode::Custom => Decoding::Custom { hwdec: &settings.hwdec, codecs: &settings.hwdec_codecs },
     }
 }
 

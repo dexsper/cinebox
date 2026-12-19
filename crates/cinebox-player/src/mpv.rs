@@ -15,7 +15,9 @@ use libmpv2::{Mpv, MpvInitializer};
 use tracing::{info, warn};
 
 use crate::error::Error;
-use crate::player::{Chapter, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput};
+use crate::player::{
+    Chapter, Decoding, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput,
+};
 
 /// eframe glow `get_proc_address` loader.
 pub type GlLoader = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
@@ -411,8 +413,7 @@ fn apply_play_opts(mpv: &Mpv, media: &Media<'_>) -> Result<(), Error> {
     let proxy = media.http_proxy.unwrap_or("");
     set_prop(mpv, "http-proxy", proxy.to_owned())?;
 
-    let hwdec = if media.hardware_decoding { "auto" } else { "no" };
-    set_prop(mpv, "hwdec", hwdec.to_owned())?;
+    apply_decoding(mpv, media.decoding)?;
 
     if media.loudnorm {
         set_prop(mpv, "af", "loudnorm".to_owned())?;
@@ -421,6 +422,30 @@ fn apply_play_opts(mpv: &Mpv, media: &Media<'_>) -> Result<(), Error> {
 
     set_prop(mpv, "af", String::new())?;
     Ok(())
+}
+
+/// `hwdec-codecs` goes back to mpv's default when not given, so a custom list does not outlive its load.
+fn apply_decoding(mpv: &Mpv, decoding: Decoding<'_>) -> Result<(), Error> {
+    let (hwdec, codecs) = match decoding {
+        Decoding::Software => ("no", ""),
+        Decoding::Auto => ("auto", ""),
+        Decoding::Custom { hwdec, codecs } => (hwdec, codecs),
+    };
+
+    let hwdec = if hwdec.is_empty() { "auto" } else { hwdec };
+    set_prop(mpv, "hwdec", hwdec.to_owned())?;
+
+    if !codecs.is_empty() {
+        return set_prop(mpv, "hwdec-codecs", codecs.to_owned());
+    }
+
+    match mpv.get_property::<String>("option-info/hwdec-codecs/default-value") {
+        Ok(default) => set_prop(mpv, "hwdec-codecs", default),
+        Err(error) => {
+            warn!(%error, "mpv has no default hwdec-codecs");
+            Ok(())
+        }
+    }
 }
 
 fn set_prop(mpv: &Mpv, name: &'static str, value: String) -> Result<(), Error> {

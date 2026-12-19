@@ -6,7 +6,7 @@ mod speed;
 
 use std::convert::Infallible;
 
-use cinebox_core::{HomeRowId, ParserKind, PosterSize, QualityBand, SecretString, UiLanguage};
+use cinebox_core::{DecodingMode, HomeRowId, ParserKind, PosterSize, QualityBand, SecretString, UiLanguage};
 use cinebox_tmdb::ProxyInfo;
 use egui::Ui;
 use egui_async::Bind;
@@ -360,6 +360,16 @@ fn show_check(ui: &mut Ui, theme: &Theme, check: Option<Check>, value: &str) {
 
 fn paint_select(ui: &mut Ui, svc: &mut Services, theme: &Theme, field: Labeled<'_>, which: &SelectId) -> bool {
     match which {
+        SelectId::Decoding => {
+            let choices = Choices { options: DecodingMode::ALL, label: |mode| decoding_label(mode).into_owned() };
+            let mut mode = svc.settings.player.decoding_mode();
+            if !select_row_with(ui, theme, field, &mut mode, choices) {
+                return false;
+            }
+
+            svc.settings.player.set_decoding_mode(mode);
+            true
+        }
         SelectId::Language => {
             let choices = Choices { options: UiLanguage::ALL, label: |lang| ui_lang_label(lang).into_owned() };
             select_row_with(ui, theme, field, &mut svc.settings.general.language, choices)
@@ -386,6 +396,14 @@ fn paint_multiselect(
             let choices = Choices { options: &HomeRowId::ALL, label };
             visibility_chip_row(ui, theme, field, &mut svc.settings.general.hidden_home_rows, choices)
         }
+    }
+}
+
+fn decoding_label(mode: DecodingMode) -> std::borrow::Cow<'static, str> {
+    match mode {
+        DecodingMode::Off => t!("settings.decoding_off"),
+        DecodingMode::Auto => t!("settings.decoding_auto"),
+        DecodingMode::Custom => t!("settings.decoding_custom"),
     }
 }
 

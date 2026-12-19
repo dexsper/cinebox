@@ -18,7 +18,20 @@ pub struct Media<'a> {
     pub http_proxy: Option<&'a str>,
     pub start_seconds: f64,
     pub loudnorm: bool,
-    pub hardware_decoding: bool,
+    pub decoding: Decoding<'a>,
+}
+
+/// Where video is decoded. Only a player with [`Features::decoder_choice`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decoding<'a> {
+    Software,
+    /// The player picks a hardware decoder it trusts, or decodes in software.
+    Auto,
+    /// mpv `hwdec` and `hwdec-codecs` as the user wrote them; an empty one keeps mpv's choice.
+    Custom {
+        hwdec: &'a str,
+        codecs: &'a str,
+    },
 }
 
 impl fmt::Debug for Media<'_> {
@@ -34,7 +47,7 @@ impl fmt::Debug for Media<'_> {
             .field("http_proxy", &proxy)
             .field("start_seconds", &self.start_seconds)
             .field("loudnorm", &self.loudnorm)
-            .field("hardware_decoding", &self.hardware_decoding)
+            .field("decoding", &self.decoding)
             .finish()
     }
 }
