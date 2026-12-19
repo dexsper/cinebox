@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+### Added
+
+- Sleep timer in the player: pause after 10 to 45 minutes, an hour or at the end of the video. A minute before, a countdown appears with a Cancel button. When the timer fires the screen may turn off, and the next episode waits until you press Play.
+- Picture in picture. On an Android phone, leaving the app during playback keeps the video in a small floating window. On a computer, a button in the player shrinks the window into a small video above other windows.
+- Hardware decoding in Settings offers Off, Auto and Custom. With Custom you type the decoder (hwdec) and the codecs (hwdec-codecs) yourself, for devices where Auto does not pick the right one.
+
+### Changed
+
+- The interface is more consistent: buttons, lists, chips, dialogs and empty or loading screens look and behave the same across the app.
+
+### Fixed
+
+- On a computer, when an episode ends the next one starts by itself again, and a video watched to the end no longer loses its progress.
+
 ## [0.11.0] - 2026-12-15
 
 ### Added
@@ -237,7 +253,8 @@ First public release
 - Settings checks for the TMDB key, the parser, and TorrServer, plus a speed test and cache clear.
 - Portable data: `settings.json` and `cinebox.sqlite` sit next to the executable.
 
-[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/dexsper/cinebox/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/dexsper/cinebox/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/dexsper/cinebox/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dexsper/cinebox/compare/v0.8.1...v0.9.0
