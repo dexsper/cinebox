@@ -1,6 +1,6 @@
 [English](README.md) | **Русский**
 
-[Что и зачем](#что-это-и-зачем) | [Возможности](#возможности) | [Как это работает](#как-это-работает) | [Установка](#установка) | [Архитектура](#архитектура) | [Планы](#планы) | [Как помочь](#как-помочь) | [Отказ от ответственности](#отказ-от-ответственности)
+[Что и зачем](#что-это-и-зачем) | [Возможности](#возможности) | [Как это работает](#как-это-работает) | [Установка](#установка) | [Архитектура](#архитектура) | [Как помочь](#как-помочь) | [Отказ от ответственности](#отказ-от-ответственности)
 
 ![GitHub release](https://img.shields.io/github/v/release/dexsper/cinebox?style=flat-square) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=flat-square&logo=windows&logoColor=white) ![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-fcc624?style=flat-square&logo=linux&logoColor=black) ![Android TV & phones 8.0+](https://img.shields.io/badge/Android_TV_%26_phones-8.0+-3ddc84?style=flat-square&logo=android&logoColor=white) ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95+-dea584?style=flat-square&logo=rust) ![GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)
 
@@ -173,20 +173,8 @@ APK для Android: JDK 17+, Android SDK с NDK r28 (`ANDROID_HOME`), Rust-та�
 | `cinebox-youtube`    | YouTube InnerTube и расшифровка подписи для плеера |
 | `cinebox-skip`       | Данные о сегментах для пропуска (TheIntroDB; расширяемо) |
 | `cinebox-typograf`   | Типографика заголовков (ru / en-US)             |
-| `cinebox-android`    | Точка входа Android; Java-часть (ExoPlayer, MediaSession, голосовой ввод, клавиатура) лежит в `android/` |
+| `cinebox-android`    | Точка входа Android; Java-часть лежит в `android/` |
 | `cinebox-tmdb-proxy` | Кэширующий прокси TMDB для своего сервера, отдельный бинарь ([установка](packaging/tmdb-proxy/README.md)) |
-
-## Планы
-
-- [ ] Пропуск заставки и титров
-  - [x] Сторонний API (TheIntroDB)
-  - [ ] Свой анализатор на Chromaprint
-- [x] Категории на главной и свои списки (Избранное, Просмотрено)
-- [x] Мастер первого запуска
-- [x] Сборка под Linux
-- [x] Приложение для Android TV
-- [x] Раскладка для телефонов на Android
-- [ ] Синхронизация воспроизведения между клиентами
 
 
 

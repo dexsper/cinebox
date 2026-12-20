@@ -1,6 +1,6 @@
 **English** | [Русский](README.ru.md)
 
-[What and why](#what-and-why) | [Features](#features) | [How it works](#how-it-works) | [Install](#install) | [Architecture](#architecture) | [Roadmap](#roadmap) | [Contributing](#contributing) | [Disclaimer](#disclaimer)
+[What and why](#what-and-why) | [Features](#features) | [How it works](#how-it-works) | [Install](#install) | [Architecture](#architecture) | [Contributing](#contributing) | [Disclaimer](#disclaimer)
 
 ![GitHub release](https://img.shields.io/github/v/release/dexsper/cinebox?style=flat-square) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=flat-square&logo=windows&logoColor=white) ![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-fcc624?style=flat-square&logo=linux&logoColor=black) ![Android TV & phones 8.0+](https://img.shields.io/badge/Android_TV_%26_phones-8.0+-3ddc84?style=flat-square&logo=android&logoColor=white) ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95+-dea584?style=flat-square&logo=rust) ![GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)
 
@@ -165,20 +165,8 @@ The repo is split into crates. The window and screens live in `cinebox`, the res
 | `cinebox-youtube` | YouTube InnerTube and signature decipher for the player |
 | `cinebox-skip` | Skip-segment data (TheIntroDB; extensible for other sources) |
 | `cinebox-typograf` | Title typography (ru / en-US) |
-| `cinebox-android` | Android entry point; the Java side (ExoPlayer, MediaSession, voice input, keyboard) is in `android/` |
+| `cinebox-android` | Android entry point; the Java side is in `android/` |
 | `cinebox-tmdb-proxy` | Self-hostable TMDB caching proxy, a separate binary ([setup](packaging/tmdb-proxy/README.md)) |
-
-## Roadmap
-
-- [ ] Skip intro and credits
-  - [x] Third-party API (TheIntroDB)
-  - [ ] Custom Chromaprint-based analyzer
-- [x] Categories on the home screen, plus custom lists (Favorites, Watched)
-- [x] First-run wizard
-- [x] Linux build
-- [x] Android TV app
-- [x] Android phone layout
-- [ ] Playback sync between clients
 
 ## Contributing
 
