@@ -147,12 +147,12 @@ impl App {
 /// Platform, theme, fonts and the async runtime, before anything else needs them.
 fn prepare(ctx: &egui::Context, host: Host) -> Theme {
     let theme = Theme::dark().for_profile(host.profile);
+    let fonts = host.fonts.clone();
 
     platform::install(ctx, host);
     theme.apply(ctx);
 
-    crate::theme::fonts::install(ctx);
-
+    crate::theme::fonts::install(ctx, &fonts);
     ctx.plugin_or_default::<egui_async::EguiAsyncPlugin>();
 
     theme

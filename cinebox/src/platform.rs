@@ -21,6 +21,7 @@ use egui::{Context, Id, Margin};
 
 use crate::theme;
 
+pub use crate::theme::fonts::FontFiles;
 pub(crate) use common::SessionPublisher;
 pub use common::{
     Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaCommand, MediaSessionState, Navigation, NoDevice,
@@ -37,12 +38,14 @@ pub struct Host {
     /// The platform's own video player; `None` plays through libmpv in the
     /// window's GL context.
     pub player: Option<Arc<dyn cinebox_player::Player>>,
+    pub fonts: FontFiles,
 }
 
 impl Host {
+    #[cfg(not(target_os = "android"))]
     #[must_use]
     pub fn desktop() -> Self {
-        Self { profile: Profile::desktop(), device: desktop_device(), player: None }
+        Self { profile: Profile::desktop(), device: desktop_device(), player: None, fonts: FontFiles::embedded() }
     }
 }
 
@@ -56,7 +59,7 @@ fn desktop_device() -> Arc<dyn Device> {
     Arc::new(windows::WindowsDevice::default())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 fn desktop_device() -> Arc<dyn Device> {
     Arc::new(NoDevice)
 }

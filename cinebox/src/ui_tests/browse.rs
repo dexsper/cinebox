@@ -31,7 +31,7 @@ fn harness<T: 'static>(
     Harness::builder().with_size(vec2(640.0, 480.0)).build_ui_state(
         move |ui, state: &mut State<T>| {
             if !state.fonts {
-                crate::theme::fonts::install(ui.ctx());
+                crate::theme::fonts::install(ui.ctx(), &crate::platform::FontFiles::embedded());
                 state.theme.apply(ui.ctx());
                 state.fonts = true;
                 return;

@@ -47,6 +47,12 @@ for abi_triple in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androi
   cp "target/$triple/release/libcinebox_android.so" "$jni_libs/$abi/"
 done
 
+# Read through the AssetManager on Android; the desktop builds embed them.
+fonts=android/app/src/main/assets/fonts
+rm -rf "$fonts"
+mkdir -p "$fonts"
+cp cinebox/assets/fonts/*.ttf cinebox/assets/fonts/*.otf cinebox/assets/fonts/license.txt "$fonts/"
+
 cd android
 ./gradlew --no-daemon "$task"
 

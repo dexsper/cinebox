@@ -19,7 +19,7 @@ fn shelf_heading_click_is_a_button() {
     let mut harness = Harness::builder().with_size(vec2(400.0, 80.0)).build_ui_state(
         |ui, state| {
             if !state.fonts {
-                crate::theme::fonts::install(ui.ctx());
+                crate::theme::fonts::install(ui.ctx(), &crate::platform::FontFiles::embedded());
                 state.theme.apply(ui.ctx());
                 state.fonts = true;
                 return;
@@ -52,7 +52,7 @@ fn missing_tmdb_key_gate_opens_tmdb_settings() {
     let mut harness = Harness::builder().with_size(vec2(800.0, 600.0)).build_ui_state(
         |ui, state| {
             if !state.fonts {
-                crate::theme::fonts::install(ui.ctx());
+                crate::theme::fonts::install(ui.ctx(), &crate::platform::FontFiles::embedded());
                 state.theme.apply(ui.ctx());
                 state.fonts = true;
                 return;

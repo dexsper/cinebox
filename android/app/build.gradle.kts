@@ -35,6 +35,11 @@ android {
         }
     }
 
+    // The Rust library maps the fonts straight from the APK, which needs them stored uncompressed.
+    androidResources {
+        noCompress += listOf("ttf", "otf")
+    }
+
     signingConfigs {
         if (keystorePath != null) {
             create("release") {
@@ -47,6 +52,11 @@ android {
     }
 
     buildTypes {
+        // Installs next to the release build, so a test never touches its data.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+
         release {
             // Nothing to shrink: the app code is Rust, and the verifier is reached only through JNI.
             isMinifyEnabled = false

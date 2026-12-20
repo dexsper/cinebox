@@ -23,7 +23,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
 
 use crate::app::App;
-use crate::platform::{Device, Host, Profile};
+use crate::platform::{Device, FontFiles, Host, Profile};
 use crate::services::Services;
 use crate::widgets::{focus, rail, scroll};
 
@@ -184,10 +184,13 @@ impl Arrow {
 
 impl Tv {
     fn new(services: Services) -> Self {
+        let fonts = FontFiles::embedded();
         let locale = crate::i18n::lock_locale();
-        let host = Host { profile: Profile::tv(), device: Arc::new(QuietTv), player: None };
+        let host = Host { profile: Profile::tv(), device: Arc::new(QuietTv), player: None, fonts };
+
         let mut boot = Some((host, services));
         let running = Running { app: None, frame: eframe::Frame::_new_kittest() };
+
         let builder = Harness::builder().with_size(SCREEN);
         let harness = builder.build_ui_state(
             move |ui, running: &mut Running| {

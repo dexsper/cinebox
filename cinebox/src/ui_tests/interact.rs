@@ -41,7 +41,7 @@ fn interact_harness() -> Harness<'static, InteractState> {
     let mut harness = Harness::builder().with_size(vec2(640.0, 720.0)).build_ui_state(
         |ui, state| {
             if !state.fonts {
-                crate::theme::fonts::install(ui.ctx());
+                crate::theme::fonts::install(ui.ctx(), &crate::platform::FontFiles::embedded());
                 state.theme.apply(ui.ctx());
                 state.fonts = true;
                 return;

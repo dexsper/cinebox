@@ -25,7 +25,7 @@ fn pane_harness(show_error: bool) -> Harness<'static, PaneState> {
     let mut harness = Harness::builder().with_size(vec2(PANE_W, PANE_H)).build_ui_state(
         |ui, state| {
             if !state.fonts {
-                crate::theme::fonts::install(ui.ctx());
+                crate::theme::fonts::install(ui.ctx(), &crate::platform::FontFiles::embedded());
                 state.theme.apply(ui.ctx());
                 state.fonts = true;
                 return;

@@ -32,6 +32,7 @@ pub(crate) const MIN_WINDOW_SIZE: egui::Vec2 = egui::vec2(800.0, 600.0);
 /// # Errors
 ///
 /// Returns an [`eframe::Error`] if the window or renderer fails to start.
+#[cfg(not(target_os = "android"))]
 pub fn run() -> eframe::Result {
     let creator = app_creator(platform::Host::desktop());
     eframe::run_native(&app_name(), native_options(), creator)

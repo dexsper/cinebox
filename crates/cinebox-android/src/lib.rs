@@ -6,6 +6,7 @@
 
 mod device;
 mod events;
+mod fonts;
 mod jvm;
 mod keys;
 mod natives;
@@ -54,10 +55,11 @@ fn android_main(app: AndroidApp) {
 
 fn run(app: AndroidApp, profile: Profile, device: AndroidDevice, player: Option<ExoPlayer>) -> eframe::Result {
     let android = app.clone();
+    let fonts = fonts::files(&app);
     let event_loop = EventLoop::<UserEvent>::with_user_event().with_android_app(app).build()?;
 
     let player = player.map(|player| Arc::new(player) as Arc<dyn cinebox_player::Player>);
-    let host = Host { profile, device: Arc::new(device), player };
+    let host = Host { profile, device: Arc::new(device), player, fonts };
 
     let mut options = cinebox::native_options();
     // The video plays in a layer below the window and shows through where the app

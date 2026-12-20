@@ -13,7 +13,7 @@ use rust_i18n::t;
 
 use crate::app::nav::{MediaRef, NavAction, RailEntry, Screen};
 use crate::platform::{
-    self, Device, DeviceEvent, Direction, FieldText, Host, Profile, SpeechEvent, SpeechRequest, TextAction,
+    self, Device, DeviceEvent, Direction, FieldText, FontFiles, Host, Profile, SpeechEvent, SpeechRequest, TextAction,
     TextInputEvent, TextInputSpec, TextPurpose, UiSound,
 };
 use crate::screens::OnboardingScreen;
@@ -128,7 +128,7 @@ trait OnTv {
 }
 
 fn install(ui: &egui::Ui, device: Arc<TvDevice>) {
-    let host = Host { profile: Profile::tv(), device, player: None };
+    let host = Host { profile: Profile::tv(), device, player: None, fonts: FontFiles::embedded() };
     platform::install(ui.ctx(), host);
 }
 
@@ -241,7 +241,7 @@ fn harness_on(device: TvDevice, add: fn(&mut egui::Ui, &mut TvState)) -> Harness
         move |ui, state| {
             install(ui, state.device());
             let Some(theme) = state.theme.clone() else {
-                crate::theme::fonts::install(ui.ctx());
+                crate::theme::fonts::install(ui.ctx(), &FontFiles::embedded());
                 let theme = Theme::dark();
                 theme.apply(ui.ctx());
                 state.theme = Some(theme);
@@ -1280,7 +1280,7 @@ fn wizard_harness(language: UiLanguage) -> Harness<'static, WizardTv> {
 fn draw_wizard_over_screen(ui: &mut egui::Ui, state: &mut WizardTv) {
     install(ui, state.device());
     if !state.fonts {
-        crate::theme::fonts::install(ui.ctx());
+        crate::theme::fonts::install(ui.ctx(), &FontFiles::embedded());
         state.theme.apply(ui.ctx());
         state.fonts = true;
         return;
@@ -1385,7 +1385,7 @@ fn torrents_harness() -> Harness<'static, TorrentsTv> {
 fn draw_torrents(ui: &mut egui::Ui, state: &mut TorrentsTv) {
     install(ui, state.device());
     if !state.fonts {
-        crate::theme::fonts::install(ui.ctx());
+        crate::theme::fonts::install(ui.ctx(), &FontFiles::embedded());
         state.theme.apply(ui.ctx());
         state.fonts = true;
         return;
