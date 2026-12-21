@@ -427,6 +427,65 @@ fn the_keyboard_reads_the_field_and_may_replace_all_of_it() {
     assert_eq!(harness.state().value, "alxien");
 }
 
+/// What egui-winit asks the OS keyboard from each frame's output, as its
+/// `handle_platform_output` does: `true` to show it, `false` to hide it.
+#[derive(Default)]
+struct WinitKeyboard {
+    allowed: bool,
+    calls: Vec<bool>,
+}
+
+impl WinitKeyboard {
+    fn follow<S>(&mut self, harness: &Harness<'_, S>) {
+        let ime = harness.output().platform_output.ime.as_ref();
+        let allow = ime.is_some();
+        if allow != self.allowed {
+            self.allowed = allow;
+            self.calls.push(allow);
+            return;
+        }
+
+        if ime.is_some_and(|ime| ime.should_interrupt_composition) {
+            self.calls.extend([false, true]);
+        }
+    }
+}
+
+/// A finger on `pos`, a frame per event as the OS delivers them.
+fn tap<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2, winit: &mut WinitKeyboard) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
+        harness.input_mut().events.push(event);
+        frame(harness);
+        winit.follow(harness);
+    }
+}
+
+#[test]
+fn tapping_the_open_field_keeps_the_keyboard_to_the_device() {
+    let mut harness = harness(field_ui);
+    let device = harness.state().device();
+    let mut winit = WinitKeyboard::default();
+
+    press(&mut harness, Key::ArrowDown);
+    press(&mut harness, Key::Enter);
+    winit.follow(&harness);
+    let field = harness.get_by_role(Role::TextInput).rect().center();
+    tap(&mut harness, field, &mut winit);
+    tap(&mut harness, field, &mut winit);
+
+    let url = TextInputSpec { purpose: TextPurpose::Url, action: TextAction::Done };
+    assert!(harness.ctx.text_edit_focused(), "a tap moves the caret, typing goes on");
+    assert_eq!(device.keyboard(), vec![Some(url)], "the keyboard opened once and stays open");
+    assert_eq!(winit.calls, [] as [bool; 0], "egui-winit must not show or hide the keyboard");
+}
+
 fn field_text(text: &str, cursor: usize) -> FieldText {
     FieldText { text: text.to_owned(), selection: cursor..cursor }
 }

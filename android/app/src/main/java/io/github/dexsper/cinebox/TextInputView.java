@@ -15,6 +15,8 @@ import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
+import java.util.Set;
+
 /**
  * An invisible editor the soft keyboard can attach to. NativeActivity has no
  * text view of its own, so without this the keyboard would neither show nor
@@ -36,8 +38,10 @@ final class TextInputView extends View {
 
     private final InputMethodManager inputMethods;
     private final Editable text = new SpannableStringBuilder();
+    private final FieldEditor editor;
     private int inputType = InputType.TYPE_CLASS_TEXT;
     private int imeAction = EditorInfo.IME_ACTION_DONE;
+    private Set<EditCommand> commands = EditCommand.ALL;
     private boolean editing;
     /** Set while the keyboard asked to be told of every change to the text. */
     private ExtractedTextRequest monitor;
@@ -49,11 +53,13 @@ final class TextInputView extends View {
     TextInputView(Context context) {
         super(context);
         inputMethods = context.getSystemService(InputMethodManager.class);
+        editor = new FieldEditor(text, context);
     }
 
     /** {@code start} and {@code end} count code points. */
     void start(int purpose, int action, String value, int start, int end) {
         inputType = inputType(purpose);
+        commands = commands(purpose);
         imeAction = imeAction(action);
         editing = true;
         monitor = null;
@@ -188,57 +194,6 @@ final class TextInputView extends View {
         return out;
     }
 
-    /**
-     * Backspace and Delete sent by the keyboard are applied to the copy: in
-     * the app they would land after the keyboard's next edit of the copy.
-     */
-    private boolean deleteKey(KeyEvent event) {
-        int code = event.getKeyCode();
-        boolean backward = code == KeyEvent.KEYCODE_DEL;
-        boolean forward = code == KeyEvent.KEYCODE_FORWARD_DEL;
-        if (!backward && !forward) {
-            return false;
-        }
-
-        if (event.getAction() != KeyEvent.ACTION_DOWN) {
-            return true;
-        }
-
-        // A selection made backwards has its start after its end.
-        int anchor = Selection.getSelectionStart(text);
-        int cursor = Selection.getSelectionEnd(text);
-        int start = Math.min(anchor, cursor);
-        int end = Math.max(anchor, cursor);
-        if (start == end) {
-            if (backward) {
-                start = previousCodePoint(start);
-            } else {
-                end = nextCodePoint(end);
-            }
-        }
-
-        BaseInputConnection.removeComposingSpans(text);
-        text.delete(start, end);
-        edited();
-        return true;
-    }
-
-    private int previousCodePoint(int index) {
-        if (index <= 0) {
-            return 0;
-        }
-
-        return Character.offsetByCodePoints(text, index, -1);
-    }
-
-    private int nextCodePoint(int index) {
-        if (index >= text.length()) {
-            return text.length();
-        }
-
-        return Character.offsetByCodePoints(text, index, 1);
-    }
-
     private static int codePointIndex(String value, int charIndex) {
         int clamped = Math.max(0, Math.min(charIndex, value.length()));
         return value.codePointCount(0, clamped);
@@ -264,6 +219,14 @@ final class TextInputView extends View {
         }
     }
 
+    private static Set<EditCommand> commands(int purpose) {
+        if (purpose == PURPOSE_SECRET) {
+            return EditCommand.SECRET;
+        }
+
+        return EditCommand.ALL;
+    }
+
     private static int imeAction(int action) {
         if (action == ACTION_SEARCH) {
             return EditorInfo.IME_ACTION_SEARCH;
@@ -275,7 +238,9 @@ final class TextInputView extends View {
     /**
      * BaseInputConnection edits {@link #text} itself and wraps each edit in a
      * batch, so the end of the outermost batch is when an edit has settled.
-     * Other keys, such as Enter, reach the app as usual input.
+     * An edit asked for by a menu item or a key is an {@link EditCommand},
+     * run in a batch of its own. Other keys, such as Enter, reach the app as
+     * usual input.
      */
     private final class Relay extends BaseInputConnection {
         private int batches;
@@ -317,6 +282,16 @@ final class TextInputView extends View {
         }
 
         @Override
+        public boolean performContextMenuAction(int id) {
+            EditCommand command = EditCommand.forMenuItem(id);
+            if (command == null) {
+                return false;
+            }
+
+            return perform(command);
+        }
+
+        @Override
         public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
             if ((flags & GET_EXTRACTED_TEXT_MONITOR) != 0) {
                 monitor = request;
@@ -325,13 +300,23 @@ final class TextInputView extends View {
             return extractedText();
         }
 
+        /**
+         * Backspace and Delete are applied to the copy: in the app they would
+         * land after the keyboard's next edit of the copy.
+         */
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
-            if (deleteKey(event)) {
-                return true;
+            EditCommand command = EditCommand.forKey(event.getKeyCode());
+            if (command == null) {
+                return super.sendKeyEvent(event);
             }
 
-            return super.sendKeyEvent(event);
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                perform(command);
+            }
+
+            // Even with nothing to delete, the key must not reach the app.
+            return true;
         }
 
         @Override
@@ -339,6 +324,18 @@ final class TextInputView extends View {
             finishComposingText();
             Natives.onEditorAction();
             return true;
+        }
+
+        private boolean perform(EditCommand command) {
+            if (!commands.contains(command)) {
+                return false;
+            }
+
+            beginBatchEdit();
+            boolean isDone = command.applyTo(editor);
+            endBatchEdit();
+
+            return isDone;
         }
     }
 }

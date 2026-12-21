@@ -114,6 +114,10 @@ pub(crate) fn sync(ctx: &Context) {
         return;
     }
 
+    // The keyboard is ours alone. egui-winit would hide and reopen it on every
+    // tap in the field, and its reopen asks a view no keyboard can type into.
+    ctx.output_mut(|output| output.ime = None);
+
     let focused = ctx.memory(egui::Memory::focused);
     let editing = focused.filter(|_| ctx.text_edit_focused());
     let was_open = with_state(ctx, |state| std::mem::replace(&mut state.open, editing));
