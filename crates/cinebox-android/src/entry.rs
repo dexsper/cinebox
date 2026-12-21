@@ -1,13 +1,14 @@
 //! Where Android enters the library: `JNI_OnLoad` as `System.loadLibrary` loads
 //! it, then `android_main` on the thread android-activity starts.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::sync::Arc;
 
 use cinebox::platform::{Host, Profile};
 use eframe::UserEvent;
 use jni::JavaVM;
 use jni::sys::{JNI_ERR, JNI_VERSION_1_6, jint};
+use paranoid_android::Buffer;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -19,7 +20,12 @@ use crate::device::{self, AndroidDevice};
 use crate::keys::KeyRouter;
 use crate::paused::PausedPainter;
 use crate::player::ExoPlayer;
-use crate::{fonts, jvm, natives};
+use crate::{fonts, jvm, natives, property};
+
+/// Replaces `cinebox::LOG_FILTER` when set, as in
+/// `adb shell setprop debug.cinebox.log debug`. Read once as the library loads,
+/// so a change applies from the next start; a value holds at most 91 bytes.
+const LOG_FILTER_PROPERTY: &CStr = c"debug.cinebox.log";
 
 /// Registers the methods of `Natives`. An error fails `System.loadLibrary`, so
 /// the app stops at once instead of when Java first calls in.
@@ -46,12 +52,15 @@ fn android_main(app: AndroidApp) {
         tracing::error!("Android gave no internal data path; cannot store settings");
         return;
     };
+
     cinebox_core::paths::set_android_root(root);
 
     let java = jvm::init(&app);
     let profile = device::profile(java.as_ref());
+
     let player = java.as_ref().and_then(ExoPlayer::attach);
     let device = AndroidDevice::new(java);
+
     if let Err(error) = run(app, profile, device, player) {
         tracing::error!(%error, "running eframe application");
     }
@@ -81,6 +90,11 @@ fn run(app: AndroidApp, profile: Profile, device: AndroidDevice, player: Option<
 }
 
 fn init_logging() {
-    let filter = EnvFilter::new("cinebox=info,cinebox_android=info");
-    let _ = tracing_subscriber::registry().with(filter).with(paranoid_android::layer("cinebox")).try_init();
+    let directives = property::read(LOG_FILTER_PROPERTY);
+    let filter = EnvFilter::new(directives.as_deref().unwrap_or(cinebox::LOG_FILTER));
+
+    // The default buffer is LOG_ID_DEFAULT, which liblog before Android 11
+    // drops without a word. logcat shows color codes as text.
+    let layer = paranoid_android::with_buffer("cinebox", Buffer::Main).with_ansi(false);
+    let _ = tracing_subscriber::registry().with(filter).with(layer).try_init();
 }

@@ -24,6 +24,12 @@ const ICON_PX: u32 = 256;
 /// desktop shows the right name and icon for the window.
 const APP_ID: &str = "io.github.dexsper.cinebox";
 
+/// Logging when nothing overrides it: the app's own crates at info, every
+/// other crate at warn so that a dependency's failure (eframe failing to
+/// start, say) still shows. winit warns of each Android lifecycle event it
+/// does not forward, so only its errors are kept.
+pub const LOG_FILTER: &str = "warn,winit=error,cinebox=info";
+
 /// The desktop window's smallest size, in points.
 pub(crate) const MIN_WINDOW_SIZE: egui::Vec2 = egui::vec2(800.0, 600.0);
 

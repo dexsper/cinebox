@@ -24,6 +24,7 @@ jni = { version = "0.22.5", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 cinebox-core.workspace = true
+libc = "0.2.191"
 paranoid-android = "0.2.2"
 # Same version reqwest pulls in, so this initializes its verifier. Held at 0.7.0: from
 # 0.7.1 the Kotlin half no longer ships inside the crate, which android/settings.gradle.kts reads.

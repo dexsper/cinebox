@@ -25,3 +25,5 @@ mod keys;
 mod paused;
 #[cfg(target_os = "android")]
 mod player;
+#[cfg(target_os = "android")]
+mod property;

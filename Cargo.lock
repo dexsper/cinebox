@@ -745,6 +745,7 @@ dependencies = [
  "cinebox-player",
  "eframe",
  "jni",
+ "libc",
  "paranoid-android",
  "rustls-platform-verifier",
  "serde_json",
