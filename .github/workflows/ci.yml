@@ -177,6 +177,11 @@ jobs:
         with:
           rust-version: ${{ steps.meta.outputs.msrv }}
 
+      # The JVM side of android/jni-contract.json; cargo test checks the Rust side.
+      - name: Java unit tests
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
       # Debug-signed, so it needs no secrets and runs for forks too.
       - name: Build
         run: ./scripts/android-build.sh debug

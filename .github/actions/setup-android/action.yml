@@ -1,5 +1,5 @@
 name: Set up the Android build
-description: JDK 17, the pinned NDK, Rust with the Android targets, cargo-ndk, and the Gradle cache
+description: JDK 21, the pinned NDK, Rust with the Android targets, cargo-ndk, and the Gradle cache
 
 inputs:
   rust-version:
@@ -9,14 +9,14 @@ inputs:
 runs:
   using: composite
   steps:
-    # The runner image ships the SDK and JDK 17; only the NDK version is pinned here.
+    # The runner image ships the SDK and JDK 21; only the NDK version is pinned here.
     - name: Install Android NDK
       shell: bash
       env:
         NDK_VERSION: 28.2.13676358
       run: |
         set -euo pipefail
-        echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+        echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
         sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         yes | "$sdkmanager" --licenses > /dev/null || true
         "$sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-36"
