@@ -9,5 +9,10 @@ media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", versi
 # cargo keeps the bundled Maven repo at the version matching the Rust crate.
 rustls-platform-verifier = { group = "rustls", name = "rustls-platform-verifier", version = "latest.release" }
 
+# Unit tests on the JVM; Robolectric supplies the Android classes they touch.
+androidx-test-core = { group = "androidx.test", name = "core", version = "1.7.0" }
+junit = { group = "junit", name = "junit", version = "4.13.2" }
+robolectric = { group = "org.robolectric", name = "robolectric", version = "4.18.1" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

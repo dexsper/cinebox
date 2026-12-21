@@ -65,10 +65,23 @@ android {
             }
         }
     }
+
+    testOptions {
+        // Robolectric reads targetSdk from the merged manifest; without it, it runs an old API level.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // The JNI contract both sides are tested against (crates/cinebox-android/src/contract.rs).
+            it.systemProperty("cinebox.jniContract", rootDir.resolve("jni-contract.json").path)
+        }
+    }
 }
 
 dependencies {
     implementation(libs.androidx.annotation)
     implementation(libs.media3.exoplayer)
     implementation(libs.rustls.platform.verifier)
+
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }
