@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-21
+
+### Changed
+
+- The Android APK is much smaller: the fonts are no longer packed once for every processor type.
+- When a trailer does not open, the error says what to try: the proxy, the DNS bypass, another trailer or an update of Cinebox.
+
+### Fixed
+
+- Trailers open reliably again and no longer stop after the first minute.
+- Trailer rows show the video's own wide cover instead of a stretched poster.
+- On Android a second tap in a text field no longer hides the keyboard, and the keyboard's Select all, Cut, Copy and Paste work in the field ([#16](https://github.com/dexsper/cinebox/issues/16)).
+
 ## [0.12.0] - 2026-12-20
 
 ### Added
@@ -253,7 +266,8 @@ First public release
 - Settings checks for the TMDB key, the parser, and TorrServer, plus a speed test and cache clear.
 - Portable data: `settings.json` and `cinebox.sqlite` sit next to the executable.
 
-[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/dexsper/cinebox/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/dexsper/cinebox/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/dexsper/cinebox/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/dexsper/cinebox/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/dexsper/cinebox/compare/v0.9.0...v0.10.0

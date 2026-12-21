@@ -103,6 +103,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.12.1" date="2026-12-21">
+      <url type="details">https://github.com/dexsper/cinebox/releases/tag/v0.12.1</url>
+      <description>
+        <p>Trailers open reliably again, and on Android the keyboard no longer closes on a second tap.</p>
+      </description>
+    </release>
     <release version="0.12.0" date="2026-12-20">
       <url type="details">https://github.com/dexsper/cinebox/releases/tag/v0.12.0</url>
       <description>
