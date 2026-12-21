@@ -137,9 +137,11 @@ impl TrailersModal {
         let (pick, error_choice, should_close) = {
             let mut pick = None;
             let mut error_choice = None;
+
             let items = &self.items;
             let picked = self.picked;
-            let card = self.card.as_ref();
+            let backdrop_path = self.backdrop_path.as_deref();
+
             let phase = self.phase;
             let error = self.error.as_ref();
 
@@ -153,11 +155,8 @@ impl TrailersModal {
 
                     match phase {
                         TrailersPhase::List => {
-                            if let Some(card) = card {
-                                let poster_path = card.poster_path.as_deref();
-                                let list = TrailerList { poster_path, items, picked, compact };
-                                pick = trailer_list(ui, &list, svc, theme);
-                            }
+                            let list = TrailerList { backdrop_path, items, picked, compact };
+                            pick = trailer_list(ui, &list, svc, theme);
                         }
                         TrailersPhase::Resolving => widgets::page_spinner(ui, theme),
                         TrailersPhase::Failed => {
@@ -245,22 +244,30 @@ impl TrailersModal {
 }
 
 struct TrailerList<'a> {
-    poster_path: Option<&'a str>,
+    backdrop_path: Option<&'a str>,
     items: &'a [Trailer],
     /// The trailer picked before, which gets the focus back.
     picked: Option<usize>,
     compact: Option<Compact>,
 }
 
+fn cover_size(theme: &Theme, compact: Option<Compact>) -> Vec2 {
+    let width = dialog::still_size(theme, compact).x;
+
+    Vec2::new(width, width / COVER_ASPECT)
+}
+
 /// The index of the trailer picked this frame.
 fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme: &Theme) -> Option<usize> {
-    let &TrailerList { poster_path, items, picked, compact } = list;
+    let &TrailerList { backdrop_path, items, picked, compact } = list;
 
     if items.is_empty() {
         widgets::empty_page(ui, theme, t!("common.failed").as_ref(), None);
         return None;
     }
 
+    let cover = cover_size(theme, compact);
+    let backdrop_url = cinebox_core::tmdb_image_url(backdrop_path, "w300");
     let mut pick = None;
 
     scroll::vertical(ui, "media-trailers-list", |ui| {
@@ -268,8 +275,12 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
 
         for (index, trailer) in items.iter().enumerate() {
             let row_id = ui.id().with(("media-trailer", index));
-            let look = media_row::Look { id: row_id, still: dialog::still_size(theme, compact), is_selected: false };
-            let still = || svc.images.poster_path(poster_path, svc.settings.tmdb.poster_size);
+            let look = media_row::Look { id: row_id, still: cover, is_selected: false };
+            let still = || {
+                let backdrop = || svc.images.slot(backdrop_url.as_deref());
+
+                svc.images.slot(Some(trailer.thumbnail_url().as_str())).or_else(backdrop)
+            };
 
             let response = media_row::show(ui, theme, look, still, |ui| {
                 ui.label(text::plain(&trailer.name, theme.text_section, theme.title));
@@ -308,6 +319,7 @@ fn modal_size(ctx: &egui::Context, compact: Option<Compact>, margin: Margin) -> 
 
 /// Around the full-screen list on a phone.
 const COMPACT_PAD: i8 = 16;
+const COVER_ASPECT: f32 = 16.0 / 9.0;
 
 #[cfg(test)]
 mod tests {

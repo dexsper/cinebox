@@ -24,6 +24,12 @@ impl Trailer {
     pub fn watch_url(&self) -> String {
         format!("https://www.youtube.com/watch?v={}", self.youtube_key)
     }
+
+    /// 16:9 cover; `hqdefault` pads it to 4:3 with black bars.
+    #[must_use]
+    pub fn thumbnail_url(&self) -> String {
+        format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", self.youtube_key)
+    }
 }
 
 /// Cast or crew member shown on a media card.
