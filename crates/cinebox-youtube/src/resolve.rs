@@ -324,16 +324,38 @@ async fn probe_until_served(net: &NetConfig, client: &Client, url: &str) -> Resu
     }
 }
 
-/// One byte of the media: googlevideo answers an unsolved `n` or a refused client with 403 at once.
+/// The player's own first read, `bytes=0-`, then the file's last byte: googlevideo has served one byte of a url and
+/// refused the open range, or served the first minute and refused the rest, and which clients it caps keeps changing.
 async fn probe(net: &NetConfig, client: &Client, url: &str) -> Result<(), Error> {
-    let response = send(net, client, |http| http.get(url).timeout(PROBE_TIMEOUT).header("Range", "bytes=0-0")).await?;
+    let size = probe_range(net, client, url, "bytes=0-").await?;
+    let Some(last) = size.and_then(|size| size.checked_sub(1)).filter(|last| *last > 0) else { return Ok(()) };
+
+    probe_range(net, client, url, &format!("bytes={last}-{last}")).await?;
+
+    Ok(())
+}
+
+/// The whole file's size when googlevideo serves `range`, if its headers tell it; the body is left unread.
+async fn probe_range(net: &NetConfig, client: &Client, url: &str, range: &str) -> Result<Option<u64>, Error> {
+    let response = send(net, client, |http| http.get(url).timeout(PROBE_TIMEOUT).header("Range", range)).await?;
     let status = response.status();
 
-    if status.is_success() {
-        return Ok(());
+    if !status.is_success() {
+        return Err(Error::Rejected(status.as_u16()));
     }
 
-    Err(Error::Rejected(status.as_u16()))
+    Ok(file_size(&response))
+}
+
+/// The total after `/` in `Content-Range`, or the length of a whole-file answer.
+fn file_size(response: &reqwest::Response) -> Option<u64> {
+    let header = |name| response.headers().get(name)?.to_str().ok();
+
+    if let Some(range) = header(reqwest::header::CONTENT_RANGE) {
+        return range.rsplit_once('/')?.1.parse().ok();
+    }
+
+    header(reqwest::header::CONTENT_LENGTH)?.parse().ok()
 }
 
 fn visitor_data(html: &str) -> Option<&str> {
@@ -569,7 +591,7 @@ startPlayer();
     async fn mock_media<'s>(server: &'s MockServer, path: &str, status: u16) -> httpmock::Mock<'s> {
         server
             .mock_async(|when, then| {
-                when.method(GET).path(path).header("Range", "bytes=0-0");
+                when.method(GET).path(path).header("Range", "bytes=0-");
                 then.status(status).body("x");
             })
             .await
@@ -765,6 +787,36 @@ startPlayer();
         assert_eq!(play.video_url, server.url("/samsung/video?n=cba"));
         assert_eq!(play.http_header_fields, vec![format!("User-Agent: {}", TV_SAMSUNG.user_agent)]);
         assert_eq!(resumed[0].calls_async().await, 1);
+    }
+
+    /// googlevideo serving the start of a url but not its end, as it did for `TVHTML5_SIMPLY` past the first minute.
+    #[tokio::test]
+    async fn refused_tail_falls_back_to_the_next_client() {
+        let server = MockServer::start_async().await;
+        mock_watch(&server).await;
+        mock_refused_visionos(&server).await;
+        mock_tv_player(&server).await;
+        mock_tv_client(&server, &TV_SIMPLY, tv_json(&server, "simply")).await;
+        let tail = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/simply/video").header("Range", "bytes=9-9");
+                then.status(403);
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/simply/video").header("Range", "bytes=0-");
+                then.status(206).header("Content-Range", "bytes 0-9/10").body("0123456789");
+            })
+            .await;
+        mock_tv_media(&server, "simply", 206).await;
+        mock_tv_client(&server, &TV_SAMSUNG, tv_json(&server, "samsung")).await;
+        mock_tv_media(&server, "samsung", 206).await;
+
+        let play = resolve(&server, None).await;
+
+        assert_eq!(play.video_url, server.url("/samsung/video?n=cba"));
+        assert!(tail.calls_async().await >= 1);
     }
 
     #[tokio::test]
