@@ -84,7 +84,7 @@ flowchart LR
 3. **Stream.** The magnet goes to TorrServer. You can wait for preload, then the stream opens in the player. No browser in this path.
 4. **Watch history.** Progress is written to local SQLite as you watch, keyed by title or episode, not by torrent. With "Remember position on the server" on, the same time goes to TorrServer, and on open the local position wins. With "Continue on other devices" on, torrents on the server join Recently watched, matched to TMDB by the card in the torrent or by name, and a position another device moved wins. Cards are written in the format LAMPA reads, so each app sees the other's torrents.
 5. **Player settings.** Open the same torrent again and the last audio track, subtitles, speed, and video scale come back. Subtitle size and delay last for the current playback only. Volume is app-wide.
-6. **Trailers.** TMDB gives a video id. Cinebox talks to YouTube InnerTube, deciphers the player JS signature, and feeds the media URLs into the same player.
+6. **Trailers.** TMDB gives a video id. Cinebox asks YouTube InnerTube for the media URLs and feeds them into the same player.
 7. **Network.** TMDB and the parser can use the system proxy. If that path fails and DNS bypass is on, the host is resolved over DoH and the request goes out direct. TorrServer is never proxied.
 
 ## Install
@@ -206,7 +206,7 @@ The repo is split into crates. The window and screens live in `cinebox`, the res
 | `cinebox-indexer` | Jackett and Prowlarr, release-name parse, voices, filters |
 | `cinebox-torrserver` | TorrServer client, file/episode parse |
 | `cinebox-player` | libmpv over OpenGL; ExoPlayer on Android |
-| `cinebox-youtube` | YouTube InnerTube and signature decipher for the player |
+| `cinebox-youtube` | YouTube InnerTube media URLs for the player |
 | `cinebox-skip` | Skip-segment data (TheIntroDB; extensible for other sources) |
 | `cinebox-typograf` | Title typography (ru / en-US) |
 | `cinebox-android` | Android entry point; the Java side is in `android/` |

@@ -4,13 +4,19 @@ use serde::Deserialize;
 
 use crate::error::Error;
 
+const MILLIS_PER_SECOND: f64 = 1_000.0;
+const PLAYABLE_STATUS: &str = "OK";
+const OTF_STREAM_TYPE: &str = "FORMAT_STREAM_TYPE_OTF";
+const AUDIO_CODECS: [&str; 3] = ["mp4a", "opus", "vorbis"];
+
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct PlayerResponse {
-    #[serde(default, rename = "playabilityStatus")]
+    #[serde(default)]
     playability_status: Option<Playability>,
-    #[serde(default, rename = "streamingData")]
+    #[serde(default)]
     streaming_data: Option<StreamingData>,
-    #[serde(default, rename = "videoDetails")]
+    #[serde(default)]
     video_details: Option<VideoDetails>,
 }
 
@@ -21,125 +27,133 @@ struct Playability {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct StreamingData {
     #[serde(default)]
     formats: Option<Vec<RawFormat>>,
-    #[serde(default, rename = "adaptiveFormats")]
+    #[serde(default)]
     adaptive_formats: Option<Vec<RawFormat>>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct VideoDetails {
     #[serde(default)]
     title: Option<String>,
-    #[serde(default, rename = "lengthSeconds")]
+    #[serde(default)]
     length_seconds: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct RawFormat {
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawFormat {
     #[serde(default)]
     url: Option<String>,
-    #[serde(default, rename = "signatureCipher")]
+    #[serde(default)]
     signature_cipher: Option<String>,
     #[serde(default)]
-    cipher: Option<String>,
-    #[serde(default, rename = "mimeType")]
     mime_type: Option<String>,
     #[serde(default)]
     bitrate: Option<u64>,
-    #[serde(default, rename = "averageBitrate")]
+    #[serde(default)]
     average_bitrate: Option<u64>,
     #[serde(default)]
     height: Option<u32>,
-    #[serde(default, rename = "targetDurationSec")]
+    #[serde(default)]
     target_duration_sec: Option<u32>,
     #[serde(default, rename = "type")]
-    format_type: Option<String>,
-    #[serde(default, rename = "audioQuality")]
+    stream_type: Option<String>,
+    #[serde(default)]
     audio_quality: Option<String>,
-    #[serde(default, rename = "drmFamilies")]
+    #[serde(default)]
     drm_families: Option<serde_json::Value>,
-    #[serde(default, rename = "approxDurationMs")]
+    #[serde(default)]
     approx_duration_ms: Option<serde_json::Value>,
 }
 
-pub(crate) struct Stream {
-    pub url: String,
+/// Where a format is served: a ready url, or a `signatureCipher` query whose `s` the player must sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MediaUrl<'a> {
+    Plain(&'a str),
+    Ciphered(&'a str),
+}
+
+#[derive(Debug)]
+pub(crate) struct Stream<'a> {
+    pub url: MediaUrl<'a>,
     pub height: u32,
     pub bitrate: u64,
     pub has_video: bool,
     pub has_audio: bool,
 }
 
+/// A muxed format (`audio` is `None`) or an adaptive video with its audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Choice<'a> {
+    pub video: MediaUrl<'a>,
+    pub audio: Option<MediaUrl<'a>>,
+}
+
+#[derive(Debug)]
 pub(crate) struct PlayerMeta {
     pub title: Option<String>,
+
+    /// Seconds.
     pub duration: Option<f64>,
 }
 
 impl PlayerResponse {
+    /// `Error::Unplayable` when YouTube gave a playability status other than `OK`.
     pub(crate) fn ensure_playable(&self) -> Result<(), Error> {
-        let Some(status) = self.playability_status.as_ref().and_then(|p| p.status.as_deref()) else {
-            return Ok(());
-        };
+        let status = self.playability_status.as_ref().and_then(|playability| playability.status.as_deref());
 
-        if status == "OK" {
-            return Ok(());
+        match status {
+            None | Some(PLAYABLE_STATUS) => Ok(()),
+            Some(_) => Err(Error::Unplayable),
         }
-
-        Err(Error::Unplayable)
     }
 
+    #[must_use]
     pub(crate) fn meta(&self) -> PlayerMeta {
         let details = self.video_details.as_ref();
-        let title = details.and_then(|d| d.title.clone());
-        let duration = details.and_then(|d| json_f64(d.length_seconds.as_ref()));
+        let title = details.and_then(|details| details.title.clone());
+        let length = details.and_then(|details| json_f64(details.length_seconds.as_ref()));
+        let duration = length.or_else(|| self.raw_formats().find_map(RawFormat::duration_seconds));
 
         PlayerMeta { title, duration }
     }
 
-    pub(crate) fn raw_formats(&self) -> Vec<&RawFormat> {
-        let mut out = Vec::new();
+    /// Formats with a url or a `signatureCipher`; live and DRM formats are left out.
+    #[must_use]
+    pub(crate) fn streams(&self) -> Vec<Stream<'_>> {
+        self.raw_formats().filter_map(RawFormat::to_stream).collect()
+    }
 
-        if let Some(data) = &self.streaming_data {
-            if let Some(formats) = &data.formats {
-                out.extend(formats.iter());
-            }
+    fn raw_formats(&self) -> impl Iterator<Item = &RawFormat> {
+        let data = self.streaming_data.as_ref();
+        let muxed = data.and_then(|data| data.formats.as_deref()).unwrap_or_default();
+        let adaptive = data.and_then(|data| data.adaptive_formats.as_deref()).unwrap_or_default();
 
-            if let Some(formats) = &data.adaptive_formats {
-                out.extend(formats.iter());
-            }
-        }
-
-        out
+        muxed.iter().chain(adaptive)
     }
 }
 
 impl RawFormat {
-    pub(crate) fn skip(&self) -> bool {
-        if self.target_duration_sec.is_some() {
-            return true;
-        }
+    fn is_skipped(&self) -> bool {
+        let is_live = self.target_duration_sec.is_some();
+        let is_otf = self.stream_type.as_deref() == Some(OTF_STREAM_TYPE);
+        let has_drm = self.drm_families.is_some();
 
-        if self.format_type.as_deref() == Some("FORMAT_STREAM_TYPE_OTF") {
-            return true;
-        }
-
-        self.drm_families.is_some()
+        is_live || is_otf || has_drm
     }
 
-    pub(crate) fn cipher_or_url(&self) -> Result<CipherParts, Error> {
-        if let Some(url) = self.url.clone() {
-            return Ok(CipherParts { url, sig: None, sp: None });
+    fn to_stream(&self) -> Option<Stream<'_>> {
+        if self.is_skipped() {
+            return None;
         }
 
-        let raw = self.signature_cipher.as_deref().or(self.cipher.as_deref()).ok_or(Error::BadCipher)?;
-
-        parse_cipher(raw)
-    }
-
-    pub(crate) fn to_stream(&self, url: String) -> Option<Stream> {
-        let mime = self.mime_type.as_deref().unwrap_or("");
+        let url = self.media_url()?;
+        let mime = self.mime_type.as_deref().unwrap_or_default();
         let has_video = mime.starts_with("video/");
         let has_audio = mime.starts_with("audio/") || self.audio_quality.is_some() || codecs_have_audio(mime);
 
@@ -147,191 +161,139 @@ impl RawFormat {
             return None;
         }
 
-        let bitrate = self.average_bitrate.or(self.bitrate).unwrap_or(0);
-        let height = self.height.unwrap_or(0);
+        let bitrate = self.average_bitrate.or(self.bitrate).unwrap_or_default();
+        let height = self.height.unwrap_or_default();
 
         Some(Stream { url, height, bitrate, has_video, has_audio })
     }
 
-    pub(crate) fn duration_secs(&self) -> Option<f64> {
-        json_f64(self.approx_duration_ms.as_ref()).map(|ms| ms / 1000.0)
-    }
-}
-
-pub(crate) struct CipherParts {
-    pub url: String,
-    pub sig: Option<String>,
-    pub sp: Option<String>,
-}
-
-pub(crate) fn pick(streams: &[Stream]) -> Result<(String, Option<String>), Error> {
-    let mut best_muxed: Option<&Stream> = None;
-
-    for stream in streams {
-        if !(stream.has_video && stream.has_audio) {
-            continue;
+    fn media_url(&self) -> Option<MediaUrl<'_>> {
+        if let Some(url) = self.url.as_deref() {
+            return Some(MediaUrl::Plain(url));
         }
 
-        if muxed_better(best_muxed, stream) {
-            best_muxed = Some(stream);
+        self.signature_cipher.as_deref().map(MediaUrl::Ciphered)
+    }
+
+    fn duration_seconds(&self) -> Option<f64> {
+        json_f64(self.approx_duration_ms.as_ref()).map(|millis| millis / MILLIS_PER_SECOND)
+    }
+}
+
+/// The best adaptive video with the best audio, or a muxed format when it is at least as tall.
+pub(crate) fn pick<'a>(streams: &[Stream<'a>]) -> Result<Choice<'a>, Error> {
+    let best_muxed = best_by(streams, |stream| stream.has_video && stream.has_audio, by_height_then_bitrate);
+    let best_video = best_by(streams, |stream| stream.has_video && !stream.has_audio, by_height_then_bitrate);
+    let best_audio = best_by(streams, |stream| stream.has_audio && !stream.has_video, |stream| stream.bitrate);
+
+    let adaptive = best_video.zip(best_audio);
+    let tall_muxed = best_muxed.filter(|muxed| adaptive.is_none_or(|(video, _)| muxed.height >= video.height));
+
+    if let Some(muxed) = tall_muxed {
+        return Ok(Choice { video: muxed.url, audio: None });
+    }
+
+    let (video, audio) = adaptive.ok_or(Error::NoFormats)?;
+
+    Ok(Choice { video: video.url, audio: Some(audio.url) })
+}
+
+/// The first stream with the highest `rank` among those `is_wanted` keeps.
+fn best_by<'s, 'a, K: Ord>(
+    streams: &'s [Stream<'a>],
+    is_wanted: impl Fn(&Stream<'a>) -> bool,
+    rank: impl Fn(&Stream<'a>) -> K,
+) -> Option<&'s Stream<'a>> {
+    let mut best: Option<&Stream<'a>> = None;
+
+    for stream in streams.iter().filter(|stream| is_wanted(stream)) {
+        if best.is_none_or(|best| rank(stream) > rank(best)) {
+            best = Some(stream);
         }
     }
 
-    if let Some(stream) = best_muxed {
-        return Ok((stream.url.clone(), None));
-    }
-
-    let mut best_video: Option<&Stream> = None;
-    let mut best_audio: Option<&Stream> = None;
-
-    for stream in streams {
-        if stream.has_video && !stream.has_audio && video_better(best_video, stream) {
-            best_video = Some(stream);
-        }
-
-        if stream.has_audio && !stream.has_video && audio_better(best_audio, stream) {
-            best_audio = Some(stream);
-        }
-    }
-
-    let Some(video) = best_video else {
-        return Err(Error::NoFormats);
-    };
-
-    let Some(audio) = best_audio else {
-        return Err(Error::NoFormats);
-    };
-
-    Ok((video.url.clone(), Some(audio.url.clone())))
+    best
 }
 
-fn muxed_better(best: Option<&Stream>, cand: &Stream) -> bool {
-    let Some(best) = best else {
-        return true;
-    };
-
-    if cand.height != best.height {
-        return cand.height > best.height;
-    }
-
-    cand.bitrate > best.bitrate
-}
-
-fn video_better(best: Option<&Stream>, cand: &Stream) -> bool {
-    muxed_better(best, cand)
-}
-
-fn audio_better(best: Option<&Stream>, cand: &Stream) -> bool {
-    let Some(best) = best else {
-        return true;
-    };
-
-    cand.bitrate > best.bitrate
+fn by_height_then_bitrate(stream: &Stream<'_>) -> (u32, u64) {
+    (stream.height, stream.bitrate)
 }
 
 fn codecs_have_audio(mime: &str) -> bool {
-    let Some((_, codecs)) = mime.split_once("codecs=") else {
-        return false;
-    };
+    let Some((_, codecs)) = mime.split_once("codecs=") else { return false };
 
-    let codecs = codecs.trim_matches('"');
-    let has_mp4a = codecs.contains("mp4a");
-    let has_opus = codecs.contains("opus");
-    let has_vorbis = codecs.contains("vorbis");
-
-    has_mp4a || has_opus || has_vorbis
+    AUDIO_CODECS.iter().any(|codec| codecs.contains(codec))
 }
 
-fn parse_cipher(raw: &str) -> Result<CipherParts, Error> {
-    let mut url = None;
-    let mut sig = None;
-    let mut sp = None;
-
-    for pair in raw.split('&') {
-        let Some((k, v)) = pair.split_once('=') else {
-            continue;
-        };
-
-        let key = percent_decode(k);
-        let val = percent_decode(v);
-
-        if key == "url" {
-            url = Some(val);
-            continue;
-        }
-
-        if key == "s" {
-            sig = Some(val);
-            continue;
-        }
-
-        if key == "sp" {
-            sp = Some(val);
-        }
-    }
-
-    let Some(url) = url else {
-        return Err(Error::BadCipher);
-    };
-
-    if sig.is_none() {
-        return Err(Error::BadCipher);
-    }
-
-    Ok(CipherParts { url, sig, sp })
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-
-    while i < bytes.len() {
-        let is_pct = bytes[i] == b'%' && bytes.get(i + 2).is_some();
-
-        if is_pct {
-            let hi = hex_nibble(bytes[i + 1]);
-            let lo = hex_nibble(bytes[i + 2]);
-
-            if let (Some(hi), Some(lo)) = (hi, lo) {
-                out.push((hi << 4) | lo);
-                i += 3;
-                continue;
-            }
-        }
-
-        if bytes[i] == b'+' {
-            out.push(b' ');
-            i += 1;
-            continue;
-        }
-
-        out.push(bytes[i]);
-        i += 1;
-    }
-
-    match String::from_utf8(out) {
-        Ok(text) => text,
-        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
-    }
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn json_f64(v: Option<&serde_json::Value>) -> Option<f64> {
-    match v? {
-        serde_json::Value::Number(n) => n.as_f64(),
-        serde_json::Value::String(s) => s.parse().ok(),
+/// A JSON number, or a string holding one, as InnerTube writes lengths.
+fn json_f64(value: Option<&serde_json::Value>) -> Option<f64> {
+    match value? {
+        serde_json::Value::Number(number) => number.as_f64(),
+        serde_json::Value::String(text) => text.parse().ok(),
         serde_json::Value::Null
         | serde_json::Value::Bool(_)
         | serde_json::Value::Array(_)
         | serde_json::Value::Object(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream(url: &str, height: u32, bitrate: u64, has_video: bool, has_audio: bool) -> Stream<'_> {
+        Stream { url: MediaUrl::Plain(url), height, bitrate, has_video, has_audio }
+    }
+
+    #[test]
+    fn prefers_taller_adaptive_video_over_muxed() {
+        let streams = [
+            stream("muxed", 360, 500, true, true),
+            stream("v720", 720, 1_000, true, false),
+            stream("v1080", 1_080, 2_000, true, false),
+            stream("a128", 0, 128, false, true),
+            stream("a64", 0, 64, false, true),
+        ];
+
+        let choice = pick(&streams).unwrap();
+
+        assert_eq!(choice, Choice { video: MediaUrl::Plain("v1080"), audio: Some(MediaUrl::Plain("a128")) });
+    }
+
+    #[test]
+    fn keeps_muxed_when_as_tall() {
+        let streams = [
+            stream("muxed", 720, 500, true, true),
+            stream("v720", 720, 1_000, true, false),
+            stream("a", 0, 1, false, true),
+        ];
+
+        let choice = pick(&streams).unwrap();
+
+        assert_eq!(choice, Choice { video: MediaUrl::Plain("muxed"), audio: None });
+    }
+
+    #[test]
+    fn equal_rank_keeps_the_first() {
+        let streams = [stream("first", 720, 1_000, true, true), stream("second", 720, 1_000, true, true)];
+
+        let choice = pick(&streams).unwrap();
+
+        assert_eq!(choice.video, MediaUrl::Plain("first"));
+    }
+
+    #[test]
+    fn nothing_to_pick() {
+        assert!(matches!(pick(&[]), Err(Error::NoFormats)));
+    }
+
+    #[test]
+    fn length_reads_numbers_and_strings() {
+        let number = serde_json::json!(12.5);
+        let text = serde_json::json!("120");
+
+        assert_eq!(json_f64(Some(&number)), Some(12.5));
+        assert_eq!(json_f64(Some(&text)), Some(120.0));
+        assert_eq!(json_f64(Some(&serde_json::Value::Null)), None);
     }
 }

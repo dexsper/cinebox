@@ -214,7 +214,7 @@ cargo install cargo-ndk --locked
 | `cinebox-indexer`    | Jackett и Prowlarr, разбор названий раздач, озвучки, фильтры |
 | `cinebox-torrserver` | Клиент TorrServer, разбор файлов/серий          |
 | `cinebox-player`     | libmpv через OpenGL; ExoPlayer на Android       |
-| `cinebox-youtube`    | YouTube InnerTube и расшифровка подписи для плеера |
+| `cinebox-youtube`    | Ссылки YouTube InnerTube для плеера             |
 | `cinebox-skip`       | Данные о сегментах для пропуска (TheIntroDB; расширяемо) |
 | `cinebox-typograf`   | Типографика заголовков (ru / en-US)             |
 | `cinebox-android`    | Точка входа Android; Java-часть лежит в `android/` |

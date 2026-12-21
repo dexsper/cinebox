@@ -117,15 +117,14 @@ fn youtube(error: &cinebox_youtube::Error) -> UserError {
     use cinebox_youtube::Error;
 
     match error {
-        Error::Request(_) | Error::Http(_) => brief("youtube_offline"),
+        Error::Request(_) => advised("youtube_offline").fix(SettingsPage::General),
+        Error::Http(code) => http_status("YouTube", *code),
         Error::Unplayable | Error::NoFormats => brief("youtube_unplayable"),
-        Error::InvalidUrl
-        | Error::Json(_)
-        | Error::BadCipher
-        | Error::NoPlayer
-        | Error::BadSig
-        | Error::BadNsig
-        | Error::Js(_) => brief("youtube_failed"),
+        Error::Rejected(_) => advised("youtube_refused"),
+        Error::Json(_) | Error::NoPlayer | Error::BadCipher | Error::Js(_) => {
+            unexpected("YouTube").hint(t!("error.youtube_changed_hint"))
+        }
+        Error::InvalidUrl => brief("youtube_failed"),
     }
 }
 

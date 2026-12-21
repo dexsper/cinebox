@@ -7,21 +7,28 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "YouTube InnerTube player + JS signature decipher for libmpv"
+description = "YouTube InnerTube media URLs for libmpv"
 
 [dependencies]
 cinebox-net.workspace = true
-chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
-regex.workspace = true
+futures-util.workspace = true
+oxc_allocator = "0.146.0"
+oxc_ast = "0.146.0"
+oxc_ast_visit = "0.146.0"
+oxc_parser = "0.146.0"
+oxc_span = "0.146.0"
 reqwest.workspace = true
+rquickjs = "0.15.0"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
 tracing.workspace = true
+url = { version = "2.5.9", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 httpmock.workspace = true
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true

@@ -1,11 +1,14 @@
 //! Trailer picker modal on the media card.
 
+use std::sync::Arc;
+
 use cinebox_core::Trailer;
 use egui::{Id, Margin, Modal, Vec2};
 use egui_async::Bind;
 use rust_i18n::t;
 use tracing::warn;
 
+use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{self, Compact};
 use crate::screens::play::{PlayRequest, PlaySource, WatchCard};
@@ -77,11 +80,6 @@ impl TrailersModal {
         self.resolve.clear();
     }
 
-    #[must_use]
-    pub(super) fn is_open(&self) -> bool {
-        self.open
-    }
-
     pub(super) fn close(&mut self) -> bool {
         if !self.open {
             return false;
@@ -122,9 +120,10 @@ impl TrailersModal {
         }
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, svc: &Services, theme: &Theme) {
+    /// Draws the modal; `Some` when the viewer chose "Open settings" on a failure, which also closes it.
+    pub(super) fn show(&mut self, ctx: &egui::Context, svc: &Services, theme: &Theme) -> Option<NavAction> {
         if !self.open {
-            return;
+            return None;
         }
 
         if self.phase == TrailersPhase::Resolving {
@@ -135,9 +134,9 @@ impl TrailersModal {
         let frame_margin = modal_margin(ctx, compact);
         let size = modal_size(ctx, compact, frame_margin);
         let radius = if compact.is_some() { 0.0 } else { theme.radius_dialog };
-        let (pick, retry, should_close) = {
+        let (pick, error_choice, should_close) = {
             let mut pick = None;
-            let mut retry = false;
+            let mut error_choice = None;
             let items = &self.items;
             let picked = self.picked;
             let card = self.card.as_ref();
@@ -164,38 +163,39 @@ impl TrailersModal {
                         TrailersPhase::Failed => {
                             let fallback = UserError::new(t!("common.failed"));
                             let error = error.unwrap_or(&fallback);
-                            let choice = error_page(ui, theme, error);
-                            retry = choice == Some(ErrorChoice::Retry);
+                            error_choice = error_page(ui, theme, error);
                         }
                     }
                 });
 
             // Not `should_close`: Escape is the app's Back, which closes this itself.
-            (pick, retry, modal.backdrop_response.clicked())
+            (pick, error_choice, modal.backdrop_response.clicked())
         };
 
         if should_close {
             self.close();
-            return;
+            return None;
         }
 
-        if retry {
+        if error_choice == Some(ErrorChoice::Retry) {
             self.retry_resolve(svc);
-            return;
+            return None;
         }
 
-        let Some(index) = pick else {
-            return;
-        };
+        if let Some(action) = error_choice.and_then(ErrorChoice::nav) {
+            self.close();
+            return Some(action);
+        }
 
-        let Some(trailer) = self.items.get(index) else {
-            return;
-        };
-
+        let index = pick?;
+        let trailer = self.items.get(index)?;
         let key = trailer.youtube_key.clone();
         let title = trailer.name.clone();
+
         self.picked = Some(index);
         self.start_resolve(svc, key, title);
+
+        None
     }
 
     fn retry_resolve(&mut self, svc: &Services) {
@@ -216,7 +216,7 @@ impl TrailersModal {
         let net = jobs::net_config(&svc.settings);
         self.resolve.abort();
         self.resolve.clear();
-        self.resolve.request(jobs::resolve_youtube(key, net));
+        self.resolve.request(jobs::resolve_youtube(Arc::clone(&svc.youtube), key, net));
     }
 
     fn finish_play(&mut self, play: cinebox_youtube::Playback) {
@@ -330,6 +330,6 @@ mod tests {
             Vec::new(),
         );
 
-        assert!(!modal.is_open());
+        assert!(!modal.open);
     }
 }

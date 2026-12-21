@@ -6,6 +6,7 @@ pub(crate) mod jobs;
 pub(crate) mod library;
 pub(crate) mod settings_input;
 pub(crate) mod toasts;
+pub(crate) mod youtube;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -35,6 +36,8 @@ pub(crate) struct Services {
     pub toasts: Toasts,
     pub player: Option<Arc<dyn Player>>,
     pub library: Library,
+    /// One for the app, so that the TV player it loads serves every trailer.
+    pub youtube: Arc<cinebox_youtube::Resolver>,
     watched: HashSet<(MediaKind, TmdbId)>,
     home_needs_refresh: bool,
     keyless_refusal: jobs::KeylessRefusal,
@@ -67,6 +70,7 @@ impl Services {
             toasts: Toasts::default(),
             player,
             library,
+            youtube: youtube::resolver(),
             watched,
             home_needs_refresh: false,
             keyless_refusal: jobs::KeylessRefusal::default(),
@@ -93,6 +97,7 @@ impl Services {
             toasts: Toasts::default(),
             player: None,
             library: Library::default(),
+            youtube: Arc::new(cinebox_youtube::Resolver::new("http://127.0.0.1:9", None)),
             watched: HashSet::new(),
             home_needs_refresh: false,
             keyless_refusal: jobs::KeylessRefusal::default(),

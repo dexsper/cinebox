@@ -1,16 +1,17 @@
-//! YouTube InnerTube player plus JS signature decipher for libmpv.
+//! YouTube InnerTube media URLs for libmpv.
 
 #![forbid(unsafe_code)]
 
-mod cipher;
+mod challenge;
 mod error;
 mod formats;
 mod http;
 mod id;
-mod jsinterp;
+mod jsc;
+mod player;
 mod resolve;
 
 pub use error::Error;
 pub use id::VideoId;
-pub use jsinterp::{JsFunction, JsInterpreter, JsRegex, JsValue};
-pub use resolve::{Playback, resolve};
+pub use jsc::{CachedPlayer, JsError, PlayerCache};
+pub use resolve::{Playback, Resolver};

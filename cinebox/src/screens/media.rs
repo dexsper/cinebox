@@ -337,11 +337,10 @@ impl MediaScreen {
         self.lists_popover(ui, svc, theme, &out);
 
         self.trailers.poll();
-        if self.trailers.is_open() {
-            self.trailers.show(ui.ctx(), svc, theme);
-        }
 
-        out.action
+        let trailers_action = self.trailers.show(ui.ctx(), svc, theme);
+
+        out.action.or(trailers_action)
     }
 
     fn open_trailers_from_details(&mut self) {
