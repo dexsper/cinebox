@@ -1,10 +1,14 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.bridge;
 
-/** Calls into the Rust app (crates/cinebox-android/src/natives.rs). Safe from any thread. */
+/**
+ * Calls into the Rust app. The Rust library registers these methods as it
+ * loads (crates/cinebox-android/src/natives.rs); their names and signatures
+ * are in android/jni-contract.json. Safe from any thread.
+ */
 final class Natives {
     private Natives() {}
 
-    /** {@code command} is one of {@code MediaSessionController.COMMAND_*}. */
+    /** {@code command} is a {@code MediaCommand} code; {@code seconds} is read only for a seek. */
     static native void onMediaCommand(int command, double seconds);
 
     static native void onSpeechListening();
@@ -22,18 +26,14 @@ final class Natives {
 
     static native void onKeyboardHidden();
 
-    /** The system Back, which from Android 16 no longer arrives as a key event. */
     static native void onBack();
 
     /** The video player has something new to show. */
     static native void onPlayerChanged();
 
-    /** {@code state} is one of {@code PictureInPicture.STATE_*}. */
+    /** {@code state} is a {@code PipState} code. */
     static native void onPictureInPictureChanged(int state);
 
-    /**
-     * Physical pixels of the window covered by system bars or a display cutout, per edge, and by the
-     * on-screen keyboard at the bottom.
-     */
+    /** Physical pixels, see {@code CoveredInsets}. */
     static native void onInsetsChanged(int left, int top, int right, int bottom, int keyboard);
 }

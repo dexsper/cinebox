@@ -1,18 +1,14 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.speech;
 
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.os.Bundle;
-import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 
 import androidx.annotation.Nullable;
-
-import java.util.List;
 
 /**
  * Speech recognition inside the app, so voice search keeps the app's own look
@@ -20,23 +16,29 @@ import java.util.List;
  * calling app holds the microphone permission, which is asked for on first use.
  * UI thread only.
  */
-final class SpeechInput {
-    static final int PERMISSION_REQUEST = 1;
+public final class SpeechInput {
+    /** The request code of the microphone permission; its result goes to {@link #onPermissionResult}. */
+    public static final int PERMISSION_REQUEST = 1;
 
     private final Activity activity;
+    private final SpeechListener listener;
+    @Nullable
     private SpeechRecognizer recognizer;
     /** Language to listen in once the microphone permission is granted. */
+    @Nullable
     private String waitingLanguage;
 
-    SpeechInput(Activity activity) {
+    public SpeechInput(Activity activity, SpeechListener listener) {
         this.activity = activity;
+        this.listener = listener;
     }
 
-    static boolean isAvailable(Context context) {
+    public static boolean isAvailable(Context context) {
         return SpeechRecognizer.isRecognitionAvailable(context);
     }
 
-    void start(String language) {
+    /** {@code language} is a BCP 47 tag, such as {@code ru-RU}. */
+    public void start(String language) {
         int permission = activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO);
         if (permission == PackageManager.PERMISSION_GRANTED) {
             listen(language);
@@ -48,27 +50,27 @@ final class SpeechInput {
         activity.requestPermissions(wanted, PERMISSION_REQUEST);
     }
 
-    void onPermissionResult(boolean granted) {
+    public void onPermissionResult(boolean isGranted) {
         String language = waitingLanguage;
         waitingLanguage = null;
 
         // No language: stopped while the permission dialog was open.
-        if (!granted || language == null) {
-            Natives.onSpeechEnded();
+        if (!isGranted || language == null) {
+            listener.onEnded();
             return;
         }
 
         listen(language);
     }
 
-    void stop() {
+    public void stop() {
         waitingLanguage = null;
         if (recognizer != null) {
             recognizer.cancel();
         }
     }
 
-    void release() {
+    public void release() {
         if (recognizer == null) {
             return;
         }
@@ -80,7 +82,7 @@ final class SpeechInput {
     private void listen(String language) {
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(activity);
-            recognizer.setRecognitionListener(new Listener());
+            recognizer.setRecognitionListener(new RecognitionRelay(listener));
         }
 
         String model = RecognizerIntent.LANGUAGE_MODEL_FREE_FORM;
@@ -90,66 +92,5 @@ final class SpeechInput {
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         recognizer.startListening(intent);
-    }
-
-    @Nullable
-    private static String firstResult(Bundle results) {
-        List<String> heard = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (heard == null || heard.isEmpty()) {
-            return null;
-        }
-
-        String text = heard.get(0);
-        if (text.isEmpty()) {
-            return null;
-        }
-
-        return text;
-    }
-
-    private static final class Listener implements RecognitionListener {
-        @Override
-        public void onReadyForSpeech(Bundle params) {
-            Natives.onSpeechListening();
-        }
-
-        @Override
-        public void onPartialResults(Bundle partialResults) {
-            String heard = firstResult(partialResults);
-            if (heard != null) {
-                Natives.onSpeechPartial(heard);
-            }
-        }
-
-        @Override
-        public void onResults(Bundle results) {
-            String heard = firstResult(results);
-            if (heard == null) {
-                Natives.onSpeechEnded();
-                return;
-            }
-
-            Natives.onSpeechResult(heard);
-        }
-
-        @Override
-        public void onError(int error) {
-            Natives.onSpeechEnded();
-        }
-
-        @Override
-        public void onBeginningOfSpeech() {}
-
-        @Override
-        public void onRmsChanged(float rmsdB) {}
-
-        @Override
-        public void onBufferReceived(byte[] buffer) {}
-
-        @Override
-        public void onEndOfSpeech() {}
-
-        @Override
-        public void onEvent(int eventType, Bundle params) {}
     }
 }

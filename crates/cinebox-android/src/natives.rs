@@ -1,164 +1,139 @@
-//! `static native` methods of `io.github.dexsper.cinebox.Natives`, called on
-//! the Java UI thread. The symbol names are that class's JNI names.
+//! The `static native` methods of `io.github.dexsper.cinebox.bridge.Natives`,
+//! called on the Java UI thread. [`register`] binds them as the library loads,
+//! so they are found by this table, not by their symbol names.
 
-#![expect(unsafe_code, reason = "JNI entry points need `#[unsafe(no_mangle)]`")]
+#![expect(unsafe_code, reason = "registering native methods trusts that each function matches its signature")]
+#![expect(
+    clippy::unnecessary_wraps,
+    clippy::needless_pass_by_value,
+    reason = "native_method! fixes the parameters and the result of each function"
+)]
 
-use cinebox::platform::{DeviceEvent, EdgePixels, FieldText, MediaCommand, SpeechEvent, TextInputEvent};
-use cinebox_player::SEEK_SECS;
-use jni::errors::ThrowRuntimeExAndDefault;
+use cinebox::platform::{DeviceEvent, EdgePixels, FieldText, SpeechEvent, TextInputEvent};
 use jni::objects::{JClass, JString};
+use jni::strings::JNIStr;
 use jni::sys::{jdouble, jint};
-use jni::{Env, EnvUnowned};
+use jni::{Env, NativeMethod, jni_str, native_method};
 
+use crate::contract::codes;
 use crate::events;
 
-/// Codes of `MediaSessionController.COMMAND_*` in Java.
-fn media_command(code: jint, seconds: f64) -> Option<MediaCommand> {
-    let command = match code {
-        0 => MediaCommand::Play,
-        1 => MediaCommand::Pause,
-        2 => MediaCommand::PlayPause,
-        3 => MediaCommand::Stop,
-        4 => MediaCommand::SeekTo(seconds),
-        5 => MediaCommand::SeekBy(SEEK_SECS),
-        6 => MediaCommand::SeekBy(-SEEK_SECS),
-        7 => MediaCommand::Next,
-        8 => MediaCommand::Previous,
-        _ => return None,
-    };
+/// `Natives` in JNI form.
+pub(crate) const CLASS: &JNIStr = jni_str!("io/github/dexsper/cinebox/bridge/Natives");
 
-    Some(command)
+/// Every native method of `Natives`; `native_method!` checks each function against its signature.
+///
+/// A panic aborts the process, except in the methods that read a Java string,
+/// where it becomes a Java exception.
+pub(crate) const METHODS: &[NativeMethod<'static>] = &[
+    native_method! { static fn on_media_command(code: jint, seconds: jdouble), catch_unwind = false },
+    native_method! { static fn on_speech_listening(), catch_unwind = false },
+    native_method! { static fn on_speech_partial(text: JString) },
+    native_method! { static fn on_speech_result(text: JString) },
+    native_method! { static fn on_speech_ended(), catch_unwind = false },
+    native_method! { static fn on_text_edited(text: JString, start: jint, end: jint) },
+    native_method! { static fn on_editor_action(), catch_unwind = false },
+    native_method! { static fn on_keyboard_hidden(), catch_unwind = false },
+    native_method! { static fn on_back(), catch_unwind = false },
+    native_method! { static fn on_player_changed(), catch_unwind = false },
+    native_method! { static fn on_picture_in_picture_changed(state: jint), catch_unwind = false },
+    native_method! {
+        static fn on_insets_changed(left: jint, top: jint, right: jint, bottom: jint, keyboard: jint),
+        catch_unwind = false,
+    },
+];
+
+type Outcome = jni::errors::Result<()>;
+
+/// On the thread that loads the library, inside `JNI_OnLoad`.
+pub(crate) fn register(env: &mut Env<'_>) -> Outcome {
+    let class = env.find_class(CLASS)?;
+
+    // SAFETY: `native_method!` built every entry of `METHODS` from a function
+    // whose parameters it checked against the entry's signature.
+    unsafe { env.register_native_methods(&class, METHODS) }
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onMediaCommand(
-    _env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-    code: jint,
-    seconds: jdouble,
-) {
-    if let Some(command) = media_command(code, seconds) {
+fn on_media_command(_env: &mut Env<'_>, _class: JClass<'_>, code: jint, seconds: jdouble) -> Outcome {
+    if let Some(command) = codes::media_command(code, seconds) {
         events::push(DeviceEvent::Media(command));
     }
+
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onSpeechListening(
-    _env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-) {
-    events::push(speech(SpeechEvent::Listening));
+fn on_speech_listening(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::push(DeviceEvent::Speech(SpeechEvent::Listening));
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onSpeechPartial<'caller>(
-    mut env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    text: JString<'caller>,
-) {
-    with_text(&mut env, &text, |text| speech(SpeechEvent::Partial(text)));
+fn on_speech_partial(env: &mut Env<'_>, _class: JClass<'_>, text: JString<'_>) -> Outcome {
+    let text = text.try_to_string(env)?;
+    events::push(DeviceEvent::Speech(SpeechEvent::Partial(text)));
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onSpeechResult<'caller>(
-    mut env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    text: JString<'caller>,
-) {
-    with_text(&mut env, &text, |text| speech(SpeechEvent::Final(text)));
+fn on_speech_result(env: &mut Env<'_>, _class: JClass<'_>, text: JString<'_>) -> Outcome {
+    let text = text.try_to_string(env)?;
+    events::push(DeviceEvent::Speech(SpeechEvent::Final(text)));
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onSpeechEnded(_env: EnvUnowned<'_>, _class: JClass<'_>) {
-    events::push(speech(SpeechEvent::Ended));
+fn on_speech_ended(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::push(DeviceEvent::Speech(SpeechEvent::Ended));
+    Ok(())
 }
 
 /// `start` and `end` are in code points, which are Rust's characters.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onTextEdited<'caller>(
-    mut env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    text: JString<'caller>,
-    start: jint,
-    end: jint,
-) {
+fn on_text_edited(env: &mut Env<'_>, _class: JClass<'_>, text: JString<'_>, start: jint, end: jint) -> Outcome {
+    let text = text.try_to_string(env)?;
     let start = usize::try_from(start).unwrap_or(0);
     let end = usize::try_from(end).unwrap_or(0);
-    with_text(&mut env, &text, |text| {
-        let field = FieldText { text, selection: start..end };
-        typed(TextInputEvent::Edited(field))
-    });
+    let field = FieldText { text, selection: start..end };
+
+    events::push(DeviceEvent::Text(TextInputEvent::Edited(field)));
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onEditorAction(_env: EnvUnowned<'_>, _class: JClass<'_>) {
-    events::push(typed(TextInputEvent::Action));
+fn on_editor_action(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::push(DeviceEvent::Text(TextInputEvent::Action));
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onKeyboardHidden(
-    _env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-) {
-    events::push(typed(TextInputEvent::KeyboardHidden));
+fn on_keyboard_hidden(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::push(DeviceEvent::Text(TextInputEvent::KeyboardHidden));
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onBack(_env: EnvUnowned<'_>, _class: JClass<'_>) {
+fn on_back(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
     events::push(DeviceEvent::Back);
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onPlayerChanged(
-    _env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-) {
-    crate::player::wake();
+fn on_player_changed(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::wake_player();
+    Ok(())
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onPictureInPictureChanged(
-    _env: EnvUnowned<'_>,
-    _class: JClass<'_>,
-    state: jint,
-) {
-    events::set_picture_in_picture(u8::try_from(state).unwrap_or(0));
+fn on_picture_in_picture_changed(_env: &mut Env<'_>, _class: JClass<'_>, state: jint) -> Outcome {
+    events::set_picture_in_picture(codes::picture_in_picture(state));
+    Ok(())
 }
 
 /// In physical pixels.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_dexsper_cinebox_Natives_onInsetsChanged(
-    _env: EnvUnowned<'_>,
+#[expect(clippy::too_many_arguments, reason = "the parameters of Natives.onInsetsChanged")]
+fn on_insets_changed(
+    _env: &mut Env<'_>,
     _class: JClass<'_>,
     left: jint,
     top: jint,
     right: jint,
     bottom: jint,
     keyboard: jint,
-) {
+) -> Outcome {
     let pixels = |inset: jint| u16::try_from(inset).unwrap_or(0);
     let edges = EdgePixels { left: pixels(left), top: pixels(top), right: pixels(right), bottom: pixels(bottom) };
 
     events::set_covered(edges, pixels(keyboard));
-}
-
-fn typed(event: TextInputEvent) -> DeviceEvent {
-    DeviceEvent::Text(event)
-}
-
-fn speech(event: SpeechEvent) -> DeviceEvent {
-    DeviceEvent::Speech(event)
-}
-
-fn with_text<F>(env: &mut EnvUnowned<'_>, text: &JString<'_>, event: F)
-where
-    F: FnOnce(String) -> DeviceEvent,
-{
-    let outcome = env.with_env(|env: &mut Env<'_>| -> jni::errors::Result<()> {
-        let text = text.try_to_string(env)?;
-        events::push(event(text));
-        Ok(())
-    });
-
-    outcome.resolve::<ThrowRuntimeExAndDefault>();
+    Ok(())
 }

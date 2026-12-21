@@ -1,4 +1,4 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.player;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;

@@ -747,6 +747,7 @@ dependencies = [
  "jni",
  "paranoid-android",
  "rustls-platform-verifier",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "winit",

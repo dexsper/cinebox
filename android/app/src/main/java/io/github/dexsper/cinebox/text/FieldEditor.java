@@ -1,4 +1,4 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.text;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;

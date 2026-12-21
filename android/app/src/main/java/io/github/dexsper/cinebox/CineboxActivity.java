@@ -1,32 +1,42 @@
 package io.github.dexsper.cinebox;
 
 import android.app.NativeActivity;
-import android.app.UiModeManager;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Insets;
 import android.graphics.PixelFormat;
-import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
+
+import io.github.dexsper.cinebox.bridge.RustBridge;
+import io.github.dexsper.cinebox.contract.CalledFromRust;
+import io.github.dexsper.cinebox.media.MediaSessionController;
+import io.github.dexsper.cinebox.player.PictureInPicture;
+import io.github.dexsper.cinebox.player.VideoPlayer;
+import io.github.dexsper.cinebox.speech.SpeechInput;
+import io.github.dexsper.cinebox.system.FormFactor;
+import io.github.dexsper.cinebox.system.SystemEvents;
+import io.github.dexsper.cinebox.system.UiSound;
+import io.github.dexsper.cinebox.system.UiSounds;
+import io.github.dexsper.cinebox.text.FieldText;
+import io.github.dexsper.cinebox.text.TextAction;
+import io.github.dexsper.cinebox.text.TextInputView;
+import io.github.dexsper.cinebox.text.TextPurpose;
 
 /**
  * The app's only activity. The Rust library draws and runs the app; the
- * public methods here are what it calls for things only Java can reach, from
- * its own thread (crates/cinebox-android/src/device.rs).
+ * {@link CalledFromRust} methods here are what it calls for things only Java
+ * can reach, from its own thread (crates/cinebox-android/src/device.rs).
  */
 public final class CineboxActivity extends NativeActivity {
     // NativeActivity opens the library by path, outside the class loader, so
-    // the JVM would not find the native methods of Natives without this.
+    // without this the library's JNI_OnLoad, which registers the methods of
+    // Natives, would never run.
     static {
         System.loadLibrary("cinebox_android");
     }
@@ -40,12 +50,12 @@ public final class CineboxActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Ready before NativeActivity starts the Rust side, which may call in at once.
-        mediaSession = new MediaSessionController(this);
-        textInput = new TextInputView(this);
-        speech = new SpeechInput(this);
-
-        pip = new PictureInPicture(this, isTelevision());
-        videoPlayer = new VideoPlayer(this, pip);
+        RustBridge rust = new RustBridge();
+        mediaSession = new MediaSessionController(this, rust);
+        textInput = new TextInputView(this, rust);
+        speech = new SpeechInput(this, rust);
+        pip = new PictureInPicture(this, isTelevision(), rust);
+        videoPlayer = new VideoPlayer(this, pip, rust);
 
         super.onCreate(savedInstanceState);
         addContentView(textInput, new ViewGroup.LayoutParams(1, 1));
@@ -54,15 +64,7 @@ public final class CineboxActivity extends NativeActivity {
         // the app leaves the window clear.
         getWindow().setFormat(PixelFormat.TRANSLUCENT);
         videoPlayer.attachView();
-
-        // Before Android 11 the window is laid out clear of the bars and the cutout.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            watchInsets();
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            takeBack();
-        }
+        SystemEvents.watch(this, rust);
     }
 
     @Override
@@ -72,9 +74,9 @@ public final class CineboxActivity extends NativeActivity {
     }
 
     @Override
-    public void onPictureInPictureModeChanged(boolean inWindow, Configuration config) {
-        super.onPictureInPictureModeChanged(inWindow, config);
-        pip.onModeChanged(inWindow);
+    public void onPictureInPictureModeChanged(boolean isInWindow, Configuration config) {
+        super.onPictureInPictureModeChanged(isInWindow, config);
+        pip.onModeChanged(isInWindow);
     }
 
     /**
@@ -105,51 +107,51 @@ public final class CineboxActivity extends NativeActivity {
         speech.onPermissionResult(isGranted(results));
     }
 
+    @CalledFromRust
     public VideoPlayer videoPlayer() {
         return videoPlayer;
     }
 
-    public void keepScreenOn(boolean on) {
+    @CalledFromRust
+    public void keepScreenOn(boolean isOn) {
         int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         onUiThread(() -> {
-            if (on) {
+            if (isOn) {
                 getWindow().addFlags(flag);
-            } else {
-                getWindow().clearFlags(flag);
+                return;
             }
+
+            getWindow().clearFlags(flag);
         });
     }
 
-    /**
-     * Some TV boxes run phone Android and report a normal UI mode, but they
-     * have no touchscreen, so that counts as a TV too.
-     */
+    @CalledFromRust
     public boolean isTelevision() {
-        UiModeManager uiMode = getSystemService(UiModeManager.class);
-        if (uiMode != null && uiMode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
-            return true;
-        }
-
-        PackageManager packages = getPackageManager();
-        if (packages.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
-            return true;
-        }
-
-        return !packages.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        return FormFactor.isTelevision(this);
     }
 
     /** Playback turns the screen to landscape; elsewhere it follows the user's rotation setting. */
-    public void lockLandscape(boolean locked) {
-        int orientation = locked
+    @CalledFromRust
+    public void lockLandscape(boolean isLocked) {
+        int orientation = isLocked
                 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_FULL_USER;
         onUiThread(() -> setRequestedOrientation(orientation));
     }
 
-    public void playUiSound(int sound, boolean repeat) {
-        onUiThread(() -> UiSounds.play(getWindow().getDecorView(), sound, repeat));
+    /** {@code sound} is a {@link UiSound} code; an unknown one plays nothing. */
+    @CalledFromRust
+    public void playUiSound(int sound, boolean isRepeat) {
+        UiSound known = UiSound.fromCode(sound);
+        if (known == null) {
+            return;
+        }
+
+        onUiThread(() -> UiSounds.play(getWindow().getDecorView(), known, isRepeat));
     }
 
+    /** {@code artwork} is an encoded image, such as a JPEG. */
+    @CalledFromRust
     public void setMediaMetadata(
             String title,
             @Nullable String subtitle,
@@ -160,39 +162,52 @@ public final class CineboxActivity extends NativeActivity {
         onUiThread(() -> mediaSession.setMetadata(title, subtitle, durationMs, art));
     }
 
+    @CalledFromRust
     public void setMediaPlayback(
-            boolean playing,
+            boolean isPlaying,
             long positionMs,
             boolean canNext,
             boolean canPrevious
     ) {
-        onUiThread(() -> mediaSession.setPlayback(playing, positionMs, canNext, canPrevious));
+        onUiThread(() -> mediaSession.setPlayback(isPlaying, positionMs, canNext, canPrevious));
     }
 
+    @CalledFromRust
     public void clearMediaSession() {
         onUiThread(mediaSession::clear);
     }
 
+    @CalledFromRust
     public boolean isSpeechInputAvailable() {
         return SpeechInput.isAvailable(this);
     }
 
+    @CalledFromRust
     public void startSpeechInput(String language) {
         onUiThread(() -> speech.start(language));
     }
 
+    @CalledFromRust
     public void stopSpeechInput() {
         onUiThread(speech::stop);
     }
 
+    /** {@code purpose} and {@code action} are {@link TextPurpose} and {@link TextAction} codes. */
+    @CalledFromRust
     public void startTextInput(int purpose, int action, String text, int start, int end) {
-        onUiThread(() -> textInput.start(purpose, action, text, start, end));
+        TextPurpose knownPurpose = TextPurpose.fromCode(purpose);
+        TextAction knownAction = TextAction.fromCode(action);
+        FieldText field = new FieldText(text, start, end);
+        onUiThread(() -> textInput.start(knownPurpose, knownAction, field));
     }
 
+    @CalledFromRust
     public void updateTextInput(String text, int start, int end) {
-        onUiThread(() -> textInput.update(text, start, end));
+        FieldText field = new FieldText(text, start, end);
+        onUiThread(() -> textInput.update(field));
     }
 
+    @CalledFromRust
     public void stopTextInput() {
         onUiThread(textInput::stop);
     }
@@ -209,32 +224,6 @@ public final class CineboxActivity extends NativeActivity {
 
             action.run();
         });
-    }
-
-    /** From Android 15 the window is drawn edge to edge, under the navigation bar and the display cutout. */
-    @RequiresApi(Build.VERSION_CODES.R)
-    private void watchInsets() {
-        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
-            int covering = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-            Insets covered = insets.getInsets(covering);
-
-            int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            Natives.onInsetsChanged(covered.left, covered.top, covered.right, covered.bottom, keyboard);
-
-            return view.onApplyWindowInsets(insets);
-        });
-    }
-
-    /**
-     * From Android 16 an app targeting API 36 gets no KEYCODE_BACK: the system
-     * finishes the activity on Back unless a callback takes it. The app decides
-     * itself: it goes back a screen, and from the first one it closes. Before
-     * Android 16 Back still comes as a key, so nothing is registered there.
-     */
-    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
-    private void takeBack() {
-        int priority = OnBackInvokedDispatcher.PRIORITY_DEFAULT;
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(priority, Natives::onBack);
     }
 
     private static boolean isGranted(int[] results) {

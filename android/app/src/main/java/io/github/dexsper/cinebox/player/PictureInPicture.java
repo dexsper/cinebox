@@ -1,4 +1,4 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.player;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
@@ -18,59 +18,34 @@ import java.util.Objects;
  * window. The system draws that window's buttons from the media session.
  * UI thread only.
  */
-final class PictureInPicture {
-    /** Values passed to {@link Natives#onPictureInPictureChanged}, mirrored in events.rs. */
-    static final int STATE_OFF = 0;
-    static final int STATE_READY = 1;
-    static final int STATE_SHOWN = 2;
-
+public final class PictureInPicture {
     private static final String TAG = "CineboxPip";
     /** The widest and the tallest windows the system accepts. */
     private static final Rational WIDEST = new Rational(239, 100);
     private static final Rational TALLEST = new Rational(100, 239);
 
     private final Activity activity;
-    private final boolean supported;
+    private final PlayerListener listener;
+    private final boolean isSupported;
     /** A video plays, so leaving the app moves it into the window. */
-    private boolean ready;
-    private boolean shown;
+    private boolean isReady;
+    private boolean isShown;
     @Nullable
     private Rational aspect;
     @Nullable
     private Rect source;
 
     /** A TV has no home screen for the window to float over. */
-    PictureInPicture(Activity activity, boolean television) {
+    public PictureInPicture(Activity activity, boolean isTelevision, PlayerListener listener) {
         this.activity = activity;
+        this.listener = listener;
         PackageManager packages = activity.getPackageManager();
-        supported = !television && packages.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
-    }
-
-    /**
-     * What the player shows now. {@code width} and {@code height} are the
-     * video's, 0 while unknown; {@code picture} is where it lies in the window.
-     */
-    void update(boolean playing, int width, int height, @Nullable Rect picture) {
-        if (!supported) {
-            return;
-        }
-
-        Rational nextAspect = aspectOf(width, height);
-        Rect nextSource = clip(picture);
-        if (!differs(playing, nextAspect, nextSource)) {
-            return;
-        }
-
-        ready = playing;
-        aspect = nextAspect;
-        source = nextSource;
-        activity.setPictureInPictureParams(params());
-        publish();
+        isSupported = !isTelevision && packages.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
 
     /** From Android 12 the system enters the window by itself; before, the app does as the user leaves. */
-    void onUserLeaveHint() {
-        if (!ready || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    public void onUserLeaveHint() {
+        if (!isReady || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return;
         }
 
@@ -82,52 +57,36 @@ final class PictureInPicture {
         }
     }
 
-    void onModeChanged(boolean inWindow) {
-        shown = inWindow;
+    public void onModeChanged(boolean isInWindow) {
+        isShown = isInWindow;
         publish();
     }
 
-    /** Each update is a call into the system, so only changes are sent. */
-    private boolean differs(boolean playing, @Nullable Rational nextAspect, @Nullable Rect nextSource) {
-        if (playing != ready) {
-            return true;
+    /**
+     * What the player shows now. {@code width} and {@code height} are the
+     * video's, 0 while unknown; {@code picture} is where it lies in the window.
+     */
+    void update(boolean isPlaying, int width, int height, @Nullable Rect picture) {
+        if (!isSupported) {
+            return;
         }
 
-        if (!Objects.equals(nextAspect, aspect)) {
-            return true;
+        Rational nextAspect = aspectOf(width, height);
+        Rect nextSource = clip(picture);
+        if (!differs(isPlaying, nextAspect, nextSource)) {
+            return;
         }
 
-        return !Objects.equals(nextSource, source);
+        isReady = isPlaying;
+        aspect = nextAspect;
+        source = nextSource;
+        activity.setPictureInPictureParams(params());
+        publish();
     }
 
-    private void publish() {
-        Natives.onPictureInPictureChanged(state());
-    }
-
-    private int state() {
-        if (shown) {
-            return STATE_SHOWN;
-        }
-
-        return ready ? STATE_READY : STATE_OFF;
-    }
-
-    private PictureInPictureParams params() {
-        PictureInPictureParams.Builder params = new PictureInPictureParams.Builder()
-                .setAspectRatio(aspect)
-                .setSourceRectHint(source);
-
-        // Video is better scaled at the end of a resize than stretched along it.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            params.setAutoEnterEnabled(ready).setSeamlessResizeEnabled(false);
-        }
-
-        return params.build();
-    }
-
-    /** The system refuses a window wider or taller than its limits. */
+    /** The system refuses a window wider or taller than its limits; {@code null} while the size is unknown. */
     @Nullable
-    private static Rational aspectOf(int width, int height) {
+    static Rational aspectOf(int width, int height) {
         if (width <= 0 || height <= 0) {
             return null;
         }
@@ -142,6 +101,44 @@ final class PictureInPicture {
         }
 
         return aspect;
+    }
+
+    /** Each update is a call into the system, so only changes are sent. */
+    private boolean differs(boolean isPlaying, @Nullable Rational nextAspect, @Nullable Rect nextSource) {
+        if (isPlaying != isReady) {
+            return true;
+        }
+
+        if (!Objects.equals(nextAspect, aspect)) {
+            return true;
+        }
+
+        return !Objects.equals(nextSource, source);
+    }
+
+    private void publish() {
+        listener.onPictureInPictureChanged(state());
+    }
+
+    private PipState state() {
+        if (isShown) {
+            return PipState.SHOWN;
+        }
+
+        return isReady ? PipState.READY : PipState.OFF;
+    }
+
+    private PictureInPictureParams params() {
+        PictureInPictureParams.Builder params = new PictureInPictureParams.Builder()
+                .setAspectRatio(aspect)
+                .setSourceRectHint(source);
+
+        // Video is better scaled at the end of a resize than stretched along it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setAutoEnterEnabled(isReady).setSeamlessResizeEnabled(false);
+        }
+
+        return params.build();
     }
 
     /** The picture may reach past the window when zoomed; the hint has to stay inside. */

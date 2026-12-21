@@ -1,4 +1,4 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.text;
 
 import android.view.KeyEvent;
 

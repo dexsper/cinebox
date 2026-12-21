@@ -4,16 +4,20 @@
 use std::sync::{Arc, Mutex};
 
 use cinebox::platform::{
-    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaSessionState, Orientation, PictureInPicture, Profile,
-    SpeechRequest, TextAction, TextInputSpec, TextPurpose, UiSound,
+    Device, DeviceEvent, EdgePixels, FieldText, MediaSessionState, Orientation, PictureInPicture, Profile,
+    SpeechRequest, TextInputSpec, UiSound,
 };
 use eframe::egui;
-use jni::objects::{JByteArray, JObject, JValue};
+use jni::Env;
+use jni::objects::{JByteArray, JObject, JValue, JValueOwned};
 use jni::sys::jint;
-use jni::{Env, jni_sig, jni_str};
 
+use crate::contract::codes;
+use crate::contract::methods::{JavaMethod, activity};
 use crate::events;
 use crate::jvm::Java;
+
+type Args<'local> = jni::errors::Result<Vec<JValueOwned<'local>>>;
 
 pub struct AndroidDevice {
     java: Option<Java>,
@@ -48,15 +52,21 @@ impl AndroidDevice {
         Self { java, speech, shown: Mutex::new(None) }
     }
 
-    fn call<F>(&self, what: &str, call: F)
+    /// Calls a `void` method of the activity with what `args` builds; a failure is logged.
+    fn call<F>(&self, method: &JavaMethod, args: F)
     where
-        F: FnOnce(&mut Env, &JObject) -> jni::errors::Result<()>,
+        F: for<'local> FnOnce(&mut Env<'local>) -> Args<'local>,
     {
         let Some(java) = &self.java else {
             return;
         };
 
-        let _ = java.with_activity(what, call);
+        let name = method.name.to_str();
+        let _ = java.with_activity(&name, |env, activity| {
+            let values = args(env)?;
+            let borrowed: Vec<JValue<'_>> = values.iter().map(JValueOwned::borrow).collect();
+            method.call(env, activity, &borrowed)?.v()
+        });
     }
 
     fn show_metadata(&self, state: &MediaSessionState) {
@@ -69,18 +79,18 @@ impl AndroidDevice {
             return;
         }
 
-        self.call("setMediaMetadata", |env, activity| {
+        self.call(&activity::SET_MEDIA_METADATA, |env| {
             let title = env.new_string(&metadata.title)?;
             let subtitle = optional_string(env, metadata.subtitle.as_deref())?;
             let artwork = optional_bytes(env, metadata.artwork.as_deref())?;
-            let args = [
-                JValue::Object(&title),
-                JValue::Object(&subtitle),
-                JValue::Long(metadata.duration_ms),
-                JValue::Object(&artwork),
-            ];
-            let sig = jni_sig!("(Ljava/lang/String;Ljava/lang/String;J[B)V");
-            env.call_method(activity, jni_str!("setMediaMetadata"), sig, &args)?.v()
+            let duration = JValueOwned::Long(metadata.duration_ms);
+
+            Ok(vec![
+                JValueOwned::Object(title.into()),
+                JValueOwned::Object(subtitle),
+                duration,
+                JValueOwned::Object(artwork),
+            ])
         });
 
         *shown = Some(metadata);
@@ -91,9 +101,7 @@ impl AndroidDevice {
             *shown = None;
         }
 
-        self.call("clearMediaSession", |env, activity| {
-            env.call_method(activity, jni_str!("clearMediaSession"), jni_sig!("()V"), &[])?.v()
-        });
+        self.call(&activity::CLEAR_MEDIA_SESSION, |_| Ok(Vec::new()));
     }
 }
 
@@ -106,18 +114,12 @@ impl Device for AndroidDevice {
     /// lock `AndroidApp::poll_events` holds for reading while winit runs a
     /// frame, so calling it from the app deadlocks the UI thread.
     fn keep_screen_on(&self, on: bool) {
-        self.call("keepScreenOn", |env, activity| {
-            let args = [JValue::Bool(on)];
-            env.call_method(activity, jni_str!("keepScreenOn"), jni_sig!("(Z)V"), &args)?.v()
-        });
+        self.call(&activity::KEEP_SCREEN_ON, |_| Ok(vec![JValueOwned::Bool(on)]));
     }
 
     fn set_orientation(&self, orientation: Orientation) {
         let is_landscape = orientation == Orientation::Landscape;
-        self.call("lockLandscape", |env, activity| {
-            let args = [JValue::Bool(is_landscape)];
-            env.call_method(activity, jni_str!("lockLandscape"), jni_sig!("(Z)V"), &args)?.v()
-        });
+        self.call(&activity::LOCK_LANDSCAPE, |_| Ok(vec![JValueOwned::Bool(is_landscape)]));
     }
 
     fn covered_edges(&self) -> EdgePixels {
@@ -129,11 +131,8 @@ impl Device for AndroidDevice {
     }
 
     fn play_sound(&self, sound: UiSound) {
-        let (code, repeat) = sound_code(sound);
-        self.call("playUiSound", |env, activity| {
-            let args = [JValue::Int(code), JValue::Bool(repeat)];
-            env.call_method(activity, jni_str!("playUiSound"), jni_sig!("(IZ)V"), &args)?.v()
-        });
+        let (code, repeat) = codes::ui_sound(sound);
+        self.call(&activity::PLAY_UI_SOUND, |_| Ok(vec![JValueOwned::Int(code), JValueOwned::Bool(repeat)]));
     }
 
     fn update_media_session(&self, state: Option<&MediaSessionState>) {
@@ -143,15 +142,13 @@ impl Device for AndroidDevice {
         };
 
         self.show_metadata(state);
-        self.call("setMediaPlayback", |env, activity| {
-            let args = [
-                JValue::Bool(state.playing),
-                JValue::Long(millis(state.position)),
-                JValue::Bool(state.can_next),
-                JValue::Bool(state.can_previous),
-            ];
-            let sig = jni_sig!("(ZJZZ)V");
-            env.call_method(activity, jni_str!("setMediaPlayback"), sig, &args)?.v()
+        self.call(&activity::SET_MEDIA_PLAYBACK, |_| {
+            Ok(vec![
+                JValueOwned::Bool(state.playing),
+                JValueOwned::Long(millis(state.position)),
+                JValueOwned::Bool(state.can_next),
+                JValueOwned::Bool(state.can_previous),
+            ])
         });
     }
 
@@ -164,18 +161,14 @@ impl Device for AndroidDevice {
     }
 
     fn start_speech_input(&self, request: &SpeechRequest) {
-        self.call("startSpeechInput", |env, activity| {
+        self.call(&activity::START_SPEECH_INPUT, |env| {
             let language = env.new_string(&request.language)?;
-            let args = [JValue::Object(&language)];
-            let sig = jni_sig!("(Ljava/lang/String;)V");
-            env.call_method(activity, jni_str!("startSpeechInput"), sig, &args)?.v()
+            Ok(vec![JValueOwned::Object(language.into())])
         });
     }
 
     fn stop_speech_input(&self) {
-        self.call("stopSpeechInput", |env, activity| {
-            env.call_method(activity, jni_str!("stopSpeechInput"), jni_sig!("()V"), &[])?.v()
-        });
+        self.call(&activity::STOP_SPEECH_INPUT, |_| Ok(Vec::new()));
     }
 
     fn soft_keyboard(&self) -> bool {
@@ -183,37 +176,31 @@ impl Device for AndroidDevice {
     }
 
     fn start_text_input(&self, spec: TextInputSpec, field: &FieldText) {
-        let purpose = purpose_code(spec.purpose);
-        let action = action_code(spec.action);
+        let purpose = codes::text_purpose(spec.purpose);
+        let action = codes::text_action(spec.action);
         let (start, end) = selection(field);
-        self.call("startTextInput", |env, activity| {
+        self.call(&activity::START_TEXT_INPUT, |env| {
             let text = env.new_string(&field.text)?;
-            let args = [
-                JValue::Int(purpose),
-                JValue::Int(action),
-                JValue::Object(&text),
-                JValue::Int(start),
-                JValue::Int(end),
-            ];
-            let sig = jni_sig!("(IILjava/lang/String;II)V");
-            env.call_method(activity, jni_str!("startTextInput"), sig, &args)?.v()
+            Ok(vec![
+                JValueOwned::Int(purpose),
+                JValueOwned::Int(action),
+                JValueOwned::Object(text.into()),
+                JValueOwned::Int(start),
+                JValueOwned::Int(end),
+            ])
         });
     }
 
     fn update_text_input(&self, field: &FieldText) {
         let (start, end) = selection(field);
-        self.call("updateTextInput", |env, activity| {
+        self.call(&activity::UPDATE_TEXT_INPUT, |env| {
             let text = env.new_string(&field.text)?;
-            let args = [JValue::Object(&text), JValue::Int(start), JValue::Int(end)];
-            let sig = jni_sig!("(Ljava/lang/String;II)V");
-            env.call_method(activity, jni_str!("updateTextInput"), sig, &args)?.v()
+            Ok(vec![JValueOwned::Object(text.into()), JValueOwned::Int(start), JValueOwned::Int(end)])
         });
     }
 
     fn stop_text_input(&self) {
-        self.call("stopTextInput", |env, activity| {
-            env.call_method(activity, jni_str!("stopTextInput"), jni_sig!("()V"), &[])?.v()
-        });
+        self.call(&activity::STOP_TEXT_INPUT, |_| Ok(Vec::new()));
     }
 
     fn poll_event(&self) -> Option<DeviceEvent> {
@@ -235,11 +222,7 @@ pub fn profile(java: Option<&Java>) -> Profile {
         return Profile::tv();
     };
 
-    let is_television = java.with_activity("isTelevision", |env, activity| {
-        env.call_method(activity, jni_str!("isTelevision"), jni_sig!("()Z"), &[])?.z()
-    });
-
-    if is_television.unwrap_or(true) {
+    if ask(java, &activity::IS_TELEVISION).unwrap_or(true) {
         return Profile::tv();
     }
 
@@ -247,45 +230,13 @@ pub fn profile(java: Option<&Java>) -> Profile {
 }
 
 fn speech_available(java: &Java) -> bool {
-    let available = java.with_activity("isSpeechInputAvailable", |env, activity| {
-        env.call_method(activity, jni_str!("isSpeechInputAvailable"), jni_sig!("()Z"), &[])?.z()
-    });
-
-    available.unwrap_or(false)
+    ask(java, &activity::IS_SPEECH_INPUT_AVAILABLE).unwrap_or(false)
 }
 
-/// Codes of the `UiSounds` constants in Java.
-fn sound_code(sound: UiSound) -> (i32, bool) {
-    let UiSound::Navigate { direction, repeat } = sound else {
-        return (0, false);
-    };
-
-    let code = match direction {
-        Direction::Up => 1,
-        Direction::Down => 2,
-        Direction::Left => 3,
-        Direction::Right => 4,
-    };
-
-    (code, repeat)
-}
-
-/// Codes of `TextInputView.PURPOSE_*` in Java.
-fn purpose_code(purpose: TextPurpose) -> i32 {
-    match purpose {
-        TextPurpose::Text => 0,
-        TextPurpose::Url => 1,
-        TextPurpose::Secret => 2,
-        TextPurpose::Verbatim => 3,
-    }
-}
-
-/// Codes of `TextInputView.ACTION_*` in Java.
-fn action_code(action: TextAction) -> i32 {
-    match action {
-        TextAction::Done => 0,
-        TextAction::Search => 1,
-    }
+/// Calls a `boolean` method of the activity; `None` when the call fails.
+fn ask(java: &Java, method: &JavaMethod) -> Option<bool> {
+    let name = method.name.to_str();
+    java.with_activity(&name, |env, activity| method.call(env, activity, &[])?.z())
 }
 
 fn millis(seconds: f64) -> i64 {

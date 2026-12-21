@@ -1,9 +1,8 @@
-package io.github.dexsper.cinebox;
+package io.github.dexsper.cinebox.text;
 
 import android.content.Context;
 import android.os.Build;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.Selection;
 import android.text.SpannableStringBuilder;
 import android.view.KeyEvent;
@@ -15,7 +14,7 @@ import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
-import java.util.Set;
+import androidx.annotation.Nullable;
 
 /**
  * An invisible editor the soft keyboard can attach to. NativeActivity has no
@@ -27,43 +26,35 @@ import java.util.Set;
  * field that will not say what it holds. Every edit goes back to Rust as the
  * whole field; Rust sends its own changes with {@link #update}. UI thread only.
  */
-final class TextInputView extends View {
-    /** Codes sent by the Rust side (device.rs `purpose_code`, `action_code`). */
-    static final int PURPOSE_TEXT = 0;
-    static final int PURPOSE_URL = 1;
-    static final int PURPOSE_SECRET = 2;
-    static final int PURPOSE_VERBATIM = 3;
-    static final int ACTION_DONE = 0;
-    static final int ACTION_SEARCH = 1;
+public final class TextInputView extends View {
+    private static final FieldText EMPTY = new FieldText("", 0, 0);
 
     private final InputMethodManager inputMethods;
+    private final TextInputListener listener;
     private final Editable text = new SpannableStringBuilder();
     private final FieldEditor editor;
-    private int inputType = InputType.TYPE_CLASS_TEXT;
-    private int imeAction = EditorInfo.IME_ACTION_DONE;
-    private Set<EditCommand> commands = EditCommand.ALL;
-    private boolean editing;
+    private TextPurpose purpose = TextPurpose.TEXT;
+    private TextAction action = TextAction.DONE;
+    private boolean isEditing;
     /** Set while the keyboard asked to be told of every change to the text. */
+    @Nullable
     private ExtractedTextRequest monitor;
-    /** The field as Rust last knew it, in code points like Rust's characters. */
-    private String reported = "";
-    private int reportedStart;
-    private int reportedEnd;
+    /** The field as Rust last knew it. */
+    private FieldText reported = EMPTY;
 
-    TextInputView(Context context) {
+    public TextInputView(Context context, TextInputListener listener) {
         super(context);
+        this.listener = listener;
         inputMethods = context.getSystemService(InputMethodManager.class);
         editor = new FieldEditor(text, context);
     }
 
-    /** {@code start} and {@code end} count code points. */
-    void start(int purpose, int action, String value, int start, int end) {
-        inputType = inputType(purpose);
-        commands = commands(purpose);
-        imeAction = imeAction(action);
-        editing = true;
+    public void start(TextPurpose purpose, TextAction action, FieldText field) {
+        this.purpose = purpose;
+        this.action = action;
+        isEditing = true;
         monitor = null;
-        replace(value, start, end);
+        replace(field);
 
         // Focusable only while typing: the system shows the keyboard on its own
         // for a focused editor when the window gains focus.
@@ -75,21 +66,21 @@ final class TextInputView extends View {
     }
 
     /** The field changed on the Rust side, not through the keyboard. */
-    void update(String value, int start, int end) {
-        if (!editing) {
+    public void update(FieldText field) {
+        if (!isEditing) {
             return;
         }
 
-        if (isReported(value, start, end)) {
+        if (field.equals(reported)) {
             return;
         }
 
-        replace(value, start, end);
+        replace(field);
         tellKeyboard();
     }
 
-    void stop() {
-        editing = false;
+    public void stop() {
+        isEditing = false;
         monitor = null;
         inputMethods.hideSoftInputFromWindow(getWindowToken(), 0);
         clearFocus();
@@ -98,15 +89,15 @@ final class TextInputView extends View {
 
     @Override
     public boolean onCheckIsTextEditor() {
-        return editing;
+        return isEditing;
     }
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo info) {
-        info.inputType = inputType;
+        info.inputType = purpose.inputType();
         // Fullscreen (extract) mode would cover the app with the keyboard's
         // own copy of the field.
-        info.imeOptions = imeAction
+        info.imeOptions = action.imeAction()
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN
                 | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
         info.initialSelStart = Selection.getSelectionStart(text);
@@ -125,49 +116,47 @@ final class TextInputView extends View {
      */
     @Override
     public boolean onKeyPreIme(int keyCode, KeyEvent event) {
-        boolean endsTyping = editing && keyCode == KeyEvent.KEYCODE_BACK;
-        if (!endsTyping) {
+        boolean isEndingTyping = isEditing && keyCode == KeyEvent.KEYCODE_BACK;
+        if (!isEndingTyping) {
             return super.onKeyPreIme(keyCode, event);
         }
 
         if (event.getAction() == KeyEvent.ACTION_UP) {
             stop();
-            Natives.onKeyboardHidden();
+            listener.onKeyboardHidden();
         }
 
         return true;
     }
 
-    private void replace(String value, int start, int end) {
+    private void replace(FieldText field) {
         BaseInputConnection.removeComposingSpans(text);
-        text.replace(0, text.length(), value);
-        Selection.setSelection(text, charIndex(value, start), charIndex(value, end));
-        remember(value, start, end);
-    }
+        text.replace(0, text.length(), field.text);
 
-    private boolean isReported(String value, int start, int end) {
-        return value.equals(reported) && start == reportedStart && end == reportedEnd;
-    }
-
-    private void remember(String value, int start, int end) {
-        reported = value;
-        reportedStart = start;
-        reportedEnd = end;
+        int start = CodePoints.toCharIndex(field.text, field.start);
+        int end = CodePoints.toCharIndex(field.text, field.end);
+        Selection.setSelection(text, start, end);
+        reported = field;
     }
 
     /** After the keyboard's edit settled: what the field holds now, to both sides. */
     private void edited() {
         tellKeyboard();
 
-        String value = text.toString();
-        int start = codePointIndex(value, Selection.getSelectionStart(text));
-        int end = codePointIndex(value, Selection.getSelectionEnd(text));
-        if (isReported(value, start, end)) {
+        FieldText field = field();
+        if (field.equals(reported)) {
             return;
         }
 
-        remember(value, start, end);
-        Natives.onTextEdited(value, start, end);
+        reported = field;
+        listener.onTextEdited(field);
+    }
+
+    private FieldText field() {
+        String value = text.toString();
+        int start = CodePoints.toCodePointIndex(value, Selection.getSelectionStart(text));
+        int end = CodePoints.toCodePointIndex(value, Selection.getSelectionEnd(text));
+        return new FieldText(value, start, end);
     }
 
     private void tellKeyboard() {
@@ -192,47 +181,6 @@ final class TextInputView extends View {
         out.selectionEnd = Selection.getSelectionEnd(text);
         out.flags = ExtractedText.FLAG_SINGLE_LINE;
         return out;
-    }
-
-    private static int codePointIndex(String value, int charIndex) {
-        int clamped = Math.max(0, Math.min(charIndex, value.length()));
-        return value.codePointCount(0, clamped);
-    }
-
-    private static int charIndex(String value, int codePoints) {
-        int total = value.codePointCount(0, value.length());
-        int clamped = Math.max(0, Math.min(codePoints, total));
-        return value.offsetByCodePoints(0, clamped);
-    }
-
-    private static int inputType(int purpose) {
-        switch (purpose) {
-            case PURPOSE_URL:
-                return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-            case PURPOSE_SECRET:
-                return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
-            case PURPOSE_VERBATIM:
-                // Keyboards honor this variation by turning off suggestions and autocorrect.
-                return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-            default:
-                return InputType.TYPE_CLASS_TEXT;
-        }
-    }
-
-    private static Set<EditCommand> commands(int purpose) {
-        if (purpose == PURPOSE_SECRET) {
-            return EditCommand.SECRET;
-        }
-
-        return EditCommand.ALL;
-    }
-
-    private static int imeAction(int action) {
-        if (action == ACTION_SEARCH) {
-            return EditorInfo.IME_ACTION_SEARCH;
-        }
-
-        return EditorInfo.IME_ACTION_DONE;
     }
 
     /**
@@ -276,9 +224,9 @@ final class TextInputView extends View {
         @Override
         public boolean setSelection(int start, int end) {
             beginBatchEdit();
-            boolean done = super.setSelection(start, end);
+            boolean isDone = super.setSelection(start, end);
             endBatchEdit();
-            return done;
+            return isDone;
         }
 
         @Override
@@ -322,12 +270,12 @@ final class TextInputView extends View {
         @Override
         public boolean performEditorAction(int actionCode) {
             finishComposingText();
-            Natives.onEditorAction();
+            listener.onEditorAction();
             return true;
         }
 
         private boolean perform(EditCommand command) {
-            if (!commands.contains(command)) {
+            if (!purpose.commands().contains(command)) {
                 return false;
             }
 

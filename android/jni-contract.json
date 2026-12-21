@@ -1,0 +1,131 @@
+{
+  "$comment": "JNI boundary between android/app and crates/cinebox-android; both sides are tested against it.",
+  "natives": {
+    "class": "io/github/dexsper/cinebox/bridge/Natives",
+    "methods": {
+      "onMediaCommand": "(ID)V",
+      "onSpeechListening": "()V",
+      "onSpeechPartial": "(Ljava/lang/String;)V",
+      "onSpeechResult": "(Ljava/lang/String;)V",
+      "onSpeechEnded": "()V",
+      "onTextEdited": "(Ljava/lang/String;II)V",
+      "onEditorAction": "()V",
+      "onKeyboardHidden": "()V",
+      "onBack": "()V",
+      "onPlayerChanged": "()V",
+      "onPictureInPictureChanged": "(I)V",
+      "onInsetsChanged": "(IIIII)V"
+    }
+  },
+  "calls": {
+    "io/github/dexsper/cinebox/CineboxActivity": {
+      "videoPlayer": "()Lio/github/dexsper/cinebox/player/VideoPlayer;",
+      "keepScreenOn": "(Z)V",
+      "isTelevision": "()Z",
+      "lockLandscape": "(Z)V",
+      "playUiSound": "(IZ)V",
+      "setMediaMetadata": "(Ljava/lang/String;Ljava/lang/String;J[B)V",
+      "setMediaPlayback": "(ZJZZ)V",
+      "clearMediaSession": "()V",
+      "isSpeechInputAvailable": "()Z",
+      "startSpeechInput": "(Ljava/lang/String;)V",
+      "stopSpeechInput": "()V",
+      "startTextInput": "(IILjava/lang/String;II)V",
+      "updateTextInput": "(Ljava/lang/String;II)V",
+      "stopTextInput": "()V"
+    },
+    "io/github/dexsper/cinebox/player/VideoPlayer": {
+      "load": "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
+      "stop": "()V",
+      "setPaused": "(Z)V",
+      "seekTo": "(J)V",
+      "seekBy": "(J)V",
+      "selectAudio": "(I)V",
+      "selectSubtitle": "(I)V",
+      "place": "(IIII)V",
+      "state": "()Lio/github/dexsper/cinebox/player/PlayerState;",
+      "tracks": "()Ljava/lang/String;",
+      "decoderName": "()Ljava/lang/String;",
+      "decoderFormat": "()Ljava/lang/String;"
+    },
+    "io/github/dexsper/cinebox/player/PlayerState": {
+      "positionMs": "()J",
+      "durationMs": "()J",
+      "isPaused": "()Z",
+      "hasEnded": "()Z",
+      "videoWidth": "()I",
+      "videoHeight": "()I",
+      "subtitle": "()Ljava/lang/String;",
+      "failure": "()I",
+      "failureMessage": "()Ljava/lang/String;"
+    }
+  },
+  "codes": {
+    "io/github/dexsper/cinebox/text/TextPurpose": {
+      "TEXT": 0,
+      "URL": 1,
+      "SECRET": 2,
+      "VERBATIM": 3
+    },
+    "io/github/dexsper/cinebox/text/TextAction": {
+      "DONE": 0,
+      "SEARCH": 1
+    },
+    "io/github/dexsper/cinebox/system/UiSound": {
+      "ACTIVATE": 0,
+      "UP": 1,
+      "DOWN": 2,
+      "LEFT": 3,
+      "RIGHT": 4
+    },
+    "io/github/dexsper/cinebox/media/MediaCommand": {
+      "PLAY": 0,
+      "PAUSE": 1,
+      "PLAY_PAUSE": 2,
+      "STOP": 3,
+      "SEEK_TO": 4,
+      "FAST_FORWARD": 5,
+      "REWIND": 6,
+      "NEXT": 7,
+      "PREVIOUS": 8
+    },
+    "io/github/dexsper/cinebox/player/PipState": {
+      "OFF": 0,
+      "READY": 1,
+      "SHOWN": 2
+    },
+    "io/github/dexsper/cinebox/player/PlaybackFailure": {
+      "NONE": 0,
+      "UNSUPPORTED": 1,
+      "NETWORK": 2,
+      "OTHER": 3
+    }
+  },
+  "formats": {
+    "tracks": {
+      "$comment": "VideoPlayer.tracks(): ids count from 1 per kind over every track of the file, so an unplayable one leaves a gap (audio 2 here).",
+      "text": "video\t1\t1\t\t\naudio\t1\t0\ten\tOriginal\naudio\t3\t1\tru\tДубляж\nsub\t1\t0\tru\t\n",
+      "tracks": [
+        { "kind": "video", "id": 1, "selected": true, "language": null, "label": null },
+        { "kind": "audio", "id": 1, "selected": false, "language": "en", "label": "Original" },
+        { "kind": "audio", "id": 3, "selected": true, "language": "ru", "label": "Дубляж" },
+        { "kind": "sub", "id": 1, "selected": false, "language": "ru", "label": null }
+      ]
+    },
+    "headers": {
+      "$comment": "The headers argument of VideoPlayer.load.",
+      "lines": ["Referer: https://www.youtube.com/", "User-Agent: Cinebox/1.0 (Android)"],
+      "text": "Referer: https://www.youtube.com/\nUser-Agent: Cinebox/1.0 (Android)",
+      "parsed": {
+        "Referer": "https://www.youtube.com/",
+        "User-Agent": "Cinebox/1.0 (Android)"
+      }
+    },
+    "decoderFormat": {
+      "$comment": "VideoPlayer.decoderFormat() of a video without a colour description.",
+      "text": "hvc1.2.4.L153.B0\t",
+      "codec": "hvc1.2.4.L153.B0",
+      "color": ""
+    }
+  }
+}
