@@ -10,13 +10,14 @@ use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cinebox_core::VideoScale;
+use libmpv2::events::Event;
 use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
-use libmpv2::{Mpv, MpvInitializer};
-use tracing::{info, warn};
+use libmpv2::{Mpv, MpvInitializer, mpv_error};
+use tracing::{debug, info, warn};
 
 use crate::error::Error;
 use crate::player::{
-    Chapter, Decoding, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput,
+    Chapter, Decoding, Failure, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput,
 };
 
 /// eframe glow `get_proc_address` loader.
@@ -46,6 +47,18 @@ pub struct MpvPlayer {
 struct Engine {
     render: Option<RenderContext<'static>>,
     mpv: Box<Mpv>,
+    playback: Playback,
+}
+
+/// How the file given to the last `loadfile` fares, from mpv's events.
+#[derive(Debug)]
+enum Playback {
+    /// mpv has not opened it yet: an error still in the queue is the previous file's.
+    Requested,
+
+    Started,
+
+    Failed(Failure),
 }
 
 impl fmt::Debug for MpvPlayer {
@@ -67,6 +80,41 @@ impl Drop for Engine {
     }
 }
 
+impl Engine {
+    fn new(render: Option<RenderContext<'static>>, mpv: Box<Mpv>) -> Self {
+        Self { render, mpv, playback: Playback::Requested }
+    }
+
+    fn load(&mut self, media: &Media<'_>) -> Result<(), Error> {
+        self.poll_events();
+        self.playback = Playback::Requested;
+
+        load_file(&self.mpv, media)
+    }
+
+    /// Empties mpv's event queue without waiting.
+    fn poll_events(&mut self) {
+        while let Some(event) = self.mpv.wait_event(0.0) {
+            match event {
+                Ok(Event::StartFile) => self.playback = Playback::Started,
+                Ok(_) => {}
+                // Nothing here is asynchronous or observed, so only a file that ended on an error gives one.
+                Err(error) if matches!(self.playback, Playback::Started) => {
+                    self.playback = Playback::Failed(playback_failure(&error));
+                }
+                Err(error) => debug!(%error, "mpv event error outside playback"),
+            }
+        }
+    }
+
+    fn failure(&self) -> Option<Failure> {
+        match &self.playback {
+            Playback::Requested | Playback::Started => None,
+            Playback::Failed(failure) => Some(failure.clone()),
+        }
+    }
+}
+
 impl MpvPlayer {
     /// Create libmpv with `vo=libmpv` and an OpenGL render context.
     ///
@@ -82,7 +130,7 @@ impl MpvPlayer {
         let render = unsafe { create_render(&mpv, loader, display)? };
         info!("mpv render context attached");
 
-        let engine = Engine { render: Some(render), mpv };
+        let engine = Engine::new(Some(render), mpv);
         Ok(Self { engine: Mutex::new(engine) })
     }
 
@@ -99,7 +147,7 @@ impl MpvPlayer {
         };
 
         let mpv = Box::new(Mpv::with_initializer(options).map_err(|_| Error::MpvInit)?);
-        Ok(Self { engine: Mutex::new(Engine { render: None, mpv }) })
+        Ok(Self { engine: Mutex::new(Engine::new(None, mpv)) })
     }
 
     fn engine(&self) -> MutexGuard<'_, Engine> {
@@ -133,7 +181,7 @@ impl Player for MpvPlayer {
     }
 
     fn load(&self, media: &Media<'_>) -> Result<(), Error> {
-        load_file(&self.engine().mpv, media)
+        self.engine().load(media)
     }
 
     fn stop(&self) {
@@ -250,7 +298,9 @@ impl Player for MpvPlayer {
     }
 
     fn snapshot(&self) -> Snapshot {
-        let engine = self.engine();
+        let mut engine = self.engine();
+        engine.poll_events();
+
         let mpv = &engine.mpv;
         let width: i64 = mpv.get_property("dwidth").unwrap_or(0);
         let height: i64 = mpv.get_property("dheight").unwrap_or(0);
@@ -264,7 +314,7 @@ impl Player for MpvPlayer {
             muted: mpv.get_property("mute").unwrap_or(false),
             video_size: display_size(width, height),
             subtitle: None,
-            failure: None,
+            failure: engine.failure(),
         }
     }
 
@@ -383,7 +433,7 @@ fn init_options(init: &MpvInitializer, vo: &str) -> Result<(), libmpv2::Error> {
     // keys reach the player. libmpv leaves it off; older system
     // libmpv on Linux has no such option.
     match init.set_option("media-controls", true) {
-        Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => {}
+        Ok(()) | Err(libmpv2::Error::Raw(mpv_error::OptionNotFound)) => {}
         Err(error) => return Err(error),
     }
 
@@ -393,7 +443,7 @@ fn init_options(init: &MpvInitializer, vo: &str) -> Result<(), libmpv2::Error> {
 /// Turns off an option that an older system libmpv may not have.
 fn disable_optional(init: &MpvInitializer, name: &str) -> Result<(), libmpv2::Error> {
     match init.set_option(name, false) {
-        Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => Ok(()),
+        Ok(()) | Err(libmpv2::Error::Raw(mpv_error::OptionNotFound)) => Ok(()),
         Err(error) => Err(error),
     }
 }
@@ -401,14 +451,13 @@ fn disable_optional(init: &MpvInitializer, name: &str) -> Result<(), libmpv2::Er
 /// Header fields, external audio, proxy, start and `af` are always written (an
 /// empty string or `none` clears them) so one load cannot inherit another's.
 fn apply_play_opts(mpv: &Mpv, media: &Media<'_>) -> Result<(), Error> {
-    set_prop(mpv, "http-header-fields", media.headers.join(","))?;
+    set_list(mpv, "http-header-fields", media.headers.iter().map(String::as_str))?;
 
     // A property, not a `loadfile` option: mpv 0.38 put a playlist index before the options
     // argument, and the 0.35 the Linux packages ship rejects that form with -4.
     set_prop(mpv, "start", start_option(media.start_seconds))?;
 
-    let audio = media.audio_url.unwrap_or("");
-    set_prop(mpv, "audio-files", audio.to_owned())?;
+    set_list(mpv, "audio-files", media.audio_url)?;
 
     let proxy = media.http_proxy.unwrap_or("");
     set_prop(mpv, "http-proxy", proxy.to_owned())?;
@@ -455,6 +504,36 @@ fn set_prop(mpv: &Mpv, name: &'static str, value: String) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+/// Replaces a list option. Items go one by one because a joined list is split on characters they
+/// contain: headers on a comma, `audio-files` on `:` (Unix) or `;` (Windows), as in `https://`.
+fn set_list<'item>(mpv: &Mpv, name: &str, items: impl IntoIterator<Item = &'item str>) -> Result<(), Error> {
+    let change = |operation: &str, value: &str| {
+        mpv.command("change-list", &[name, operation, value]).map_err(|error| {
+            warn!(%error, prop = name, operation, "mpv change-list failed");
+            Error::mpv_prop(name, error)
+        })
+    };
+
+    change("clr", "")?;
+
+    for item in items {
+        change("append", item)?;
+    }
+
+    Ok(())
+}
+
+/// Why mpv gave up on a file.
+fn playback_failure(error: &libmpv2::Error) -> Failure {
+    let libmpv2::Error::Raw(code) = error else { return Failure::Other(error.to_string()) };
+
+    match *code {
+        mpv_error::LoadingFailed => Failure::Network,
+        mpv_error::UnknownFormat | mpv_error::NothingToPlay => Failure::Unsupported,
+        _ => Failure::Other(error.to_string()),
+    }
 }
 
 /// mpv property values for one [`VideoScale`] mode.
