@@ -72,7 +72,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Sqlite setup or migration failures.
+    /// Sqlite setup or migration failures. The file is kept, one migrated by a newer version included.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
@@ -80,19 +80,25 @@ impl Store {
                 .map_err(|source| StoreError::CreateDir { path: parent.to_path_buf(), source })?;
         }
 
-        let store = connect(path).await?;
-        if sqlx::migrate!("./migrations").run(&store.pool).await.is_ok() {
-            return Ok(store);
+        let mut store = connect(path).await?;
+
+        // Before `run`: it creates `_sqlx_migrations` first, in a rusqlite file too.
+        if store.is_from_rusqlite().await? {
+            store.pool.close().await;
+            remove_sqlite_files(path);
+            store = connect(path).await?;
         }
 
-        store.pool.close().await;
-        drop(store);
-        remove_sqlite_files(path);
+        sqlx::migrate!("./migrations").run(&store.pool).await?;
 
-        let fresh_store = connect(path).await?;
-        sqlx::migrate!("./migrations").run(&fresh_store.pool).await?;
+        Ok(store)
+    }
 
-        Ok(fresh_store)
+    async fn is_from_rusqlite(&self) -> Result<bool, StoreError> {
+        let query = sqlx::query_scalar::<_, String>("SELECT name FROM sqlite_master WHERE type = 'table'");
+        let tables = query.fetch_all(&self.pool).await?;
+
+        Ok(!tables.is_empty() && !tables.iter().any(|table| table == "_sqlx_migrations"))
     }
 
     /// In-memory database for tests.
@@ -273,6 +279,47 @@ mod tests {
             time: 12.0,
             duration: 7200.0,
         }
+    }
+
+    /// A database path in a folder of its own, empty at the start.
+    fn database_path(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("cinebox-db-test-{name}"));
+        drop(std::fs::remove_dir_all(&folder));
+
+        folder.join("cinebox.sqlite")
+    }
+
+    #[tokio::test]
+    async fn a_database_from_a_newer_version_is_kept() -> Result<(), StoreError> {
+        let path = database_path("newer");
+        let store = Store::open(&path).await?;
+        store.upsert_watch_history(&history_entry(1, "Kept"), None).await?;
+        sqlx::query("UPDATE _sqlx_migrations SET version = 999 WHERE version = 5").execute(&store.pool).await?;
+        store.pool.close().await;
+
+        let refused = Store::open(&path).await;
+        assert!(matches!(refused, Err(StoreError::Migrate(_))));
+
+        let kept = connect(&path).await?;
+        assert_eq!(kept.recently_watched(10, None).await?[0].title, "Kept");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_rusqlite_database_is_rebuilt() -> Result<(), StoreError> {
+        let path = database_path("rusqlite");
+        Store::open(&path).await?.pool.close().await;
+
+        let legacy = connect(&path).await?;
+        sqlx::query("DROP TABLE _sqlx_migrations").execute(&legacy.pool).await?;
+        legacy.upsert_watch_history(&history_entry(1, "Old"), None).await?;
+        legacy.pool.close().await;
+
+        let rebuilt = Store::open(&path).await?;
+        assert_eq!(rebuilt.recently_watched(10, None).await?, Vec::new());
+
+        Ok(())
     }
 
     #[tokio::test]
