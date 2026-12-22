@@ -1,0 +1,60 @@
+[package]
+name = "cinebox-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "JavaScript plugins for Cinebox: compile, check, run and keep them up to date"
+
+[dependencies]
+aes = "0.9.4"
+base64 = "0.23.1"
+cbc = { version = "0.2.1", features = ["alloc"] }
+cinebox-net.workspace = true
+cookie_store = { version = "0.22.1", default-features = false }
+ctr = "0.10.1"
+ego-tree = "0.11.1"
+encoding_rs = "0.8.44"
+futures-util.workspace = true
+hmac = "0.13.0"
+md-5 = "0.11.0"
+oxc_allocator = "0.146.0"
+oxc_ast = "0.146.0"
+oxc_ast_visit = "0.146.0"
+oxc_codegen = "0.146.0"
+oxc_diagnostics = "0.146.0"
+oxc_parser = "0.146.0"
+oxc_semantic = "0.146.0"
+oxc_sourcemap = "8"
+oxc_span = "0.146.0"
+oxc_transformer = "0.146.0"
+reqwest.workspace = true
+roxmltree = "0.21.3"
+rquickjs = { version = "0.15.0", features = ["futures", "loader", "macro"] }
+scraper = { version = "0.29.0", default-features = false }
+semver = { version = "1.0.28", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+url = { version = "2.5.9", default-features = false, features = ["std", "serde"] }
+zeroize = { version = "1.9.2", features = ["serde"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+# rquickjs-sys ships no prebuilt bindings for *-linux-android, so generate them there.
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.15.0", features = ["bindgen"] }
+
+[dev-dependencies]
+httpmock.workspace = true
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

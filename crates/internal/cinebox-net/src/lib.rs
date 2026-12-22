@@ -7,11 +7,15 @@
 
 #![forbid(unsafe_code)]
 
+mod address;
 mod client;
 mod doh;
+mod guarded;
 mod proxy;
 
+pub use address::is_internet_host;
 pub use client::{plain_client, send_resilient};
+pub use guarded::{GuardedError, Reach, send_guarded};
 pub use proxy::http_proxy_url;
 
 /// Default `User-Agent` for every outgoing request; a caller may override it.

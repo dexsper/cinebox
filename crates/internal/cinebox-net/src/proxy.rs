@@ -116,23 +116,36 @@ fn platform_proxy() -> Option<SystemProxy> {
     None
 }
 
-fn env_http_proxy() -> Option<String> {
+fn env_proxies() -> impl Iterator<Item = String> {
     const KEYS: [&str; 6] = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 
-    for key in KEYS {
-        let Ok(value) = std::env::var(key) else {
-            continue;
-        };
+    // A variable that is not set, or not in Unicode, names no proxy for reqwest either.
+    let values = KEYS.iter().filter_map(|key| std::env::var(key).ok());
 
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
+    values.filter(|value| !value.trim().is_empty()).map(|value| with_proxy_scheme(value.trim(), "http://"))
+}
 
-        return Some(with_proxy_scheme(value, "http://"));
+fn env_http_proxy() -> Option<String> {
+    env_proxies().next()
+}
+
+fn proxy_host(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+
+    // `Url` gives the host of a socks proxy as it is written, not in lower case.
+    url.host_str().map(str::to_ascii_lowercase)
+}
+
+/// Hosts of every proxy a client built by [`with_system_proxy`] may connect to, in lower case.
+pub(crate) fn proxy_hosts() -> Vec<String> {
+    let mut urls: Vec<String> = env_proxies().collect();
+
+    if let Some(proxy) = platform_proxy() {
+        urls.extend([proxy.http, proxy.https, proxy.socks].into_iter().flatten());
     }
 
-    None
+    // Leaving an unreadable address out is safe: a proxy that is not listed gets the address check of any other host.
+    urls.iter().filter_map(|url| proxy_host(url)).collect()
 }
 
 fn with_proxy_scheme(addr: &str, fallback: &str) -> String {
@@ -165,5 +178,12 @@ mod tests {
         };
 
         assert_eq!(proxy.single_url().as_deref(), Some("http://h:1"));
+    }
+
+    #[test]
+    fn hosts_are_in_lower_case_whatever_the_scheme() {
+        for url in ["http://LocalHost:9", "https://LocalHost:9", "socks5://LocalHost:9", "socks5h://a:b@LocalHost:9"] {
+            assert_eq!(proxy_host(url).as_deref(), Some("localhost"), "{url}");
+        }
     }
 }

@@ -95,7 +95,7 @@ async fn doh_client(
 
 /// Transport-level failures worth retrying over another path. HTTP statuses,
 /// decode and redirect problems are legitimate server answers and are not.
-fn is_transport_error(error: &reqwest::Error) -> bool {
+pub(crate) fn is_transport_error(error: &reqwest::Error) -> bool {
     error.is_connect() || error.is_timeout() || error.is_request()
 }
 
@@ -165,7 +165,7 @@ where
 
 /// An error with every cause behind it. Logged errors go without their URL:
 /// request URLs carry API keys.
-struct Causes<'a>(&'a dyn Error);
+pub(crate) struct Causes<'a>(pub(crate) &'a dyn Error);
 
 impl fmt::Display for Causes<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

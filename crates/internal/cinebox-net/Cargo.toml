@@ -12,6 +12,7 @@ description = "Unified outgoing-HTTP layer: proxy toggle, DoH bypass resolver, r
 [dependencies]
 hickory-resolver = { version = "0.26.4", features = ["https-aws-lc-rs", "webpki-roots"] }
 reqwest.workspace = true
+thiserror.workspace = true
 tokio = { version = "1.54.2", features = ["net", "rt", "time"] }
 tracing.workspace = true
 

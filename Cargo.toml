@@ -11,6 +11,7 @@ members = [
     "crates/internal/cinebox-player",
     "crates/internal/cinebox-youtube",
     "crates/internal/cinebox-skip",
+    "crates/internal/cinebox-plugins",
     "crates/internal/cinebox-android",
     "crates/internal/cinebox-tmdb-proxy",
 ]
@@ -35,6 +36,7 @@ cinebox-torrserver = { path = "crates/internal/cinebox-torrserver" }
 cinebox-player = { path = "crates/internal/cinebox-player" }
 cinebox-youtube = { path = "crates/internal/cinebox-youtube" }
 cinebox-skip = { path = "crates/internal/cinebox-skip" }
+cinebox-plugins = { path = "crates/internal/cinebox-plugins" }
 
 egui = "0.36.2"
 egui_kittest = "0.36.2"
