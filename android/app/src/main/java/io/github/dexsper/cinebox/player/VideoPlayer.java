@@ -252,8 +252,11 @@ public final class VideoPlayer {
             return player;
         }
 
+        // The device's own decoders and passthrough come first; FFmpeg takes the
+        // audio they cannot play: phones rarely decode AC3, E-AC3, DTS or TrueHD.
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(activity)
-                .setEnableDecoderFallback(true);
+                .setEnableDecoderFallback(true)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
 
         AudioAttributes movie = new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)

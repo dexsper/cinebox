@@ -51,6 +51,16 @@ License:  Apache License 2.0
 Copyright © The Android Open Source Project
 https://github.com/androidx/media
 
+Jellyfin Media3 FFmpeg decoder
+----------------
+Location: not in git; Gradle fetches
+          org.jellyfin.media3:media3-ffmpeg-decoder from Maven Central
+          into the APK, with libffmpegJNI.so inside
+Package:  GPL-3.0
+          https://github.com/jellyfin/jellyfin-androidx-media
+FFmpeg:   LGPL-2.1-or-later (git 37c90f55d8)
+          https://git.ffmpeg.org/ffmpeg.git
+
 Libraries the APK gets along with Media3, all under the Apache License 2.0:
           AndroidX Annotation and ExifInterface (The Android Open Source
           Project), Guava (The Guava Authors), Kotlin standard library and
