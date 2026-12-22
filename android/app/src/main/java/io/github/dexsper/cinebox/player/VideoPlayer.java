@@ -31,7 +31,7 @@ import java.util.function.Consumer;
  * The app's video player: Media3 ExoPlayer showing the picture in a SurfaceView
  * below the window, where the Rust side leaves the window clear. Commands come
  * from the Rust thread and run on the main thread; what they change is read
- * back from any thread (crates/cinebox-android/src/player.rs).
+ * back from any thread (crates/internal/cinebox-android/src/player.rs).
  */
 @OptIn(markerClass = UnstableApi.class)
 public final class VideoPlayer {

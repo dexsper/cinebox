@@ -91,5 +91,5 @@ modules:
           - .flatpak-builder
           - target
           - dist
-          - crates/cinebox-player/mpv-src
+          - crates/internal/cinebox-player/mpv-src
       - cargo-sources.json

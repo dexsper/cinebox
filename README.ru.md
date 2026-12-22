@@ -129,7 +129,7 @@ flowchart LR
 [Rust](https://rustup.rs/) **1.95+** и инструменты для вашей платформы:
 
 **Windows 10/11 x64:** MSVC C++ Build Tools, `lib.exe` должен быть в `PATH`.\
-Первая сборка скачает libmpv (около 30 МБ) в `crates/cinebox-player/mpv-src/`.
+Первая сборка скачает libmpv (около 30 МБ) в `crates/internal/cinebox-player/mpv-src/`.
 
 **Linux:** компилятор C, `pkg-config` и системная libmpv 0.35+ с заголовками.
 

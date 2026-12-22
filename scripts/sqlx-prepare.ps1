@@ -1,4 +1,4 @@
-# Refresh crates/cinebox-core/.sqlx after changing query! or migrations.
+# Refresh crates/internal/cinebox-core/.sqlx after changing query! or migrations.
 # Does not edit .cargo/config.toml — SQLX_OFFLINE is overridden for this process only.
 #
 #   pwsh scripts/sqlx-prepare.ps1
@@ -15,11 +15,11 @@ if (-not (Get-Command sqlx -ErrorAction SilentlyContinue)) {
 }
 
 $repo = Split-Path -Parent $PSScriptRoot
-$core = Join-Path $repo "crates\cinebox-core"
+$core = Join-Path $repo "crates\internal\cinebox-core"
 Set-Location $repo
 
 $env:SQLX_OFFLINE = "false"
-$env:DATABASE_URL = "sqlite:crates/cinebox-core/.sqlx-prepare.sqlite"
+$env:DATABASE_URL = "sqlite:crates/internal/cinebox-core/.sqlx-prepare.sqlite"
 
 Get-ChildItem -Path $core -Filter ".sqlx-prepare.sqlite*" -ErrorAction SilentlyContinue |
     Remove-Item -Force

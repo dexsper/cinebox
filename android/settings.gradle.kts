@@ -31,7 +31,7 @@ fun rustlsPlatformVerifierMaven(): File {
         commandLine(
             "cargo", "metadata", "--format-version", "1",
             "--filter-platform", "aarch64-linux-android",
-            "--manifest-path", "crates/cinebox-android/Cargo.toml",
+            "--manifest-path", "crates/internal/cinebox-android/Cargo.toml",
         )
     }.standardOutput.asText.get()
 

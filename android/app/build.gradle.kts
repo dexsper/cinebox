@@ -70,7 +70,7 @@ android {
         // Robolectric reads targetSdk from the merged manifest; without it, it runs an old API level.
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            // The JNI contract both sides are tested against (crates/cinebox-android/src/contract.rs).
+            // The JNI contract both sides are tested against (crates/internal/cinebox-android/src/contract.rs).
             it.systemProperty("cinebox.jniContract", rootDir.resolve("jni-contract.json").path)
         }
     }

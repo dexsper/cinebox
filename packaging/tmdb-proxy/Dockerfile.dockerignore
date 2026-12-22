@@ -18,7 +18,7 @@ target/
 **/*.sqlite-shm
 
 # libmpv the player's build script downloads; the proxy does not link it
-crates/cinebox-player/mpv-src/
+crates/internal/cinebox-player/mpv-src/
 
 # Android Gradle state and native libraries
 android/.gradle/

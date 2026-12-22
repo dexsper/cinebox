@@ -2,17 +2,17 @@
 resolver = "3"
 members = [
     "cinebox",
-    "crates/cinebox-core",
-    "crates/cinebox-typograf",
-    "crates/cinebox-net",
-    "crates/cinebox-tmdb",
-    "crates/cinebox-indexer",
-    "crates/cinebox-torrserver",
-    "crates/cinebox-player",
-    "crates/cinebox-youtube",
-    "crates/cinebox-skip",
-    "crates/cinebox-android",
-    "crates/cinebox-tmdb-proxy",
+    "crates/internal/cinebox-core",
+    "crates/internal/cinebox-typograf",
+    "crates/internal/cinebox-net",
+    "crates/internal/cinebox-tmdb",
+    "crates/internal/cinebox-indexer",
+    "crates/internal/cinebox-torrserver",
+    "crates/internal/cinebox-player",
+    "crates/internal/cinebox-youtube",
+    "crates/internal/cinebox-skip",
+    "crates/internal/cinebox-android",
+    "crates/internal/cinebox-tmdb-proxy",
 ]
 
 [workspace.package]
@@ -25,15 +25,15 @@ repository = "https://github.com/dexsper/cinebox"
 homepage = "https://github.com/dexsper/cinebox"
 
 [workspace.dependencies]
-cinebox-core = { path = "crates/cinebox-core" }
-cinebox-typograf = { path = "crates/cinebox-typograf" }
-cinebox-net = { path = "crates/cinebox-net" }
-cinebox-tmdb = { path = "crates/cinebox-tmdb" }
-cinebox-indexer = { path = "crates/cinebox-indexer" }
-cinebox-torrserver = { path = "crates/cinebox-torrserver" }
-cinebox-player = { path = "crates/cinebox-player" }
-cinebox-youtube = { path = "crates/cinebox-youtube" }
-cinebox-skip = { path = "crates/cinebox-skip" }
+cinebox-core = { path = "crates/internal/cinebox-core" }
+cinebox-typograf = { path = "crates/internal/cinebox-typograf" }
+cinebox-net = { path = "crates/internal/cinebox-net" }
+cinebox-tmdb = { path = "crates/internal/cinebox-tmdb" }
+cinebox-indexer = { path = "crates/internal/cinebox-indexer" }
+cinebox-torrserver = { path = "crates/internal/cinebox-torrserver" }
+cinebox-player = { path = "crates/internal/cinebox-player" }
+cinebox-youtube = { path = "crates/internal/cinebox-youtube" }
+cinebox-skip = { path = "crates/internal/cinebox-skip" }
 
 egui = "0.36.2"
 egui_kittest = "0.36.2"

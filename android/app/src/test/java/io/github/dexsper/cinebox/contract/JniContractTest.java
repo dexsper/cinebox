@@ -32,7 +32,7 @@ import java.util.stream.Stream;
 
 /**
  * Checks the Java side against android/jni-contract.json. The Rust side has
- * the same checks (crates/cinebox-android/src/contract/tests.rs).
+ * the same checks (crates/internal/cinebox-android/src/contract/tests.rs).
  */
 @RunWith(RobolectricTestRunner.class)
 public class JniContractTest {

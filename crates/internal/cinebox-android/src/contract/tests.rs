@@ -17,7 +17,7 @@ use super::formats::{parse_tracks, request_headers, split_decoder_format};
 use super::methods::{JavaMethod, activity, player_state, video_player};
 use crate::natives;
 
-const CONTRACT: &str = include_str!("../../../../android/jni-contract.json");
+const CONTRACT: &str = include_str!("../../../../../android/jni-contract.json");
 const PACKAGE: &str = "io/github/dexsper/cinebox/";
 const SEEK_SECONDS: f64 = 12.5;
 

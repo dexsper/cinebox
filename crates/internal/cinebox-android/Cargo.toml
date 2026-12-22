@@ -17,7 +17,7 @@ crate-type = ["cdylib"]
 # The JNI contract and the native methods build on any host too, so that the
 # workspace's `cargo test` checks them against android/jni-contract.json.
 [dependencies]
-cinebox = { path = "../../cinebox" }
+cinebox = { path = "../../../cinebox" }
 cinebox-player.workspace = true
 eframe.workspace = true
 jni = { version = "0.22.5", default-features = false }

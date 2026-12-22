@@ -2,7 +2,7 @@ package io.github.dexsper.cinebox.bridge;
 
 /**
  * Calls into the Rust app. The Rust library registers these methods as it
- * loads (crates/cinebox-android/src/natives.rs); their names and signatures
+ * loads (crates/internal/cinebox-android/src/natives.rs); their names and signatures
  * are in android/jni-contract.json. Safe from any thread.
  */
 final class Natives {

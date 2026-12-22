@@ -4,7 +4,7 @@
 .vscode/
 *.pdb
 .cursor/
-crates/cinebox-player/mpv-src/
+crates/internal/cinebox-player/mpv-src/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

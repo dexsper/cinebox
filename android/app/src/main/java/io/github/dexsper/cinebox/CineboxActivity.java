@@ -31,7 +31,7 @@ import io.github.dexsper.cinebox.text.TextPurpose;
 /**
  * The app's only activity. The Rust library draws and runs the app; the
  * {@link CalledFromRust} methods here are what it calls for things only Java
- * can reach, from its own thread (crates/cinebox-android/src/device.rs).
+ * can reach, from its own thread (crates/internal/cinebox-android/src/device.rs).
  */
 public final class CineboxActivity extends NativeActivity {
     // NativeActivity opens the library by path, outside the class loader, so

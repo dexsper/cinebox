@@ -1,5 +1,5 @@
 {
-  "$comment": "JNI boundary between android/app and crates/cinebox-android; both sides are tested against it.",
+  "$comment": "JNI boundary between android/app and crates/internal/cinebox-android; both sides are tested against it.",
   "natives": {
     "class": "io/github/dexsper/cinebox/bridge/Natives",
     "methods": {

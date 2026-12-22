@@ -23,7 +23,7 @@ const PRESETS_PATH: &str = "dexsper/cinebox/master/presets/services.json";
 /// File name of the user's own additions, next to `settings.json`.
 pub const USER_PRESETS_FILE: &str = "presets.json";
 
-const BUNDLED: &str = include_str!("../../../presets/services.json");
+const BUNDLED: &str = include_str!("../../../../presets/services.json");
 
 const DEFAULT_MDNS_SERVICE: &str = "_torrserver._tcp.local.";
 

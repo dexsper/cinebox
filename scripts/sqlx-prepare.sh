@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refresh crates/cinebox-core/.sqlx after changing query! or migrations.
+# Refresh crates/internal/cinebox-core/.sqlx after changing query! or migrations.
 # Does not edit .cargo/config.toml — SQLX_OFFLINE is overridden for this process only.
 #
 #   ./scripts/sqlx-prepare.sh
@@ -17,11 +17,11 @@ if ! command -v sqlx >/dev/null 2>&1; then
 fi
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-core="$repo/crates/cinebox-core"
+core="$repo/crates/internal/cinebox-core"
 cd "$repo"
 
 export SQLX_OFFLINE=false
-export DATABASE_URL=sqlite:crates/cinebox-core/.sqlx-prepare.sqlite
+export DATABASE_URL=sqlite:crates/internal/cinebox-core/.sqlx-prepare.sqlite
 
 rm -f "$core"/.sqlx-prepare.sqlite "$core"/.sqlx-prepare.sqlite-wal "$core"/.sqlx-prepare.sqlite-shm
 sqlx database setup --database-url "$DATABASE_URL" --source "$core/migrations"

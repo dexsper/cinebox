@@ -18,15 +18,15 @@ Copyright © 2017 IBM Corp. Reserved Font Name "Plex"
 
 typograf
 ----------------
-Path:    crates/cinebox-typograf
-License: MIT (crates/cinebox-typograf/LICENSE.md)
+Path:    crates/internal/cinebox-typograf
+License: MIT (crates/internal/cinebox-typograf/LICENSE.md)
 Copyright © 2014–2025 Denis Seleznev <hcodes@yandex.ru>
 https://github.com/typograf/typograf
 
 libmpv
 ----------------
 Location: not in git; the Windows build of cinebox-player writes
-          libmpv-2.dll to crates/cinebox-player/mpv-src
+          libmpv-2.dll to crates/internal/cinebox-player/mpv-src
 mpv:      GPL-2.0-or-later
           https://github.com/mpv-player/mpv
 Build:    shinchiro mpv-dev 20260829 (git e8673660ab)

@@ -124,7 +124,7 @@ For hacking on the code, or if there is no release yet.
 [Rust](https://rustup.rs/) **1.95+**, plus for your platform:
 
 **Windows 10/11 x64:** MSVC C++ Build Tools, with `lib.exe` on `PATH`.\
-The first build downloads libmpv (about 30 MB) into `crates/cinebox-player/mpv-src/`.
+The first build downloads libmpv (about 30 MB) into `crates/internal/cinebox-player/mpv-src/`.
 
 **Linux:** a C compiler, `pkg-config`, and the system libmpv 0.35+ with headers.
 
