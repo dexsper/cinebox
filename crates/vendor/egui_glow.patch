@@ -1,0 +1,166 @@
+diff --git a/src/painter.rs b/src/painter.rs
+index 8a68de1..b0db41c 100644
+--- a/src/painter.rs
++++ b/src/painter.rs
+@@ -88,6 +88,10 @@ pub struct Painter {
+     u_screen_size: glow::UniformLocation,
+     u_sampler: glow::UniformLocation,
+     is_webgl_1: bool,
++
++    /// OpenGL ES 2 and WebGL 1 only guarantee 16-bit indices.
++    supports_u32_indices: bool,
++
+     vao: crate::vao::VertexArrayObject,
+     srgb_textures: bool,
+     supports_srgb_framebuffer: bool,
+@@ -172,6 +176,12 @@ impl Painter {
+ 
+         let supported_extensions = gl.supported_extensions();
+         log::trace!("OpenGL extensions: {supported_extensions:?}");
++        let supports_u32_indices = !is_webgl_1
++            || supported_extensions
++                .iter()
++                .any(|extension| extension.ends_with("OES_element_index_uint"));
++        log::debug!("32-bit index support: {supports_u32_indices}");
++
+         let srgb_textures = false; // egui wants normal sRGB-unaware textures
+ 
+         let supports_srgb_framebuffer = !cfg!(target_arch = "wasm32")
+@@ -259,6 +269,7 @@ impl Painter {
+                 u_screen_size,
+                 u_sampler,
+                 is_webgl_1,
++                supports_u32_indices,
+                 vao,
+                 srgb_textures,
+                 supports_srgb_framebuffer,
+@@ -470,12 +481,39 @@ impl Painter {
+     #[inline(never)] // Easier profiling
+     fn paint_mesh(&mut self, mesh: &Mesh) {
+         debug_assert!(mesh.is_valid(), "Mesh is not valid");
+-        if let Some(texture) = self.texture(mesh.texture_id) {
++        if self.supports_u32_indices {
++            self.paint_triangles(
++                mesh.texture_id,
++                &mesh.vertices,
++                &mesh.indices,
++                glow::UNSIGNED_INT,
++            );
++        } else {
++            for mesh in mesh.clone().split_to_u16() {
++                self.paint_triangles(
++                    mesh.texture_id,
++                    &mesh.vertices,
++                    &mesh.indices,
++                    glow::UNSIGNED_SHORT,
++                );
++            }
++        }
++    }
++
++    /// `index_type` is the OpenGL name of `Index`.
++    fn paint_triangles<Index: bytemuck::NoUninit>(
++        &self,
++        texture_id: egui::TextureId,
++        vertices: &[Vertex],
++        indices: &[Index],
++        index_type: u32,
++    ) {
++        if let Some(texture) = self.texture(texture_id) {
+             unsafe {
+                 self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+                 self.gl.buffer_data_u8_slice(
+                     glow::ARRAY_BUFFER,
+-                    bytemuck::cast_slice(&mesh.vertices),
++                    bytemuck::cast_slice(vertices),
+                     glow::STREAM_DRAW,
+                 );
+ 
+@@ -483,7 +521,7 @@ impl Painter {
+                     .bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.element_array_buffer));
+                 self.gl.buffer_data_u8_slice(
+                     glow::ELEMENT_ARRAY_BUFFER,
+-                    bytemuck::cast_slice(&mesh.indices),
++                    bytemuck::cast_slice(indices),
+                     glow::STREAM_DRAW,
+                 );
+ 
+@@ -491,17 +529,13 @@ impl Painter {
+             }
+ 
+             unsafe {
+-                self.gl.draw_elements(
+-                    glow::TRIANGLES,
+-                    mesh.indices.len() as i32,
+-                    glow::UNSIGNED_INT,
+-                    0,
+-                );
++                self.gl
++                    .draw_elements(glow::TRIANGLES, indices.len() as i32, index_type, 0);
+             }
+ 
+             check_for_gl_error!(&self.gl, "paint_mesh");
+         } else {
+-            log::warn!("Failed to find texture {:?}", mesh.texture_id);
++            log::warn!("Failed to find texture {texture_id:?}");
+         }
+     }
+ 
+diff --git a/src/shader/fragment.glsl b/src/shader/fragment.glsl
+index 07a931b..e7b94bf 100644
+--- a/src/shader/fragment.glsl
++++ b/src/shader/fragment.glsl
+@@ -1,7 +1,8 @@
+ #ifdef GL_ES
+     // To avoid weird distortion issues when rendering text etc, we want highp if possible.
+     // But apparently some devices don't support it, so we have to check first.
+-    #if defined(GL_FRAGMENT_PRECISION_HIGH) && GL_FRAGMENT_PRECISION_HIGH == 1
++    // GLSL ES 1.00 rejects an undefined macro in `#if`, even after `defined(X) &&`.
++    #ifdef GL_FRAGMENT_PRECISION_HIGH
+         precision highp float;
+     #else
+         precision mediump float;
+diff --git a/src/shader/vertex.glsl b/src/shader/vertex.glsl
+index 0c6e9d2..84ed7ef 100644
+--- a/src/shader/vertex.glsl
++++ b/src/shader/vertex.glsl
+@@ -9,13 +9,8 @@
+ #endif
+ 
+ #ifdef GL_ES
+-    // To avoid weird distortion issues when rendering text etc, we want highp if possible.
+-    // But apparently some devices don't support it, so we have to check first.
+-    #if defined(GL_FRAGMENT_PRECISION_HIGH) && GL_FRAGMENT_PRECISION_HIGH == 1
+-        precision highp float;
+-    #else
+-        precision mediump float;
+-    #endif
++    // Vertex shaders always support highp, unlike fragment shaders.
++    precision highp float;
+ #endif
+ 
+ uniform vec2 u_screen_size;
+diff --git a/src/vao.rs b/src/vao.rs
+index bb95293..e082da4 100644
+--- a/src/vao.rs
++++ b/src/vao.rs
+@@ -1,5 +1,4 @@
+ #![expect(unsafe_code)]
+-#![expect(clippy::unwrap_used)]
+ 
+ use glow::HasContext as _;
+ 
+@@ -33,9 +32,11 @@ impl VertexArrayObject {
+         vbo: glow::Buffer,
+         buffer_infos: Vec<BufferInfo>,
+     ) -> Self {
+-        let vao = if supports_vao(gl) {
++        // Android hands out no-op stubs for entry points it cannot resolve.
++        let vao = if supports_vao(gl)
++            && let Ok(vao) = unsafe { gl.create_vertex_array() }
++        {
+             unsafe {
+-                let vao = gl.create_vertex_array().unwrap();
+                 check_for_gl_error!(gl, "create_vertex_array");
+ 
+                 // Store state in the VAO:

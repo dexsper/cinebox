@@ -1809,19 +1809,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/egui_glow/egui_glow-0.36.2.crate",
-        "sha256": "606ed4167daf341e5753d703285c4c1d562324b2c07aa8f405cd7d066fe58f3b",
-        "dest": "cargo/vendor/egui_glow-0.36.2"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"606ed4167daf341e5753d703285c4c1d562324b2c07aa8f405cd7d066fe58f3b\", \"files\": {}}",
-        "dest": "cargo/vendor/egui_glow-0.36.2",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/egui_kittest/egui_kittest-0.36.2.crate",
         "sha256": "5eb3f3effb2726fee23449293e67acbf6cc6ce35525b1722bd5743bb348114d5",
         "dest": "cargo/vendor/egui_kittest-0.36.2"
