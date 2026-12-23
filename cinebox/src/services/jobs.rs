@@ -3,6 +3,7 @@
 mod catalog;
 mod health;
 mod skip;
+mod sources;
 mod torrents;
 mod torrserver_sync;
 mod youtube;
@@ -13,6 +14,12 @@ pub(crate) use catalog::{
 };
 pub(crate) use health::{ping_parser, ping_tmdb, ping_torrserver, probe_tmdb_proxy, speed_test};
 pub(crate) use skip::{fetch_skip_choices, fetch_skip_segments, save_skip_choice, skip_cache_id};
+#[cfg(test)]
+pub(crate) use sources::test_details;
+pub(crate) use sources::{
+    OpenRelease, ReleaseFiles, StreamCall, card_key, find_in_source, forget_last_source, last_source, load_releases,
+    open_release, open_stream, remember_source, shared_key, source_title,
+};
 pub(crate) use torrents::{OpenMagnet, StreamFile, load_torrents, open_magnet, wait_stream};
 pub(crate) use torrserver_sync::{SYNC_INTERVAL, SyncOutcome, sync_from_server};
 pub(crate) use youtube::resolve_youtube;
@@ -46,6 +53,8 @@ pub(crate) enum JobError {
     Plugins(#[from] cinebox_plugins::RegistryError),
     #[error(transparent)]
     PluginCall(#[from] cinebox_plugins::CallError),
+    #[error(transparent)]
+    PluginStore(#[from] cinebox_plugins::StoreError),
 }
 
 /// Network snapshot shared by TMDB and parser jobs (the setting is global).

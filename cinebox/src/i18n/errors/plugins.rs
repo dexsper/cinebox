@@ -7,6 +7,7 @@ use cinebox_plugins::{
 use rust_i18n::t;
 
 use super::{UserError, advised, brief};
+use crate::app::nav::SettingsPage;
 
 pub(super) fn registry(error: &RegistryError) -> UserError {
     match error {
@@ -70,13 +71,21 @@ fn package(error: &PackageError) -> UserError {
     }
 }
 
+fn login(message: &str) -> UserError {
+    let user = brief("plugin_needs_login").fix(SettingsPage::Plugins);
+    UserError { hint: said(message), ..user }
+}
+
 pub(super) fn call(error: &CallError) -> UserError {
     match error {
-        CallError::NeedsLogin(message) => UserError { hint: said(message), ..brief("plugin_needs_login") },
+        CallError::NeedsLogin(message) => login(message),
         CallError::Failed(failure) => UserError { hint: said(&failure.message), ..brief("plugin_failed") },
         CallError::TimedOut => brief("plugin_timed_out"),
-        CallError::Stopped(reason) => stop(reason),
-        CallError::Unavailable => brief("plugin_off"),
+        CallError::WrongAnswer { .. } => brief("plugin_wrong_answer"),
+        // These two go away on their own or with a restart of the app.
+        CallError::Stopped(reason @ (StopReason::Closed | StopReason::NoRoom)) => stop(reason),
+        CallError::Stopped(reason) => stop(reason).fix(SettingsPage::Plugins),
+        CallError::Unavailable => brief("plugin_off").fix(SettingsPage::Plugins),
         _ => UserError::new(t!("common.failed")),
     }
 }
@@ -121,6 +130,39 @@ mod tests {
     fn an_empty_message_of_a_plugin_is_no_hint() {
         assert_eq!(call(&CallError::NeedsLogin(" ".to_owned())).hint, None);
         assert_eq!(call(&CallError::NeedsLogin("No token".to_owned())).hint.as_deref(), Some("No token"));
+    }
+
+    #[test]
+    fn a_plugin_that_needs_a_login_points_to_its_settings() {
+        let error = CallError::NeedsLogin("No token".to_owned());
+
+        let user = call(&error);
+
+        assert_eq!(user.fix, Some(SettingsPage::Plugins));
+    }
+
+    #[test]
+    fn a_plugin_that_stays_stopped_points_to_its_settings() {
+        let user = call(&CallError::Stopped(StopReason::Hung));
+
+        assert_eq!(user.fix, Some(SettingsPage::Plugins));
+    }
+
+    #[test]
+    fn a_plugin_that_was_just_closed_can_be_asked_again() {
+        let user = call(&CallError::Stopped(StopReason::Closed));
+
+        assert_eq!(user.fix, None);
+    }
+
+    #[test]
+    fn a_wrong_answer_of_a_plugin_has_its_own_text() {
+        let _guard = crate::i18n::lock_locale();
+        let error = CallError::WrongAnswer { what: "stream", reason: "no url".to_owned() };
+
+        let user = call(&error);
+
+        assert_eq!(user.title, t!("error.plugin_wrong_answer"));
     }
 
     #[test]

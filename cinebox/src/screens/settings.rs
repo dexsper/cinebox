@@ -178,6 +178,16 @@ mod tests {
     }
 
     #[test]
+    fn opens_straight_on_the_plugins() {
+        let mut screen = SettingsScreen::default();
+
+        screen.open_at(SettingsPage::Plugins, 0.0);
+
+        assert!(screen.is_open());
+        assert_eq!(screen.category, Some(CategoryId::Plugins));
+    }
+
+    #[test]
     fn back_leaves_category_then_closes() {
         let mut screen = SettingsScreen::default();
 

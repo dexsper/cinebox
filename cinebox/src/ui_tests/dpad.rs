@@ -11,7 +11,7 @@
 
 mod changes;
 mod home;
-mod plugins;
+pub(super) mod plugins;
 mod walks;
 
 use std::collections::HashMap;
@@ -44,15 +44,15 @@ struct QuietTv;
 impl Device for QuietTv {}
 
 /// The app on a TV, and the locale held for as long as it reads its labels.
-struct Tv {
-    harness: Harness<'static, Running>,
+pub(super) struct Tv {
+    pub(super) harness: Harness<'static, Running>,
     /// The app asked the system to close it, as Back does at the root.
     is_closed: bool,
     _locale: MutexGuard<'static, ()>,
 }
 
 /// The app once the harness gave it a context, run the way eframe runs it.
-struct Running {
+pub(super) struct Running {
     app: Option<App>,
     frame: eframe::Frame,
 }
@@ -184,7 +184,7 @@ impl Arrow {
 }
 
 impl Tv {
-    fn new(services: Services) -> Self {
+    pub(super) fn new(services: Services) -> Self {
         Self::with_device(services, Arc::new(QuietTv))
     }
 
@@ -214,7 +214,7 @@ impl Tv {
     }
 
     /// One frame through the hook eframe runs before the app sees its input.
-    fn frame(&mut self) {
+    pub(super) fn frame(&mut self) {
         let ctx = self.harness.ctx.clone();
         let mut input = std::mem::take(self.harness.input_mut());
         if let Some(app) = self.harness.state_mut().app.as_mut() {
@@ -230,7 +230,7 @@ impl Tv {
     }
 
     /// Enough frames for focus to move in, a page to glide and the rail to open.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..4 {
             self.frame();
         }
@@ -275,7 +275,7 @@ impl Tv {
     }
 
     /// The remote's Back.
-    fn back(&mut self) {
+    pub(super) fn back(&mut self) {
         self.press(Key::BrowserBack);
     }
 
@@ -303,7 +303,7 @@ impl Tv {
         self.settle();
     }
 
-    fn focused(&self) -> Option<Id> {
+    pub(super) fn focused(&self) -> Option<Id> {
         self.harness.ctx.memory(egui::Memory::focused)
     }
 
@@ -313,7 +313,7 @@ impl Tv {
         self.settle();
     }
 
-    fn app(&mut self) -> &mut App {
+    pub(super) fn app(&mut self) -> &mut App {
         let app = self.harness.state_mut().app.as_mut();
         app.expect("the app boots on the first frame, before any test step")
     }

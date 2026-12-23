@@ -60,6 +60,8 @@ struct State {
     /// A stop to refocus at the start of the next frame, the first it exists
     /// in: a field's once its typing ended, a screen's that Back returns to.
     return_to: Option<Id>,
+    /// See [`FocusMark::behind_popup`].
+    behind_popup: Option<Id>,
     /// The stop that held the focus until it left the screen, like a poster
     /// while Home reads its shelves again: it takes the focus back once it returns.
     vanished: Option<Id>,
@@ -85,6 +87,15 @@ struct State {
     pointer: Option<Pos2>,
     /// An arrow switched to the keys this frame, so focus is placed, not moved.
     is_placing: bool,
+}
+
+/// Where the focus was on a screen when another one opened over it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FocusMark {
+    pub focused: Option<Id>,
+
+    /// The stop that gets the focus once the popup that was open there closes.
+    pub behind_popup: Option<Id>,
 }
 
 fn state_id() -> Id {
@@ -238,16 +249,35 @@ fn needs_reveal(response: &Response) -> bool {
     true
 }
 
-/// Put the D-pad back on `id` of a screen that is built from the next frame
+/// Where the focus is now, for [`return_to`].
+#[must_use]
+pub(crate) fn mark(ctx: &Context) -> FocusMark {
+    let focused = ctx.memory(egui::Memory::focused);
+    let behind_popup = with_state(ctx, |state| state.modal.and(state.before_modal));
+
+    FocusMark { focused, behind_popup }
+}
+
+/// Put the D-pad back where it was on a screen that is built from the next frame
 /// on, like the poster a screen was opened from when Back returns to it.
-pub(crate) fn return_to(ctx: &Context, id: Id) {
+pub(crate) fn return_to(ctx: &Context, mark: FocusMark) {
+    if mark == FocusMark::default() {
+        return;
+    }
+
     if !directional(ctx) {
-        ctx.memory_mut(|mem| mem.request_focus(id));
+        if let Some(id) = mark.focused {
+            ctx.memory_mut(|mem| mem.request_focus(id));
+        }
+
         return;
     }
 
     // Focused now, the stop would be missing from this frame's accessibility tree.
-    with_state(ctx, |state| state.return_to = Some(id));
+    with_state(ctx, |state| {
+        state.return_to = mark.focused;
+        state.behind_popup = mark.behind_popup;
+    });
     ctx.request_repaint();
 }
 

@@ -1,6 +1,6 @@
 //! Which addresses a plugin may reach.
 
-use cinebox_net::Reach;
+use cinebox_net::{Reach, is_internet_host};
 use url::Url;
 
 use super::FetchError;
@@ -39,5 +39,13 @@ impl Access {
         }
 
         Err(FetchError::NotAllowed(host))
+    }
+
+    /// Whether the player may open `url`. Any public site will do: nobody can foresee where a video is served from.
+    #[must_use]
+    pub(crate) fn can_play(&self, url: &Url) -> bool {
+        let is_own_server = matches!(self.reach(url), Ok(Reach::Anywhere));
+
+        is_own_server || url.host_str().is_some_and(is_internet_host)
     }
 }

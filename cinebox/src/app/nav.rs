@@ -2,6 +2,8 @@ use cinebox_core::{CatalogItem, CreditPerson, LibraryList, MediaKind, Section, T
 use cinebox_tmdb::ShelfId;
 
 use crate::screens::discover::DiscoverFilters;
+use crate::screens::source_popup::PickedSource;
+use crate::widgets::focus::FocusMark;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Screen {
@@ -14,6 +16,7 @@ pub(crate) enum Screen {
     Media { kind: MediaKind, id: TmdbId },
     Person { id: TmdbId },
     Torrents { kind: MediaKind, id: TmdbId },
+    Source { kind: MediaKind, id: TmdbId },
     Player { kind: MediaKind, id: TmdbId },
 }
 
@@ -66,9 +69,12 @@ impl Screen {
             Self::Section { section } | Self::Discover { section } => Some(RailEntry::Section(section)),
             Self::Category { id } => Some(shelf_rail_entry(id)),
             Self::Library => Some(RailEntry::Library),
-            Self::Search | Self::Media { .. } | Self::Person { .. } | Self::Torrents { .. } | Self::Player { .. } => {
-                None
-            }
+            Self::Search
+            | Self::Media { .. }
+            | Self::Person { .. }
+            | Self::Torrents { .. }
+            | Self::Source { .. }
+            | Self::Player { .. } => None,
         }
     }
 }
@@ -88,6 +94,7 @@ pub(crate) enum SettingsPage {
     Parser,
     TorrServer,
     Tmdb,
+    Plugins,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,19 +111,20 @@ pub(crate) enum NavAction {
     OpenMedia { item: CatalogItem },
     OpenPerson { person: CreditPerson },
     WatchTorrents,
+    WatchSource(Box<PickedSource>),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Nav {
     stack: Vec<Screen>,
-    /// Widget focused on each stacked screen when the next one opened, so Back
-    /// on a remote lands where the user left off.
-    focus: Vec<Option<egui::Id>>,
+    /// Where the focus was on each stacked screen when the next one opened, so
+    /// Back on a remote lands where the user left off.
+    focus: Vec<FocusMark>,
 }
 
 impl Nav {
     pub(crate) fn new() -> Self {
-        Self { stack: vec![Screen::Home], focus: vec![None] }
+        Self { stack: vec![Screen::Home], focus: vec![FocusMark::default()] }
     }
 
     pub(crate) fn current(&self) -> Screen {
@@ -131,7 +139,7 @@ impl Nav {
     pub(crate) fn push(&mut self, screen: Screen) {
         if self.current() != screen {
             self.stack.push(screen);
-            self.focus.push(None);
+            self.focus.push(FocusMark::default());
         }
     }
 
@@ -149,16 +157,16 @@ impl Nav {
         self.push(screen);
     }
 
-    /// Remember the focused widget of the current screen.
-    pub(crate) fn mark_focus(&mut self, id: Option<egui::Id>) {
+    /// Remember where the focus is on the current screen.
+    pub(crate) fn mark_focus(&mut self, mark: FocusMark) {
         if let Some(slot) = self.focus.last_mut() {
-            *slot = id;
+            *slot = mark;
         }
     }
 
     /// Focus remembered for the current screen.
-    pub(crate) fn focus_mark(&self) -> Option<egui::Id> {
-        self.focus.last().copied().flatten()
+    pub(crate) fn focus_mark(&self) -> FocusMark {
+        self.focus.last().copied().unwrap_or_default()
     }
 }
 
@@ -247,16 +255,50 @@ mod tests {
     }
 
     #[test]
-    fn focus_mark_returns_with_its_screen() {
+    fn back_from_a_source_returns_to_the_title() {
         let mut nav = Nav::new();
-        let poster = egui::Id::new("poster");
-
-        nav.mark_focus(Some(poster));
-        nav.push(Screen::Library);
-        assert_eq!(nav.focus_mark(), None);
+        let movie = Screen::Media { kind: MediaKind::Movie, id: TmdbId::new(1) };
+        let source = Screen::Source { kind: MediaKind::Movie, id: TmdbId::new(1) };
+        nav.push(movie);
+        nav.push(source);
 
         nav.pop();
-        assert_eq!(nav.focus_mark(), Some(poster));
+
+        assert_eq!(nav.current(), movie);
+    }
+
+    #[test]
+    fn back_from_the_player_returns_to_the_source() {
+        let mut nav = Nav::new();
+        let source = Screen::Source { kind: MediaKind::Movie, id: TmdbId::new(1) };
+        let player = Screen::Player { kind: MediaKind::Movie, id: TmdbId::new(1) };
+        nav.push(source);
+        nav.push(player);
+
+        nav.pop();
+
+        assert_eq!(nav.current(), source);
+    }
+
+    #[test]
+    fn source_shows_no_side_menu() {
+        let source = Screen::Source { kind: MediaKind::Movie, id: TmdbId::new(1) };
+
+        assert!(!source.shows_rail());
+        assert_eq!(source.rail_entry(), None);
+    }
+
+    #[test]
+    fn focus_mark_returns_with_its_screen() {
+        let mut nav = Nav::new();
+        let poster = FocusMark { focused: Some(egui::Id::new("poster")), ..FocusMark::default() };
+
+        nav.mark_focus(poster);
+        nav.push(Screen::Library);
+        assert_eq!(nav.focus_mark(), FocusMark::default());
+
+        nav.pop();
+        assert_eq!(nav.focus_mark(), poster);
         assert!(nav.is_root());
     }
 

@@ -1,184 +1,19 @@
 //! Torrent explorer state.
 
-use cinebox_core::{MediaDetails, MediaKind, QualityBand, Section, TmdbId};
+use cinebox_core::{MediaDetails, MediaKind, QualityBand, TmdbId};
 use cinebox_indexer::{SortMode, TorrentFilter, TorrentHit, filtered_hits, sort_hits};
 use cinebox_torrserver::AddSpec;
-use rust_i18n::t;
 
 use crate::i18n::errors::UserError;
-use crate::theme;
+use crate::screens::files::{FileList, FilesPane};
+use crate::screens::title_pane::MovieBits;
 use crate::widgets::lazy_rows::LazyRows;
-
-#[derive(Debug, Clone)]
-pub(crate) struct MovieBits {
-    pub title: String,
-    pub overview: Option<String>,
-    pub year: Option<u16>,
-    pub vote: Option<f32>,
-    pub certification: Option<String>,
-    pub poster_path: Option<String>,
-    pub backdrop_path: Option<String>,
-    pub number_of_seasons: Option<u32>,
-    pub section: Section,
-    /// Precomputed "year, country | country" line for the left pane.
-    pub head_line: String,
-    /// Precomputed ", "-joined genres line; empty when there are none.
-    pub genres_line: String,
-}
-
-impl MovieBits {
-    pub(crate) fn from_details(details: &MediaDetails) -> Self {
-        let genres: Vec<&str> = details.genres.iter().take(3).map(String::as_str).collect();
-
-        Self {
-            title: details.title.clone(),
-            overview: details.overview.clone(),
-            year: details.year,
-            vote: details.vote,
-            certification: details.certification.clone(),
-            poster_path: details.poster_path.clone(),
-            backdrop_path: details.backdrop_path.clone(),
-            number_of_seasons: details.number_of_seasons,
-            section: cinebox_tmdb::classify(details.kind, &details.genre_ids, details.original_language.as_deref()),
-            head_line: head_line(details.year, &details.countries),
-            genres_line: genres.join(", "),
-        }
-    }
-}
-
-fn head_line(year: Option<u16>, countries: &[String]) -> String {
-    let mut parts = Vec::new();
-
-    if let Some(year) = year {
-        parts.push(year.to_string());
-    }
-
-    if !countries.is_empty() {
-        let countries = countries.iter().take(5).cloned().collect::<Vec<_>>().join(" | ");
-        parts.push(countries);
-    }
-
-    parts.join(", ")
-}
 
 #[derive(Debug, Clone)]
 pub(crate) enum TorrentHits {
     Loading,
     Ready(Vec<TorrentHit>),
     Failed(UserError),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct TorrentFileRow {
-    pub id: i32,
-    pub path: String,
-    pub length: u64,
-    pub timecode: f64,
-    pub number: u32,
-    pub season: Option<u32>,
-    pub episode: Option<u32>,
-    pub title: String,
-    pub still_url: Option<String>,
-    pub runtime_minutes: Option<u32>,
-    pub air_date: Option<String>,
-}
-
-/// "Season N · Episode M" line shared by the files modal and player playlist.
-#[must_use]
-pub(crate) fn season_episode_line(season: u32, episode: Option<u32>) -> String {
-    let line = format!("{} {season}", t!("media.season"));
-
-    let Some(episode) = episode else {
-        return line;
-    };
-
-    format!("{line}  ·  {} {episode}", t!("media.episode"))
-}
-
-impl TorrentFileRow {
-    #[must_use]
-    pub(crate) fn progress(&self) -> f32 {
-        if self.timecode <= 0.0 {
-            return 0.0;
-        }
-        let Some(mins) = self.runtime_minutes.filter(|n| *n > 0) else {
-            return 0.0;
-        };
-        let duration = f64::from(mins) * 60.0;
-        theme::fraction(self.timecode / duration)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ReadyFiles {
-    pub hash: String,
-    pub files: Vec<TorrentFileRow>,
-    pub resume_id: Option<i32>,
-    pub selected_id: Option<i32>,
-    /// Scroll to the selected file once and, with a D-pad, focus it.
-    pub reveal_selected: bool,
-}
-
-impl ReadyFiles {
-    pub(crate) fn from_rows(hash: String, files: Vec<TorrentFileRow>) -> Self {
-        let resume_id = resume_id(&files);
-
-        Self { hash, files, resume_id, selected_id: resume_id, reveal_selected: resume_id.is_some() }
-    }
-
-    /// Takes the timecodes `played` reached, as if the list were opened again,
-    /// but on the file the player stopped on, `played[stopped]`.
-    pub(crate) fn take_progress(&mut self, played: &[TorrentFileRow], stopped: usize) {
-        for file in &mut self.files {
-            if let Some(seen) = played.iter().find(|seen| seen.id == file.id) {
-                file.timecode = seen.timecode;
-            }
-        }
-
-        let files = std::mem::take(&mut self.files);
-        *self = Self::from_rows(std::mem::take(&mut self.hash), files);
-
-        let Some(last) = played.get(stopped) else {
-            return;
-        };
-
-        self.selected_id = Some(last.id);
-        self.reveal_selected = true;
-    }
-}
-
-/// The last file in list order that has progress.
-fn resume_id(files: &[TorrentFileRow]) -> Option<i32> {
-    let started = files.iter().rev().find(|file| file.timecode > 0.0);
-
-    started.map(|file| file.id)
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum FilesPane {
-    Closed,
-    Loading,
-    Failed(UserError),
-    Ready(ReadyFiles),
-}
-
-impl FilesPane {
-    #[must_use]
-    pub(crate) fn is_open(&self) -> bool {
-        !matches!(self, Self::Closed)
-    }
-
-    pub(crate) fn close(&mut self) {
-        *self = Self::Closed;
-    }
-
-    #[must_use]
-    pub(crate) fn ready(&self) -> Option<&ReadyFiles> {
-        match self {
-            Self::Ready(files) => Some(files),
-            Self::Closed | Self::Loading | Self::Failed(_) => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -225,6 +60,12 @@ impl TorrentState {
         self.kind == kind && self.id == id
     }
 
+    pub(crate) fn file_list(&mut self) -> FileList<'_> {
+        let poster_path = self.movie.poster_path.as_deref();
+
+        FileList { kind: self.kind, poster_path, files: &mut self.files, has_sizes: true }
+    }
+
     /// Replace the hit list and mark the sorted/filtered view dirty.
     pub(crate) fn set_hits(&mut self, hits: TorrentHits) {
         self.hits = hits;
@@ -269,58 +110,5 @@ impl TorrentState {
 
         self.view_key = Some((self.sort, self.filter.clone()));
         self.rows.reset();
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn test_row(id: i32) -> TorrentFileRow {
-    TorrentFileRow {
-        id,
-        path: format!("{id}.mkv"),
-        length: 1,
-        timecode: 0.0,
-        number: id.unsigned_abs(),
-        season: None,
-        episode: None,
-        title: id.to_string(),
-        still_url: None,
-        runtime_minutes: None,
-        air_date: None,
-    }
-}
-
-#[cfg(test)]
-mod ready_files {
-    use super::*;
-
-    fn row(id: i32, timecode: f64) -> TorrentFileRow {
-        TorrentFileRow { timecode, ..test_row(id) }
-    }
-
-    #[test]
-    fn take_progress_resumes_a_pick_where_the_player_stopped() {
-        let mut ready = ReadyFiles::from_rows(String::from("hash"), vec![row(1, 100.0)]);
-        ready.take_progress(&[row(1, 900.0)], 0);
-
-        assert_eq!(ready.files[0].timecode, 900.0);
-    }
-
-    #[test]
-    fn take_progress_moves_the_resume_point_to_the_next_started_file() {
-        let mut ready = ReadyFiles::from_rows(String::from("hash"), vec![row(1, 100.0), row(2, 0.0)]);
-
-        ready.take_progress(&[row(1, 100.0), row(2, 50.0)], 1);
-
-        assert_eq!(ready.selected_id, Some(2));
-    }
-
-    #[test]
-    fn take_progress_selects_an_earlier_file_watched_again() {
-        let mut ready = ReadyFiles::from_rows(String::from("hash"), vec![row(1, 100.0), row(2, 50.0)]);
-
-        ready.take_progress(&[row(1, 300.0), row(2, 50.0)], 0);
-
-        assert_eq!(ready.selected_id, Some(1));
-        assert!(ready.reveal_selected);
     }
 }

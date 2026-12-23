@@ -49,10 +49,10 @@ impl Device for FileDevice {
 }
 
 /// A folder of its own for one test, removed with it.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("cinebox-ui-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
 

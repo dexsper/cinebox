@@ -15,6 +15,15 @@ const DIM: f32 = 0.6;
 /// Between the back button and the window's corner.
 const CORNER_INSET: f32 = 8.0;
 
+/// What the floating window's controls need to render.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FloatingView {
+    pub video: Rect,
+    pub is_live: bool,
+    pub is_paused: bool,
+    pub alpha: f32,
+}
+
 /// What one frame of the floating window asks for.
 #[derive(Debug, Default)]
 pub(super) struct FloatingOut {
@@ -24,7 +33,8 @@ pub(super) struct FloatingOut {
     pub is_back_clicked: bool,
 }
 
-pub(super) fn controls(ui: &Ui, theme: &Theme, video: Rect, is_paused: bool, alpha: f32) -> FloatingOut {
+pub(super) fn controls(ui: &Ui, theme: &Theme, view: &FloatingView) -> FloatingOut {
+    let FloatingView { video, alpha, .. } = *view;
     let drag = ui.interact(video, Id::new("player-floating-drag"), Sense::click_and_drag());
     if drag.drag_started() {
         chrome::drag_window(ui.ctx());
@@ -40,34 +50,42 @@ pub(super) fn controls(ui: &Ui, theme: &Theme, video: Rect, is_paused: bool, alp
         ui.set_opacity(alpha);
         ui.painter().rect_filled(video, 0.0, theme.badge_bg.gamma_multiply(DIM));
 
-        transport(ui, theme, video, is_paused, &mut out);
-        out.is_back_clicked |= back(ui, theme, video);
+        let pressed = transport(ui, theme, view);
+        let is_back_pressed = back(ui, theme, video);
+        out = FloatingOut { is_back_clicked: out.is_back_clicked || is_back_pressed, ..pressed };
     });
 
     out
 }
 
-fn transport(ui: &mut Ui, theme: &Theme, video: Rect, is_paused: bool, out: &mut FloatingOut) {
+fn transport(ui: &mut Ui, theme: &Theme, view: &FloatingView) -> FloatingOut {
+    let mut out = FloatingOut::default();
     let buttons = 3.0 * BTN;
     let gaps = 2.0 * BTN_GAP;
 
-    let row = Rect::from_center_size(video.center(), vec2(buttons + gaps, BTN));
+    let row = Rect::from_center_size(view.video.center(), vec2(buttons + gaps, BTN));
     let mut center = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)));
 
     center.spacing_mut().item_spacing.x = BTN_GAP;
     let look = BtnLook { size: Vec2::splat(BTN), is_enabled: true, is_active: false };
 
-    if icon_btn(&mut center, theme, ICON_REPLAY_10, "−10s", look).clicked() {
+    if view.is_live {
+        center.allocate_space(look.size);
+    } else if icon_btn(&mut center, theme, ICON_REPLAY_10, "−10s", look).clicked() {
         out.seek_rel = Some(-SEEK_SECS);
     }
 
-    let icon = if is_paused { ICON_PLAY_ARROW } else { ICON_PAUSE };
-    let hint = if is_paused { t!("player.play") } else { t!("player.pause") };
+    let icon = if view.is_paused { ICON_PLAY_ARROW } else { ICON_PAUSE };
+    let hint = if view.is_paused { t!("player.play") } else { t!("player.pause") };
     out.is_pause_toggled = icon_btn(&mut center, theme, icon, hint.as_ref(), look).clicked();
 
-    if icon_btn(&mut center, theme, ICON_FORWARD_10, "+10s", look).clicked() {
+    if view.is_live {
+        center.allocate_space(look.size);
+    } else if icon_btn(&mut center, theme, ICON_FORWARD_10, "+10s", look).clicked() {
         out.seek_rel = Some(SEEK_SECS);
     }
+
+    out
 }
 
 /// The top right corner's button, back to the app's window.

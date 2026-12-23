@@ -36,6 +36,7 @@ impl From<SettingsPage> for CategoryId {
             SettingsPage::Parser => Self::Parser,
             SettingsPage::TorrServer => Self::TorrServer,
             SettingsPage::Tmdb => Self::Tmdb,
+            SettingsPage::Plugins => Self::Plugins,
         }
     }
 }

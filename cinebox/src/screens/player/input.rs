@@ -35,7 +35,8 @@ impl PlayerScreen {
         }
 
         // Back from the controls returns the D-pad to the video before leaving.
-        if self.has_controls_focus && platform::profile(ctx).is_directional() {
+        let is_on_controls = self.has_controls_focus && !self.has_plugin_page(ctx);
+        if is_on_controls && platform::profile(ctx).is_directional() {
             self.has_controls_focus = false;
             self.activity.hide();
             return true;
@@ -58,6 +59,10 @@ impl PlayerScreen {
         let is_directional = platform::profile(ui.ctx()).is_directional();
         let is_on_video = ui.ctx().memory(|mem| mem.has_focus(video_id()));
         if is_directional && !is_on_video {
+            return;
+        }
+
+        if self.is_live() {
             return;
         }
 
@@ -131,6 +136,14 @@ impl PlayerScreen {
     /// `tap_x` is where the tap landed as a share of the video's width.
     /// Returns the seek a double tap asks for.
     pub(super) fn video_tap(&mut self, ctx: &egui::Context, now: f64, tap_x: Option<f32>) -> Option<f64> {
+        if self.is_live() {
+            if tap_x.is_some() {
+                self.toggle_controls(now);
+            }
+
+            return None;
+        }
+
         let action = self.taps.take(now, tap_x);
         if let Some(wait) = self.taps.wait_left(now) {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));

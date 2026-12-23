@@ -94,6 +94,12 @@ pub(crate) struct MediaBody {
     pub(crate) release_dates: Option<ReleaseDatesBlock>,
     pub(crate) content_ratings: Option<ContentRatingsBlock>,
     pub(crate) alternative_titles: Option<AlternativeTitlesBlock>,
+    pub(crate) external_ids: Option<ExternalIdsBlock>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ExternalIdsBlock {
+    pub(crate) imdb_id: Option<String>,
 }
 
 #[derive(Deserialize)]

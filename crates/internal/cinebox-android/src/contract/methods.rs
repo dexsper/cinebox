@@ -66,7 +66,7 @@ pub(crate) mod activity {
 /// `io.github.dexsper.cinebox.player.VideoPlayer`.
 pub(crate) mod video_player {
     java_methods! {
-        LOAD = "load" "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V";
+        LOAD = "load" "(Ljava/lang/String;)V";
         STOP = "stop" "()V";
         SET_PAUSED = "setPaused" "(Z)V";
         SEEK_TO = "seekTo" "(J)V";

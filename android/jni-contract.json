@@ -40,7 +40,7 @@
       "pickFile": "(I)V"
     },
     "io/github/dexsper/cinebox/player/VideoPlayer": {
-      "load": "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
+      "load": "(Ljava/lang/String;)V",
       "stop": "()V",
       "setPaused": "(Z)V",
       "seekTo": "(J)V",
@@ -117,8 +117,21 @@
         { "kind": "sub", "id": 1, "selected": false, "language": "ru", "label": null }
       ]
     },
+    "stream": {
+      "$comment": "The argument of VideoPlayer.load; absent options are left out.",
+      "text": "{\"url\":\"https://cdn.example.com/watch?id=7\",\"headers\":\"Referer: https://example.com/\",\"startMs\":42000,\"kind\":\"hls\",\"subtitles\":[{\"url\":\"https://cdn.example.com/subtitles?id=7\",\"lang\":\"ru\",\"title\":\"Русские\",\"format\":\"vtt\"}]}",
+      "parsed": {
+        "url": "https://cdn.example.com/watch?id=7",
+        "headers": "Referer: https://example.com/",
+        "startMs": 42000,
+        "kind": "hls",
+        "subtitles": [
+          { "url": "https://cdn.example.com/subtitles?id=7", "lang": "ru", "title": "Русские", "format": "vtt" }
+        ]
+      }
+    },
     "headers": {
-      "$comment": "The headers argument of VideoPlayer.load.",
+      "$comment": "The headers of the stream VideoPlayer.load takes.",
       "lines": ["Referer: https://www.youtube.com/", "User-Agent: Cinebox/1.0 (Android)"],
       "text": "Referer: https://www.youtube.com/\nUser-Agent: Cinebox/1.0 (Android)",
       "parsed": {

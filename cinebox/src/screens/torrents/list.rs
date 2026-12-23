@@ -15,6 +15,7 @@ use rust_i18n::t;
 
 use super::state::{TorrentHits, TorrentState};
 use crate::platform::{self, Compact};
+use crate::screens::files::started_mark;
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
 use crate::widgets::combo::{Choices, Closed};
@@ -26,6 +27,8 @@ use crate::widgets::{self, chips, combo, focus, multiselect, scroll};
 
 const FILTERS_BTN_W: f32 = 152.0;
 const TOOLBAR_GAP: f32 = 8.0;
+/// How far the intro runs, from 0 to 1, before the list appears.
+pub(crate) const LIST_APPEARS_AT: f32 = 0.22;
 
 /// What the user did in the hit list this frame.
 #[derive(Debug, Default)]
@@ -41,7 +44,7 @@ pub(super) struct ListOutcome {
 
 /// Room left of the toolbar and the rows for the focus ring. A phone has no
 /// ring, so there they line up with the poster above.
-fn ring_inset(ctx: &egui::Context) -> i8 {
+pub(crate) fn ring_inset(ctx: &egui::Context) -> i8 {
     if platform::compact(ctx).is_some() {
         return 0;
     }
@@ -59,7 +62,7 @@ pub(super) fn list_pane(
 ) -> ListOutcome {
     let mut outcome = ListOutcome::default();
 
-    if intro < 0.22 {
+    if intro < LIST_APPEARS_AT {
         return outcome;
     }
 
@@ -498,7 +501,7 @@ fn hit_row(ui: &mut Ui, hit: &cinebox_indexer::TorrentHit, context: RowContext, 
 }
 
 /// Up to two lines; the full title has no place left that needs it.
-fn name_galley(ui: &Ui, name: &str, theme: &Theme) -> Arc<Galley> {
+pub(crate) fn name_galley(ui: &Ui, name: &str, theme: &Theme) -> Arc<Galley> {
     let font = theme.title_font(theme.text_subtitle);
     let width = ui.available_width();
     let mut job = egui::text::LayoutJob::simple(name.to_owned(), font, theme.title, width);
@@ -535,7 +538,7 @@ fn source_line(ui: &mut Ui, hit: &cinebox_indexer::TorrentHit, theme: &Theme) {
     ui.label(text::plain(date, META_SIZE, theme.muted));
 
     if hit.local_rank.is_some() || hit.started {
-        ui.label(super::started_mark(theme));
+        ui.label(started_mark(theme));
     }
 
     // Aggregators list every tracker that has it; that list gives way first.
@@ -832,7 +835,7 @@ fn hit_id(ui: &Ui, hit: &cinebox_indexer::TorrentHit) -> egui::Id {
 }
 
 /// Same ring as the poster hover, with a tighter gap to the row.
-fn hit_ring(ui: &Ui, rect: Rect, theme: &Theme) {
+pub(crate) fn hit_ring(ui: &Ui, rect: Rect, theme: &Theme) {
     let pad = theme.ring_w + HIT_RING_GAP;
     let ring = rect.expand(pad);
     let radius = theme.radius_card + pad;
@@ -842,8 +845,8 @@ fn hit_ring(ui: &Ui, rect: Rect, theme: &Theme) {
 
 const HIT_RING_GAP: f32 = 2.0;
 /// Left/top margin inside the scroll viewport so the hover ring is not clipped.
-const RING_INSET: i8 = 6;
-const LIST_BOTTOM_PAD: f32 = 24.0;
+pub(crate) const RING_INSET: i8 = 6;
+pub(crate) const LIST_BOTTOM_PAD: f32 = 24.0;
 
 const METRIC_VAL_H: f32 = 18.0;
 const METRIC_GAP: f32 = 14.0;
@@ -856,7 +859,7 @@ const TAG_PAD_X: f32 = 8.0;
 /// Inside a metric pill, on either side of its value.
 const PILL_PAD_X: i8 = 9;
 /// Inside a release card on an upright phone.
-const NARROW_ROW_MARGIN: i8 = 12;
+pub(crate) const NARROW_ROW_MARGIN: i8 = 12;
 
 pub(super) fn format_bitrate(kind: MediaKind, mbps: Option<f64>) -> Option<String> {
     if kind != MediaKind::Movie {

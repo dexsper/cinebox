@@ -124,6 +124,10 @@ pub enum CallError {
 
     #[error("the plugin is turned off or not installed")]
     Unavailable,
+
+    /// The plugin answered with something the app cannot use. `reason` names the field and never shows its value.
+    #[error("the plugin gave a wrong {what}: {reason}")]
+    WrongAnswer { what: &'static str, reason: String },
 }
 
 /// Everything a plugin's thread starts with.

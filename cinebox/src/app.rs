@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::platform::{self, DeviceEvent, Host};
 use crate::screens::{
     CategoryScreen, DiscoverScreen, HomeScreen, LibraryScreen, MediaScreen, OnboardingScreen, PersonScreen,
-    PlayerScreen, SearchScreen, SectionScreen, SettingsScreen, TorrentsScreen,
+    PlayerScreen, SearchScreen, SectionScreen, SettingsScreen, SourceScreen, TorrentsScreen,
 };
 use crate::services::Services;
 use crate::services::jobs;
@@ -40,6 +40,7 @@ pub(crate) struct App {
     media: MediaScreen,
     person: PersonScreen,
     torrents: TorrentsScreen,
+    source: SourceScreen,
     player: PlayerScreen,
     /// The window had focus last frame (see `pause_in_background`).
     foreground: bool,
@@ -122,6 +123,7 @@ impl App {
             media: MediaScreen::default(),
             person: PersonScreen::default(),
             torrents: TorrentsScreen::default(),
+            source: SourceScreen::default(),
             player: PlayerScreen::default(),
             foreground: true,
             device_events: Vec::new(),
@@ -144,12 +146,19 @@ impl App {
     }
 
     fn look_after_plugins(&mut self, ctx: &egui::Context) {
-        self.services.plugins.poll(&self.services.settings);
+        let now = ctx.input(|input| input.time);
 
-        // An update stops the plugin, and in the settings the user may be waiting for one. A film needs the device.
-        if !self.settings_screen.is_open() && !self.nav.current().is_player() {
-            self.services.plugins.keep_up_to_date(ctx.input(|input| input.time));
+        self.services.plugins.poll(&self.services.settings);
+        self.leave_lost_source(now, ctx);
+
+        // An update stops the plugin, and on these pages the user may be waiting for one. A film needs the device.
+        let screen = self.nav.current();
+        let is_plugin_used = matches!(screen, Screen::Media { .. } | Screen::Source { .. });
+        if self.settings_screen.is_open() || is_plugin_used || screen.is_player() {
+            return;
         }
+
+        self.services.plugins.keep_up_to_date(now);
     }
 }
 

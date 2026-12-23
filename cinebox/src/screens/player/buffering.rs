@@ -8,6 +8,7 @@ use egui::{Align2, CornerRadius, Rect, Ui, UiBuilder, pos2, vec2};
 use egui_async::Bind;
 use rust_i18n::t;
 
+use crate::screens::title_pane::Look;
 use crate::screens::torrents::TorrentFileRow;
 use crate::services::Services;
 use crate::services::images::ImageSlot;
@@ -15,6 +16,10 @@ use crate::services::jobs::JobError;
 use crate::theme::{self, Theme};
 use crate::widgets::backdrop;
 
+/// How far the title is above the middle of the screen.
+pub(super) const TITLE_RISE: f32 = 64.0;
+/// How far the line under the title is above the middle of the screen.
+pub(super) const STATUS_RISE: f32 = 24.0;
 const SCRIM_T: f32 = 0.75;
 const BAR_H: f32 = 6.0;
 
@@ -66,23 +71,38 @@ pub(super) struct Buffering {
     pub job: Bind<(), JobError>,
 }
 
+/// The title's backdrop, dimmed, in place of the video.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Wall<'a> {
+    pub rect: Rect,
+    pub backdrop_path: Option<&'a str>,
+}
+
+impl Wall<'_> {
+    pub(super) fn paint(self, ui: &mut Ui, look: Look<'_>) {
+        let Look { svc, theme } = look;
+        ui.painter().rect_filled(self.rect, 0.0, theme.video_bg);
+
+        let url = tmdb_image_url(self.backdrop_path, "w1280");
+        if let ImageSlot::Ready(texture) = svc.images.backdrop(url.as_deref()) {
+            let mut wall = ui.new_child(UiBuilder::new().max_rect(self.rect));
+            backdrop::paint(&mut wall, texture, theme);
+        }
+
+        ui.painter().rect_filled(self.rect, 0.0, theme.overlay_at(SCRIM_T));
+    }
+}
+
 /// Backdrop + dimming scrim + centered title / percent bar, in place of the video.
 pub(super) fn paint(ui: &mut Ui, rect: Rect, svc: &Services, theme: &Theme, buffering: &Buffering) {
-    ui.painter().rect_filled(rect, 0.0, theme.video_bg);
-
-    let url = tmdb_image_url(buffering.backdrop_path.as_deref(), "w1280");
-    if let ImageSlot::Ready(texture) = svc.images.backdrop(url.as_deref()) {
-        let mut wall = ui.new_child(UiBuilder::new().max_rect(rect));
-        backdrop::paint(&mut wall, texture, theme);
-    }
-
-    ui.painter().rect_filled(rect, 0.0, theme.overlay_at(SCRIM_T));
+    let wall = Wall { rect, backdrop_path: buffering.backdrop_path.as_deref() };
+    wall.paint(ui, Look { svc, theme });
 
     let percent = buffering.meter.percent();
     let center = rect.center();
 
     ui.painter().text(
-        pos2(center.x, center.y - 64.0),
+        pos2(center.x, center.y - TITLE_RISE),
         Align2::CENTER_CENTER,
         &buffering.title,
         theme.title_font(theme.text_display),
@@ -90,7 +110,7 @@ pub(super) fn paint(ui: &mut Ui, rect: Rect, svc: &Services, theme: &Theme, buff
     );
 
     ui.painter().text(
-        pos2(center.x, center.y - 24.0),
+        pos2(center.x, center.y - STATUS_RISE),
         Align2::CENTER_CENTER,
         t!("player.preloading").as_ref(),
         theme.ui_font(theme.text_body),

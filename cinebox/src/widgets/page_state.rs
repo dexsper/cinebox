@@ -60,13 +60,24 @@ impl ErrorChoice {
     }
 }
 
+/// What the button that opens `page` says.
+#[must_use]
+pub(crate) fn fix_label(page: SettingsPage) -> String {
+    match page {
+        SettingsPage::General | SettingsPage::Parser | SettingsPage::TorrServer | SettingsPage::Tmdb => {
+            t!("common.open_settings").into_owned()
+        }
+        SettingsPage::Plugins => t!("sources.plugin_settings").into_owned(),
+    }
+}
+
 /// Error with Retry, plus "Open settings" when a settings page can fix it.
 pub(crate) fn error_page(ui: &mut Ui, theme: &Theme, error: &UserError) -> Option<ErrorChoice> {
     let mut actions = Vec::new();
     if let Some(page) = error.fix {
         actions.push(PageAction {
             icon: ICON_SETTINGS,
-            label: t!("common.open_settings").into_owned(),
+            label: fix_label(page),
             tone: Tone::Primary,
             value: ErrorChoice::Fix(page),
         });
@@ -221,4 +232,23 @@ fn action_opts<T>(ui: &Ui, theme: &Theme, action: &PageAction<T>, size: Vec2) ->
     };
 
     opts.pad_y(pad_y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_error_offers_the_plugin_settings() {
+        let _guard = crate::i18n::lock_locale();
+
+        assert_eq!(fix_label(SettingsPage::Plugins), t!("sources.plugin_settings"));
+    }
+
+    #[test]
+    fn other_errors_offer_to_open_settings() {
+        let _guard = crate::i18n::lock_locale();
+
+        assert_eq!(fix_label(SettingsPage::Parser), t!("common.open_settings"));
+    }
 }

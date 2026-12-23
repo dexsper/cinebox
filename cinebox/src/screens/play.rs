@@ -1,3 +1,7 @@
+mod plugin;
+
+pub(crate) use plugin::PluginPlay;
+
 use cinebox_core::{CatalogItem, MediaDetails, MediaKind, Section, TmdbId};
 
 use crate::screens::torrents::TorrentFileRow;
@@ -44,6 +48,7 @@ impl WatchCard {
 pub(crate) enum PlaySource {
     Torrent { hash: String, files: Vec<TorrentFileRow>, file_index: usize, start: f64 },
     Youtube { video_url: String, audio_url: Option<String>, http_header_fields: Vec<String> },
+    Plugin(Box<PluginPlay>),
 }
 
 impl PlaySource {
@@ -56,8 +61,28 @@ impl PlaySource {
     pub(crate) fn torrent_hash(&self) -> Option<&str> {
         match self {
             Self::Torrent { hash, .. } => Some(hash.as_str()),
-            Self::Youtube { .. } => None,
+            Self::Youtube { .. } | Self::Plugin(_) => None,
         }
+    }
+
+    #[must_use]
+    pub(crate) fn plugin(&self) -> Option<&PluginPlay> {
+        match self {
+            Self::Plugin(play) => Some(play),
+            Self::Torrent { .. } | Self::Youtube { .. } => None,
+        }
+    }
+
+    pub(crate) fn plugin_mut(&mut self) -> Option<&mut PluginPlay> {
+        match self {
+            Self::Plugin(play) => Some(play),
+            Self::Torrent { .. } | Self::Youtube { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn is_live(&self) -> bool {
+        self.plugin().is_some_and(PluginPlay::is_live)
     }
 
     #[must_use]
@@ -65,6 +90,7 @@ impl PlaySource {
         match self {
             Self::Torrent { files, .. } => files,
             Self::Youtube { .. } => &[],
+            Self::Plugin(play) => &play.files,
         }
     }
 
@@ -73,6 +99,7 @@ impl PlaySource {
         match self {
             Self::Torrent { file_index, .. } => *file_index,
             Self::Youtube { .. } => 0,
+            Self::Plugin(play) => play.file_index,
         }
     }
 
@@ -81,6 +108,7 @@ impl PlaySource {
         match self {
             Self::Torrent { files, file_index, .. } => file_index + 1 < files.len(),
             Self::Youtube { .. } => false,
+            Self::Plugin(play) => play.has_next(),
         }
     }
 
@@ -89,15 +117,18 @@ impl PlaySource {
         match self {
             Self::Torrent { start, .. } => *start,
             Self::Youtube { .. } => 0.0,
+            Self::Plugin(play) => play.start_seconds(),
         }
     }
 
     pub(crate) fn set_current_timecode(&mut self, time: f64) {
-        let Self::Torrent { files, file_index, .. } = self else {
-            return;
+        let (files, file_index) = match self {
+            Self::Torrent { files, file_index, .. } => (files, *file_index),
+            Self::Youtube { .. } => return,
+            Self::Plugin(play) => (&mut play.files, play.file_index),
         };
 
-        let Some(file) = files.get_mut(*file_index) else {
+        let Some(file) = files.get_mut(file_index) else {
             return;
         };
 

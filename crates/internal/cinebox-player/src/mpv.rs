@@ -4,6 +4,8 @@
 
 #![expect(unsafe_code, reason = "wraps libmpv's render context behind a safe player API")]
 
+mod subtitles;
+
 use std::ffi::{CStr, CString, c_void};
 use std::fmt;
 use std::ptr::NonNull;
@@ -15,6 +17,7 @@ use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamA
 use libmpv2::{Mpv, MpvInitializer, mpv_error};
 use tracing::{debug, info, warn};
 
+use self::subtitles::{SubtitleFiles, UNTITLED};
 use crate::error::Error;
 use crate::player::{
     Chapter, Decoding, Failure, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput,
@@ -48,6 +51,7 @@ struct Engine {
     render: Option<RenderContext<'static>>,
     mpv: Box<Mpv>,
     playback: Playback,
+    subtitles: SubtitleFiles,
 }
 
 /// How the file given to the last `loadfile` fares, from mpv's events.
@@ -70,24 +74,26 @@ impl fmt::Debug for MpvPlayer {
 // SAFETY: `Engine` is driven exclusively on the eframe/glow UI thread, but the
 // glow paint callback closure must be `Send + Sync`, so the `MpvPlayer` it
 // captures has to cross that bound. `Mutex<Engine>: Sync` only needs
-// `Engine: Send`; all access goes through the mutex, so mpv APIs are never
-// called concurrently.
+// `Engine: Send`; all access goes through the mutex, so its mpv handle is never
+// used concurrently. A subtitle thread has a client handle of its own.
 unsafe impl Send for Engine {}
 
 impl Drop for Engine {
     fn drop(&mut self) {
         self.render.take();
+        self.subtitles.finish(&self.mpv);
     }
 }
 
 impl Engine {
     fn new(render: Option<RenderContext<'static>>, mpv: Box<Mpv>) -> Self {
-        Self { render, mpv, playback: Playback::Requested }
+        Self { render, mpv, playback: Playback::Requested, subtitles: SubtitleFiles::default() }
     }
 
     fn load(&mut self, media: &Media<'_>) -> Result<(), Error> {
         self.poll_events();
         self.playback = Playback::Requested;
+        self.subtitles.replace(media.subtitles);
 
         load_file(&self.mpv, media)
     }
@@ -97,6 +103,10 @@ impl Engine {
         while let Some(event) = self.mpv.wait_event(0.0) {
             match event {
                 Ok(Event::StartFile) => self.playback = Playback::Started,
+                // Before `StartFile` the event is the previous file's.
+                Ok(Event::FileLoaded) if matches!(self.playback, Playback::Started) => {
+                    self.subtitles.add_to(&self.mpv);
+                }
                 Ok(_) => {}
                 // Nothing here is asynchronous or observed, so only a file that ended on an error gives one.
                 Err(error) if matches!(self.playback, Playback::Started) => {
@@ -105,6 +115,8 @@ impl Engine {
                 Err(error) => debug!(%error, "mpv event error outside playback"),
             }
         }
+
+        self.subtitles.select_awaited(&self.mpv);
     }
 
     fn failure(&self) -> Option<Failure> {
@@ -185,6 +197,8 @@ impl Player for MpvPlayer {
     }
 
     fn stop(&self) {
+        self.engine().subtitles.replace(&[]);
+
         if let Err(error) = self.command("stop", &[]) {
             warn!(%error, "mpv stop failed");
         }
@@ -230,6 +244,8 @@ impl Player for MpvPlayer {
     }
 
     fn select_subtitle(&self, id: Option<i64>) -> Result<(), Error> {
+        self.engine().subtitles.pick(id);
+
         let Some(id) = id else {
             return self.set("sid", "no".to_owned());
         };
@@ -247,30 +263,7 @@ impl Player for MpvPlayer {
 
     /// Real track list from mpv's indexed `track-list/N/*` properties.
     fn tracks(&self) -> Vec<Track> {
-        let engine = self.engine();
-        let mpv = &engine.mpv;
-        let count: i64 = mpv.get_property("track-list/count").unwrap_or(0);
-        let mut tracks = Vec::new();
-
-        for index in 0..count {
-            let kind_raw: String = mpv.get_property(&format!("track-list/{index}/type")).unwrap_or_default();
-
-            let Some(kind) = track_kind(&kind_raw) else {
-                continue;
-            };
-
-            let Ok(id) = mpv.get_property(&format!("track-list/{index}/id")) else {
-                continue;
-            };
-
-            let lang: Option<String> = mpv.get_property(&format!("track-list/{index}/lang")).ok();
-            let title: Option<String> = mpv.get_property(&format!("track-list/{index}/title")).ok();
-            let selected: bool = mpv.get_property(&format!("track-list/{index}/selected")).unwrap_or(false);
-
-            tracks.push(Track { id, kind, lang, title, selected });
-        }
-
-        tracks
+        read_tracks(&self.engine().mpv)
     }
 
     /// From mpv's indexed `chapter-list/N/*` properties.
@@ -380,6 +373,32 @@ fn track_kind(raw: &str) -> Option<TrackKind> {
         "sub" => Some(TrackKind::Subtitle),
         _ => None,
     }
+}
+
+fn read_tracks(mpv: &Mpv) -> Vec<Track> {
+    let count: i64 = mpv.get_property("track-list/count").unwrap_or(0);
+    let mut tracks = Vec::new();
+
+    for index in 0..count {
+        let kind_raw: String = mpv.get_property(&format!("track-list/{index}/type")).unwrap_or_default();
+
+        let Some(kind) = track_kind(&kind_raw) else {
+            continue;
+        };
+
+        let Ok(id) = mpv.get_property(&format!("track-list/{index}/id")) else {
+            continue;
+        };
+
+        let lang: Option<String> = mpv.get_property(&format!("track-list/{index}/lang")).ok();
+        let title: Option<String> = mpv.get_property(&format!("track-list/{index}/title")).ok();
+        let title = title.filter(|title| title != UNTITLED);
+        let selected: bool = mpv.get_property(&format!("track-list/{index}/selected")).unwrap_or(false);
+
+        tracks.push(Track { id, kind, lang, title, selected });
+    }
+
+    tracks
 }
 
 fn display_size(width: i64, height: i64) -> Option<[u32; 2]> {

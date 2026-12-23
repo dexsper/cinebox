@@ -14,6 +14,7 @@ mod manifest;
 mod package;
 mod registry;
 mod runtime;
+mod source;
 mod store;
 #[cfg(test)]
 mod test_folder;
@@ -26,10 +27,14 @@ pub use manifest::{
 };
 pub use package::{MAX_ARCHIVE_BYTES, PackageError};
 pub use registry::{
-    Candidate, InstallSource, Installed, LookError, OldData, RecordsError, RefusedUpdate, Registry, RegistryError,
-    Relation, SettingError, SettingValue, Update, UpdateCheck,
+    Candidate, FileKey, InstallSource, Installed, LookError, OldData, Position, RecordsError, RefusedUpdate, Registry,
+    RegistryError, Relation, ReleaseKey, SettingError, SettingValue, Update, UpdateCheck,
 };
 pub use runtime::{Call, CallError, Failure, StopReason, Target};
-pub use store::{LastSource, StoreError};
+pub use source::{
+    FoundTitle, Progress, ProgressEvent, Quality, Release, Season, SourceFile, Stream, StreamKind, StreamReason,
+    Subtitle, Title,
+};
+pub use store::{SourceId, StoreError};
 
 const MEBIBYTE: usize = 1_024 * 1_024;

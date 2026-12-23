@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use cinebox_core::{AppDirs, Settings, StoreError, UiLanguage};
 use cinebox_net::NetConfig;
 use cinebox_plugins::{
-    Call, Candidate, Installed, Language, OldData, PluginId, Registry, RegistryError, SettingValue, Target, Update,
-    UpdateCheck,
+    Call, Candidate, Installed, Language, OldData, PluginId, Registry, RegistryError, SettingValue, SourceId, Target,
+    Update, UpdateCheck,
 };
 use egui_async::Bind;
 use tracing::{error, info, warn};
@@ -53,6 +53,14 @@ struct Surroundings {
 pub(crate) enum Addition {
     Link(String),
     File { name: String, contents: Vec<u8> },
+}
+
+/// A source that titles can be played from now. The texts are in the language of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceEntry {
+    pub id: SourceId,
+    pub title: String,
+    pub plugin_name: String,
 }
 
 /// What the user decided about a plugin.
@@ -114,6 +122,49 @@ impl Plugins {
             Access::Open(registry) => Some(registry),
             Access::Closed | Access::Opening(_) | Access::Failed(_) => None,
         }
+    }
+
+    /// The language the plugins answer in. `None` while they are not open.
+    #[must_use]
+    pub(crate) fn language(&self) -> Option<Language> {
+        self.told.as_ref().map(|told| told.language)
+    }
+
+    #[must_use]
+    pub(crate) fn sources(&self) -> Vec<SourceEntry> {
+        let Some(registry) = self.registry() else { return Vec::new() };
+
+        let Some(told) = &self.told else { return Vec::new() };
+
+        let installed = registry.installed();
+        let running = installed.iter().filter(|plugin| is_running(plugin));
+
+        running.flat_map(|plugin| source_entries(plugin, told.language)).collect()
+    }
+
+    /// Whether [`Self::sources`] has any. Cheap enough for every frame.
+    #[must_use]
+    pub(crate) fn has_sources(&self) -> bool {
+        let Some(registry) = self.registry() else { return false };
+
+        registry.installed().iter().any(|installed| {
+            let mut sources = installed.manifest().sources.iter();
+
+            is_running(installed) && sources.any(|source| source.has_releases)
+        })
+    }
+
+    /// Whether the user still has the source, even if its plugin stopped after an error.
+    #[must_use]
+    pub(crate) fn has_source(&self, source: &SourceId) -> bool {
+        let Some(registry) = self.registry() else { return false };
+
+        let Some(installed) = registry.plugin(&source.plugin) else { return false };
+
+        let mut sources = installed.manifest().sources.iter();
+        let is_known = sources.any(|known| known.id == source.source);
+
+        is_known && installed.is_on()
     }
 
     /// Opens the plugins unless they are open or about to be. After a failure this tries once more.
@@ -216,6 +267,21 @@ impl Plugins {
     }
 }
 
+fn is_running(installed: &Installed) -> bool {
+    installed.is_on() && installed.stop_reason().is_none()
+}
+
+fn source_entries(installed: &Installed, language: Language) -> impl Iterator<Item = SourceEntry> {
+    let manifest = installed.manifest();
+    let with_releases = manifest.sources.iter().filter(|source| source.has_releases);
+
+    with_releases.map(move |source| SourceEntry {
+        id: SourceId { plugin: manifest.id.clone(), source: source.id.clone() },
+        title: source.title.get(language).to_owned(),
+        plugin_name: manifest.name.get(language).to_owned(),
+    })
+}
+
 async fn look_for_updates(registry: Arc<Registry>) -> Result<Vec<PluginId>, Infallible> {
     let now = SystemTime::now();
 
@@ -297,5 +363,130 @@ pub(crate) fn language(language: UiLanguage) -> Language {
         UiLanguage::English => Language::English,
         UiLanguage::Russian => Language::Russian,
         UiLanguage::Ukrainian => Language::Ukrainian,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use cinebox_plugins::Title;
+
+    use super::*;
+
+    const PLUGIN: &str = r#"
+import { definePlugin } from "cinebox";
+
+export default definePlugin({
+  id: "com.example.films",
+  name: "Films",
+  version: "1.0.0",
+  api: 1,
+  hosts: [],
+  extensions: {
+    sources: {
+      hd: {
+        title: "HD",
+        match: () => new Uint8Array(2 ** 30),
+        releases: () => [],
+        files: () => [],
+        stream: () => ({ url: "https://example.com/1.mp4" }),
+      },
+    },
+  },
+});
+"#;
+
+    /// The plugin in a folder of its own, which is removed with it.
+    pub(crate) struct TestPlugin {
+        folder: PathBuf,
+        pub plugins: Plugins,
+    }
+
+    impl TestPlugin {
+        /// `name` has to differ from the names in the other tests.
+        pub(crate) fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("cinebox-service-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+
+            let opening = Registry::open(&folder, NetConfig::default(), Language::English);
+            let registry = Arc::new(db_block_on(opening).unwrap());
+            let addition = Addition::File { name: String::from("index.ts"), contents: PLUGIN.into() };
+            let candidate = db_block_on(look_at(Arc::clone(&registry), addition)).unwrap();
+            let install = Change::Install { candidate, old_data: OldData::Erase };
+            db_block_on(change(Arc::clone(&registry), install)).unwrap();
+
+            Self { folder, plugins: Plugins { access: Access::Open(registry), ..Plugins::new(None) } }
+        }
+
+        fn registry(&self) -> &Arc<Registry> {
+            self.plugins.registry().unwrap()
+        }
+
+        pub(crate) fn run_out_of_memory(&self) {
+            let title = Title {
+                tmdb_id: 603,
+                imdb_id: None,
+                title: String::from("The Matrix"),
+                original_title: None,
+                year: None,
+                seasons: None,
+            };
+
+            db_block_on(self.registry().find_title(&source(), &title)).unwrap_err();
+        }
+    }
+
+    impl Drop for TestPlugin {
+        fn drop(&mut self) {
+            self.plugins.close();
+
+            // The database may still be closing; the system cleans its temporary folder up anyway.
+            drop(std::fs::remove_dir_all(&self.folder));
+        }
+    }
+
+    fn source() -> SourceId {
+        SourceId { plugin: PluginId::parse("com.example.films").unwrap(), source: String::from("hd") }
+    }
+
+    #[test]
+    fn a_plugin_that_crashed_keeps_its_source() {
+        let installed = TestPlugin::new("crashed");
+        installed.run_out_of_memory();
+
+        let has_source = installed.plugins.has_source(&source());
+
+        assert!(has_source);
+    }
+
+    #[test]
+    fn a_plugin_that_crashed_is_not_offered() {
+        let installed = TestPlugin::new("not-offered");
+        installed.run_out_of_memory();
+
+        let has_sources = installed.plugins.has_sources();
+
+        assert!(!has_sources);
+    }
+
+    #[test]
+    fn a_plugin_that_was_turned_off_has_no_source() {
+        let installed = TestPlugin::new("turned-off");
+        let turn_off = Change::TurnOff(source().plugin);
+        db_block_on(change(Arc::clone(installed.registry()), turn_off)).unwrap();
+
+        let has_source = installed.plugins.has_source(&source());
+
+        assert!(!has_source);
+    }
+
+    #[test]
+    fn a_plugin_that_was_removed_has_no_source() {
+        let installed = TestPlugin::new("removed");
+        let remove = Change::Remove(source().plugin);
+        db_block_on(change(Arc::clone(installed.registry()), remove)).unwrap();
+
+        let has_source = installed.plugins.has_source(&source());
+
+        assert!(!has_source);
     }
 }

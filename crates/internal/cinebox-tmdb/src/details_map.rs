@@ -103,6 +103,7 @@ pub(crate) fn media_from_body(
             title,
             original_title: original,
             romanized_title: romanized,
+            imdb_id: nonempty(body.external_ids.and_then(|ids| ids.imdb_id)),
             original_language: nonempty(body.original_language),
             tagline: nonempty(body.tagline),
             overview: nonempty(body.overview),
@@ -391,6 +392,30 @@ mod tests {
         assert_eq!(details.number_of_seasons, Some(5));
         assert_eq!(details.number_of_episodes, Some(62));
         assert_eq!(details.certification.as_deref(), Some("17+"));
+    }
+
+    #[test]
+    fn imdb_id_comes_from_the_external_ids() {
+        let json = r#"{
+            "id": 1399,
+            "name": "Game of Thrones",
+            "external_ids": {"imdb_id": "tt0944947", "tvdb_id": 121361}
+        }"#;
+        let body: MediaBody = serde_json::from_str(json).unwrap();
+
+        let (details, _) = media_from_body(body, MediaKind::Tv, None).unwrap();
+
+        assert_eq!(details.imdb_id.as_deref(), Some("tt0944947"));
+    }
+
+    #[test]
+    fn an_empty_imdb_id_reads_as_none() {
+        let json = r#"{"id": 42, "title": "Dune", "external_ids": {"imdb_id": ""}}"#;
+        let body: MediaBody = serde_json::from_str(json).unwrap();
+
+        let (details, _) = media_from_body(body, MediaKind::Movie, None).unwrap();
+
+        assert_eq!(details.imdb_id, None);
     }
 
     #[test]

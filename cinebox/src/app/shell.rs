@@ -121,7 +121,7 @@ impl App {
 
     fn paint_backdrop(&mut self, ui: &mut Ui) {
         let url = match self.nav.current() {
-            Screen::Media { .. } | Screen::Torrents { .. } => {
+            Screen::Media { .. } | Screen::Torrents { .. } | Screen::Source { .. } => {
                 self.media.ready().and_then(|d| tmdb_image_url(d.backdrop_path.as_deref(), "w1280"))
             }
             Screen::Home
@@ -160,7 +160,8 @@ fn content_margin(ctx: &Context, screen: Screen, theme: &Theme, with_rail: bool)
         | Screen::Search
         | Screen::Media { .. }
         | Screen::Person { .. }
-        | Screen::Torrents { .. } => Margin { left, right, top: 0, bottom: edge.bottom },
+        | Screen::Torrents { .. }
+        | Screen::Source { .. } => Margin { left, right, top: 0, bottom: edge.bottom },
     }
 }
 
@@ -197,6 +198,11 @@ fn screen_ui(app: &mut App, ui: &mut Ui, screen: Screen, theme: &Theme) -> Optio
         app.torrents.hide();
     }
 
+    let is_source_kept = matches!(screen, Screen::Source { .. } | Screen::Player { .. });
+    if !is_source_kept {
+        app.source.hide();
+    }
+
     match screen {
         Screen::Home => app.home.ui(ui, &mut app.services, theme),
         Screen::Section { section } => app.section.ui(ui, &mut app.services, theme, section),
@@ -211,6 +217,15 @@ fn screen_ui(app: &mut App, ui: &mut Ui, screen: Screen, theme: &Theme) -> Optio
             if app.torrents.intro_animating(ui.input(|i| i.time)) {
                 ui.ctx().request_repaint();
             }
+            nav
+        }
+        Screen::Source { .. } => {
+            let nav = app.source.ui(ui, &mut app.services, theme);
+
+            if app.source.intro_animating(ui.input(|input| input.time)) {
+                ui.ctx().request_repaint();
+            }
+
             nav
         }
         Screen::Player { .. } => app.player.ui(ui, &mut app.services, theme),

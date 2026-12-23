@@ -11,5 +11,6 @@ mod pane;
 mod plugins;
 mod scroll;
 mod settings;
+mod sources;
 mod toasts;
 mod tv;

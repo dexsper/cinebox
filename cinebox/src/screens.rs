@@ -1,5 +1,6 @@
 pub(crate) mod category;
 pub(crate) mod discover;
+pub(crate) mod files;
 pub(crate) mod gate;
 pub(crate) mod home;
 pub(crate) mod library;
@@ -13,7 +14,10 @@ pub(crate) mod search;
 pub(crate) mod section;
 pub(crate) mod settings;
 pub(crate) mod shelf;
+pub(crate) mod source;
+pub(crate) mod source_popup;
 mod swr;
+pub(crate) mod title_pane;
 pub(crate) mod torrents;
 mod trailers;
 
@@ -28,6 +32,7 @@ pub(crate) use player::PlayerScreen;
 pub(crate) use search::SearchScreen;
 pub(crate) use section::SectionScreen;
 pub(crate) use settings::SettingsScreen;
+pub(crate) use source::SourceScreen;
 pub(crate) use torrents::TorrentsScreen;
 
 /// A screen that shows TMDB data fetched for the current key, language, and network.

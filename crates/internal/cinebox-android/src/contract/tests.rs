@@ -5,21 +5,25 @@ use std::collections::BTreeMap;
 use std::ffi::CStr;
 
 use cinebox::platform::{Direction, MediaCommand, PictureInPicture, TextAction, TextPurpose, UiSound};
-use cinebox_player::{SEEK_SECS, Track, TrackKind};
+use cinebox_player::{Decoding, Media, SEEK_SECS, StreamKind, SubtitleFile, Track, TrackKind};
 use jni::NativeMethod;
 use jni::sys::{JNINativeMethod, jint};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::codes::{
     FailureKind, media_command, picture_in_picture, playback_failure, text_action, text_purpose, ui_sound,
 };
-use super::formats::{parse_tracks, request_headers, split_decoder_format};
+use super::formats::{parse_tracks, request_headers, split_decoder_format, stream};
 use super::methods::{JavaMethod, activity, player_state, video_player};
 use crate::natives;
 
 const CONTRACT: &str = include_str!("../../../../../android/jni-contract.json");
 const PACKAGE: &str = "io/github/dexsper/cinebox/";
 const SEEK_SECONDS: f64 = 12.5;
+const START_SECONDS: f64 = 42.0;
+const VIDEO_URL: &str = "https://cdn.example.com/video";
+const AUDIO_URL: &str = "https://cdn.example.com/audio";
+const SUBTITLE_URL: &str = "https://cdn.example.com/subtitles";
 
 fn contract() -> Value {
     serde_json::from_str(CONTRACT).expect("android/jni-contract.json is valid JSON")
@@ -87,6 +91,35 @@ fn track_kind(kind: &str) -> TrackKind {
 
 fn optional_string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
+}
+
+fn subtitle_file(entry: &Value) -> SubtitleFile {
+    SubtitleFile {
+        url: entry["url"].as_str().unwrap().to_owned(),
+        lang: optional_string(&entry["lang"]),
+        title: optional_string(&entry["title"]),
+        format: optional_string(&entry["format"]),
+    }
+}
+
+fn plain_media(url: &str) -> Media<'_> {
+    Media {
+        url,
+        headers: &[],
+        audio_url: None,
+        http_proxy: None,
+        start_seconds: 0.0,
+        loudnorm: false,
+        decoding: Decoding::Auto,
+        kind: StreamKind::Unknown,
+        subtitles: &[],
+    }
+}
+
+fn sent_stream(media: &Media<'_>) -> Value {
+    let json = stream(media).unwrap();
+
+    serde_json::from_str(&json).unwrap()
 }
 
 #[test]
@@ -228,6 +261,46 @@ fn should_send_headers_as_java_reads_them() {
     let lines: Vec<String> = serde_json::from_value(format["lines"].clone()).unwrap();
 
     assert_eq!(request_headers(&lines), format["text"].as_str().unwrap());
+}
+
+#[test]
+fn should_send_a_stream_as_java_reads_it() {
+    let contract = contract();
+    let format = &contract["formats"]["stream"];
+    let parsed = &format["parsed"];
+    let headers = [parsed["headers"].as_str().unwrap().to_owned()];
+    let subtitles = [subtitle_file(&parsed["subtitles"][0])];
+    let media = Media {
+        headers: &headers,
+        start_seconds: START_SECONDS,
+        kind: StreamKind::Hls,
+        subtitles: &subtitles,
+        ..plain_media(parsed["url"].as_str().unwrap())
+    };
+    let expected: Value = serde_json::from_str(format["text"].as_str().unwrap()).unwrap();
+
+    let sent = sent_stream(&media);
+
+    assert_eq!(sent, expected);
+}
+
+#[test]
+fn should_send_a_separate_audio_stream() {
+    let media = Media { audio_url: Some(AUDIO_URL), ..plain_media(VIDEO_URL) };
+
+    let sent = sent_stream(&media);
+
+    assert_eq!(sent["audioUrl"], AUDIO_URL);
+}
+
+#[test]
+fn should_leave_out_what_a_subtitle_does_not_have() {
+    let subtitles = [SubtitleFile { url: SUBTITLE_URL.to_owned(), lang: None, title: None, format: None }];
+    let media = Media { subtitles: &subtitles, ..plain_media(VIDEO_URL) };
+
+    let sent = sent_stream(&media);
+
+    assert_eq!(sent["subtitles"], json!([{ "url": SUBTITLE_URL }]));
 }
 
 #[test]

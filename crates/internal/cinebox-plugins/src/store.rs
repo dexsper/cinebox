@@ -1,5 +1,6 @@
-//! `plugins.sqlite`: what plugins keep for themselves, and which source each title was last played from.
+//! `plugins.sqlite`: what plugins keep for themselves, and what was watched from them.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePo
 
 use crate::MEBIBYTE;
 use crate::manifest::PluginId;
+use crate::registry::{FileKey, Position, ReleaseKey};
 
 const QUOTA_BYTES: usize = 5 * MEBIBYTE;
 const ENTRY_OVERHEAD_BYTES: usize = 64;
@@ -26,9 +28,8 @@ pub enum StoreError {
     Full,
 }
 
-/// The source a title was last played from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LastSource {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SourceId {
     pub plugin: PluginId,
 
     /// Id of the source inside the plugin.
@@ -109,7 +110,7 @@ impl Store {
         Ok(query.bind(plugin.as_str()).fetch_all(&self.pool).await?)
     }
 
-    /// Erase everything about `plugin`, from the files too.
+    /// Erase everything about `plugin` but positions and playback prefs, from the files too.
     pub(crate) async fn forget(&self, plugin: &PluginId) -> Result<(), StoreError> {
         let mut transaction = self.pool.begin().await?;
 
@@ -131,14 +132,14 @@ impl Store {
     }
 
     /// The source `title` was last played from. `title` is any text that names it for good.
-    pub(crate) async fn last_source(&self, title: &str) -> Result<Option<LastSource>, StoreError> {
+    pub(crate) async fn last_source(&self, title: &str) -> Result<Option<SourceId>, StoreError> {
         let query = sqlx::query_as::<_, (String, String)>("SELECT plugin, source FROM last_source WHERE title = ?");
         let found = query.bind(title).fetch_optional(&self.pool).await?;
 
-        Ok(found.and_then(|(plugin, source)| Some(LastSource { plugin: PluginId::parse(&plugin)?, source })))
+        Ok(found.and_then(|(plugin, source)| Some(SourceId { plugin: PluginId::parse(&plugin)?, source })))
     }
 
-    pub(crate) async fn set_last_source(&self, title: &str, last: &LastSource) -> Result<(), StoreError> {
+    pub(crate) async fn set_last_source(&self, title: &str, last: &SourceId) -> Result<(), StoreError> {
         let query = sqlx::query(
             "INSERT INTO last_source (title, plugin, source) VALUES (?, ?, ?) \
              ON CONFLICT (title) DO UPDATE SET plugin = excluded.plugin, source = excluded.source",
@@ -148,10 +149,79 @@ impl Store {
 
         Ok(())
     }
+
+    pub(crate) async fn forget_last_source(&self, title: &str) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM last_source WHERE title = ?").bind(title).execute(&self.pool).await?;
+
+        Ok(())
+    }
+
+    /// Where the files of `card` were left, by the id of the file.
+    pub(crate) async fn positions(
+        &self,
+        source: &SourceId,
+        card: &str,
+    ) -> Result<HashMap<String, Position>, StoreError> {
+        let query = sqlx::query_as::<_, (String, f64, f64)>(
+            "SELECT file, time, duration FROM file_position WHERE plugin = ? AND source = ? AND card = ?",
+        );
+
+        let query = query.bind(source.plugin.as_str()).bind(&source.source).bind(card);
+        let rows = query.fetch_all(&self.pool).await?;
+        let mut positions = HashMap::with_capacity(rows.len());
+
+        for (file, time, duration) in rows {
+            let position = Position { time: to_duration(time), duration: to_duration(duration) };
+            positions.insert(file, position);
+        }
+
+        Ok(positions)
+    }
+
+    pub(crate) async fn set_position(&self, key: &FileKey, position: Position) -> Result<(), StoreError> {
+        let query = sqlx::query(
+            "INSERT OR REPLACE INTO file_position (plugin, source, card, file, time, duration, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, unixepoch())",
+        );
+
+        let SourceId { plugin, source } = &key.source;
+        let query = query.bind(plugin.as_str()).bind(source).bind(&key.card).bind(&key.file);
+        let query = query.bind(position.time.as_secs_f64()).bind(position.duration.as_secs_f64());
+        query.execute(&self.pool).await?;
+
+        Ok(())
+    }
+
+    /// The JSON text given to [`Self::set_playback_prefs`].
+    pub(crate) async fn playback_prefs(&self, key: &ReleaseKey) -> Result<Option<String>, StoreError> {
+        let sql = "SELECT payload FROM playback_prefs WHERE plugin = ? AND source = ? AND card = ? AND release = ?";
+        let SourceId { plugin, source } = &key.source;
+        let query = sqlx::query_scalar(sql).bind(plugin.as_str()).bind(source).bind(&key.card).bind(&key.release);
+
+        Ok(query.fetch_optional(&self.pool).await?)
+    }
+
+    pub(crate) async fn set_playback_prefs(&self, key: &ReleaseKey, prefs: &str) -> Result<(), StoreError> {
+        let query = sqlx::query(
+            "INSERT OR REPLACE INTO playback_prefs (plugin, source, card, release, payload, updated_at) \
+             VALUES (?, ?, ?, ?, ?, unixepoch())",
+        );
+
+        let SourceId { plugin, source } = &key.source;
+        let query = query.bind(plugin.as_str()).bind(source).bind(&key.card).bind(&key.release);
+        query.bind(prefs).execute(&self.pool).await?;
+
+        Ok(())
+    }
 }
 
 fn as_integer(bytes: usize) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+fn to_duration(seconds: f64) -> Duration {
+    // Only a damaged database holds a number that is no duration.
+    Duration::try_from_secs_f64(seconds).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -161,8 +231,24 @@ mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
 
+    const CARD: &str = "tv:1";
+    const DURATION: Duration = Duration::from_mins(25);
+    const POSITION: Position = Position { time: Duration::from_millis(700_500), duration: DURATION };
+
     fn id(text: &str) -> PluginId {
         PluginId::parse(text).unwrap()
+    }
+
+    fn source(plugin: &str, source: &str) -> SourceId {
+        SourceId { plugin: id(plugin), source: source.to_owned() }
+    }
+
+    fn file_key(file: &str) -> FileKey {
+        FileKey { source: source("a.a", "web"), card: CARD.to_owned(), file: file.to_owned() }
+    }
+
+    fn release_key(release: &str) -> ReleaseKey {
+        ReleaseKey { source: source("a.a", "web"), card: CARD.to_owned(), release: release.to_owned() }
     }
 
     #[tokio::test]
@@ -242,8 +328,8 @@ mod tests {
     #[tokio::test]
     async fn the_last_source_goes_away_with_its_plugin() {
         let store = Store::memory().await;
-        let earlier = LastSource { plugin: id("a.a"), source: "sd".to_owned() };
-        let last = LastSource { plugin: id("a.a"), source: "hd".to_owned() };
+        let earlier = SourceId { plugin: id("a.a"), source: "sd".to_owned() };
+        let last = SourceId { plugin: id("a.a"), source: "hd".to_owned() };
 
         store.set_last_source("movie:1", &earlier).await.unwrap();
         store.set_last_source("movie:1", &last).await.unwrap();
@@ -254,5 +340,132 @@ mod tests {
         store.forget(&id("a.a")).await.unwrap();
 
         assert_eq!(store.last_source("movie:1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_last_source_leaves_the_other_titles_theirs() {
+        let store = Store::memory().await;
+        let last = source("a.a", "web");
+        store.set_last_source("movie:1", &last).await.unwrap();
+        store.set_last_source("movie:2", &last).await.unwrap();
+
+        store.forget_last_source("movie:1").await.unwrap();
+
+        assert_eq!(store.last_source("movie:1").await.unwrap(), None);
+        assert_eq!(store.last_source("movie:2").await.unwrap(), Some(last));
+    }
+
+    #[tokio::test]
+    async fn the_positions_of_a_card_come_back_by_file() {
+        let store = Store::memory().await;
+        let start = Position { time: Duration::ZERO, duration: DURATION };
+        store.set_position(&file_key("s1e1"), POSITION).await.unwrap();
+        store.set_position(&file_key("s1e2"), start).await.unwrap();
+
+        let positions = store.positions(&source("a.a", "web"), CARD).await.unwrap();
+
+        let expected = HashMap::from([("s1e1".to_owned(), POSITION), ("s1e2".to_owned(), start)]);
+        assert_eq!(positions, expected);
+    }
+
+    #[tokio::test]
+    async fn a_new_position_replaces_the_old_one() {
+        let store = Store::memory().await;
+        let file = file_key("s1e1");
+        let earlier = Position { time: Duration::from_secs(10), duration: DURATION };
+        store.set_position(&file, earlier).await.unwrap();
+
+        store.set_position(&file, POSITION).await.unwrap();
+
+        let positions = store.positions(&file.source, CARD).await.unwrap();
+        assert_eq!(positions[&file.file], POSITION);
+    }
+
+    #[tokio::test]
+    async fn another_card_does_not_see_the_positions() {
+        let store = Store::memory().await;
+        store.set_position(&file_key("s1e1"), POSITION).await.unwrap();
+
+        let positions = store.positions(&source("a.a", "web"), "tv:2").await.unwrap();
+
+        assert_eq!(positions, HashMap::new());
+    }
+
+    #[tokio::test]
+    async fn another_plugin_does_not_see_the_positions() {
+        let store = Store::memory().await;
+        store.set_position(&file_key("s1e1"), POSITION).await.unwrap();
+
+        let positions = store.positions(&source("b.b", "web"), CARD).await.unwrap();
+
+        assert_eq!(positions, HashMap::new());
+    }
+
+    #[tokio::test]
+    async fn another_source_of_the_plugin_does_not_see_the_positions() {
+        let store = Store::memory().await;
+        store.set_position(&file_key("s1e1"), POSITION).await.unwrap();
+
+        let positions = store.positions(&source("a.a", "archive"), CARD).await.unwrap();
+
+        assert_eq!(positions, HashMap::new());
+    }
+
+    #[tokio::test]
+    async fn new_playback_prefs_replace_the_old_ones() {
+        let store = Store::memory().await;
+        let release = release_key("hd");
+        store.set_playback_prefs(&release, r#"{"speed":1.5}"#).await.unwrap();
+
+        store.set_playback_prefs(&release, r#"{"speed":2}"#).await.unwrap();
+
+        let prefs = store.playback_prefs(&release).await.unwrap();
+        assert_eq!(prefs.as_deref(), Some(r#"{"speed":2}"#));
+    }
+
+    #[tokio::test]
+    async fn another_release_does_not_see_the_playback_prefs() {
+        let store = Store::memory().await;
+        store.set_playback_prefs(&release_key("hd"), "{}").await.unwrap();
+
+        let prefs = store.playback_prefs(&release_key("sd")).await.unwrap();
+
+        assert_eq!(prefs, None);
+    }
+
+    #[tokio::test]
+    async fn another_source_of_the_plugin_does_not_see_the_playback_prefs() {
+        let store = Store::memory().await;
+        let release = release_key("hd");
+        store.set_playback_prefs(&release, "{}").await.unwrap();
+
+        let same_release = ReleaseKey { source: source("a.a", "archive"), ..release };
+        let prefs = store.playback_prefs(&same_release).await.unwrap();
+
+        assert_eq!(prefs, None);
+    }
+
+    #[tokio::test]
+    async fn positions_outlive_their_plugin() {
+        let store = Store::memory().await;
+        let file = file_key("s1e1");
+        store.set_position(&file, POSITION).await.unwrap();
+
+        store.forget(&file.source.plugin).await.unwrap();
+
+        let positions = store.positions(&file.source, CARD).await.unwrap();
+        assert_eq!(positions[&file.file], POSITION);
+    }
+
+    #[tokio::test]
+    async fn playback_prefs_outlive_their_plugin() {
+        let store = Store::memory().await;
+        let release = release_key("hd");
+        store.set_playback_prefs(&release, "{}").await.unwrap();
+
+        store.forget(&release.source.plugin).await.unwrap();
+
+        let prefs = store.playback_prefs(&release).await.unwrap();
+        assert_eq!(prefs.as_deref(), Some("{}"));
     }
 }

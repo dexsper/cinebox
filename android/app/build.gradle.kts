@@ -82,6 +82,9 @@ dependencies {
     implementation(libs.rustls.platform.verifier)
     // Media3 finds it by class name (VideoPlayer turns extension renderers on).
     runtimeOnly(libs.media3.ffmpeg.decoder)
+    // Found by class name too, by DefaultMediaSourceFactory.
+    runtimeOnly(libs.media3.exoplayer.dash)
+    runtimeOnly(libs.media3.exoplayer.hls)
 
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.junit)

@@ -7,18 +7,30 @@ use cinebox_core::VideoScale;
 use crate::error::Error;
 use crate::fit::PixelRect;
 
-/// One stream to play. Never log `headers`: they may carry a password.
+/// One stream to play. Never log `headers` and `subtitles`: they may carry a password or a token.
 #[derive(Clone, Copy)]
 pub struct Media<'a> {
     pub url: &'a str,
+
     /// `Name: value` lines sent with every request.
     pub headers: &'a [String],
+
     /// A separate audio stream played along (YouTube serves the two apart).
     pub audio_url: Option<&'a str>,
+
     pub http_proxy: Option<&'a str>,
+
     pub start_seconds: f64,
+
     pub loudnorm: bool,
+
     pub decoding: Decoding<'a>,
+
+    /// Only the Android player reads it: mpv recognizes the format from the content.
+    pub kind: StreamKind,
+
+    /// Offered next to the subtitles inside the stream, none of them selected.
+    pub subtitles: &'a [SubtitleFile],
 }
 
 /// Where video is decoded. Only a player with [`Features::decoder_choice`] reads it.
@@ -32,6 +44,29 @@ pub enum Decoding<'a> {
         hwdec: &'a str,
         codecs: &'a str,
     },
+}
+
+/// How a stream is delivered, as far as its source says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StreamKind {
+    #[default]
+    Unknown,
+    Hls,
+    Dash,
+    File,
+}
+
+/// Subtitles in a file of their own.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SubtitleFile {
+    pub url: String,
+
+    pub lang: Option<String>,
+
+    pub title: Option<String>,
+
+    /// Only the Android player reads it, like [`Media::kind`].
+    pub format: Option<String>,
 }
 
 impl fmt::Debug for Media<'_> {
@@ -48,7 +83,21 @@ impl fmt::Debug for Media<'_> {
             .field("start_seconds", &self.start_seconds)
             .field("loudnorm", &self.loudnorm)
             .field("decoding", &self.decoding)
+            .field("kind", &self.kind)
+            .field("subtitles", &format_args!("[{} redacted]", self.subtitles.len()))
             .finish()
+    }
+}
+
+impl fmt::Debug for SubtitleFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Without the url, which may carry a token.
+        formatter
+            .debug_struct("SubtitleFile")
+            .field("lang", &self.lang)
+            .field("title", &self.title)
+            .field("format", &self.format)
+            .finish_non_exhaustive()
     }
 }
 

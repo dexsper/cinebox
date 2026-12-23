@@ -1418,7 +1418,7 @@ impl OnTv for TorrentsTv {
     }
 }
 
-const DUNE: MediaRef = MediaRef { kind: MediaKind::Movie, id: TmdbId::new(1) };
+pub(super) const DUNE: MediaRef = MediaRef { kind: MediaKind::Movie, id: TmdbId::new(1) };
 
 fn torrents_harness() -> Harness<'static, TorrentsTv> {
     let Ok(store) = db_block_on(cinebox_core::Store::memory()) else {
@@ -1462,13 +1462,14 @@ fn draw_torrents(ui: &mut egui::Ui, state: &mut TorrentsTv) {
     end_frame(ui, &state.theme);
 }
 
-fn dune() -> MediaDetails {
+pub(super) fn dune() -> MediaDetails {
     MediaDetails {
         id: DUNE.id,
         kind: DUNE.kind,
         title: String::from("Dune"),
         original_title: None,
         romanized_title: None,
+        imdb_id: None,
         original_language: None,
         tagline: None,
         overview: None,

@@ -2,15 +2,18 @@
 
 #![cfg(not(target_os = "android"))]
 
-use std::io::{self, BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cinebox_player::{Decoding, Failure, Media, MpvPlayer, Player, Snapshot};
+use cinebox_player::{
+    Decoding, Failure, Media, MpvPlayer, Player, Snapshot, StreamKind, SubtitleFile, Track, TrackKind,
+};
 
 const CLIP: &str = "av://lavfi:testsrc=duration=1:size=64x48:rate=25";
+const SUBTITLES: &str = "1\n00:00:00,000 --> 00:00:01,000\nHello\n";
 /// The app polls once a frame.
 const FRAME: Duration = Duration::from_millis(16);
 const LIMIT: Duration = Duration::from_secs(10);
@@ -24,6 +27,8 @@ fn media(url: &str) -> Media<'_> {
         start_seconds: 0.0,
         loudnorm: false,
         decoding: Decoding::Software,
+        kind: StreamKind::Unknown,
+        subtitles: &[],
     }
 }
 
@@ -62,6 +67,69 @@ fn refusing_server() -> io::Result<(String, mpsc::Receiver<Vec<String>>)> {
     });
 
     Ok((base, requests))
+}
+
+/// Answers every request with [`SUBTITLES`].
+fn subtitle_server() -> io::Result<String> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+
+    let length = SUBTITLES.len();
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+    let answer = format!("{head}{SUBTITLES}");
+
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+
+            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            let is_whole = lines.any(|line| line.is_empty());
+            if !is_whole {
+                return;
+            }
+
+            if stream.write_all(answer.as_bytes()).is_err() {
+                return;
+            }
+        }
+    });
+
+    Ok(base)
+}
+
+/// Never answers. Hands over its connections.
+fn silent_server() -> io::Result<(String, mpsc::Receiver<TcpStream>)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let (sender, connections) = mpsc::channel();
+
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+
+            if sender.send(stream).is_err() {
+                return;
+            }
+        }
+    });
+
+    Ok((base, connections))
+}
+
+fn english_subtitles(base: &str) -> SubtitleFile {
+    let url = format!("{base}/full.srt");
+    let lang = Some(String::from("en"));
+    let title = Some(String::from("Full"));
+
+    SubtitleFile { url, lang, title, format: None }
+}
+
+/// The track that [`english_subtitles`] become.
+fn english_track() -> Track {
+    let lang = Some(String::from("en"));
+    let title = Some(String::from("Full"));
+
+    Track { id: 1, kind: TrackKind::Subtitle, lang, title, selected: false }
 }
 
 #[test]
@@ -107,6 +175,72 @@ fn a_separate_audio_url_is_requested_whole() -> Result<(), Box<dyn std::error::E
 
     let request = requests.recv_timeout(LIMIT)?;
     assert!(request[0].starts_with("GET /audio;itag=251:x,y "), "{request:?}");
+
+    Ok(())
+}
+
+#[test]
+fn a_subtitle_file_becomes_a_track_with_its_title_and_language() -> Result<(), Box<dyn std::error::Error>> {
+    let base = subtitle_server()?;
+    let player = MpvPlayer::headless()?;
+    let subtitles = [english_subtitles(&base)];
+
+    player.load(&Media { subtitles: &subtitles, ..media(CLIP) })?;
+
+    let expected = english_track();
+    let is_added = wait_for(&player, |_| player.tracks().contains(&expected));
+    assert!(is_added, "the subtitle never became a track: {:?}", player.tracks());
+
+    Ok(())
+}
+
+#[test]
+fn a_subtitle_file_without_a_title_does_not_show_its_url() -> Result<(), Box<dyn std::error::Error>> {
+    let base = subtitle_server()?;
+    let player = MpvPlayer::headless()?;
+    let subtitles = [SubtitleFile { title: None, ..english_subtitles(&base) }];
+
+    player.load(&Media { subtitles: &subtitles, ..media(CLIP) })?;
+
+    let expected = Track { title: None, ..english_track() };
+    let is_added = wait_for(&player, |_| player.tracks().contains(&expected));
+    assert!(is_added, "the track has a title: {:?}", player.tracks());
+
+    Ok(())
+}
+
+#[test]
+fn a_subtitle_file_picked_right_after_the_load_is_on() -> Result<(), Box<dyn std::error::Error>> {
+    let base = subtitle_server()?;
+    let player = MpvPlayer::headless()?;
+    let subtitles = [english_subtitles(&base)];
+
+    player.load(&Media { subtitles: &subtitles, ..media(CLIP) })?;
+    player.select_subtitle(Some(1))?;
+
+    let expected = Track { selected: true, ..english_track() };
+    let is_on = wait_for(&player, |_| player.tracks().contains(&expected));
+    assert!(is_on, "the subtitle is not selected: {:?}", player.tracks());
+
+    Ok(())
+}
+
+#[test]
+fn dropping_the_player_breaks_off_a_subtitle_download() -> Result<(), Box<dyn std::error::Error>> {
+    let (base, connections) = silent_server()?;
+    let player = MpvPlayer::headless()?;
+    let subtitles = [english_subtitles(&base)];
+    player.load(&Media { subtitles: &subtitles, ..media(CLIP) })?;
+    // The download starts with the picture, while the player is polled.
+    wait_for(&player, |snapshot| snapshot.time > 0.0);
+    let mut download = connections.recv_timeout(LIMIT)?;
+    download.set_read_timeout(Some(LIMIT))?;
+
+    drop(player);
+
+    let mut request = Vec::new();
+    let is_closed = download.read_to_end(&mut request).is_ok();
+    assert!(is_closed, "the download went on without the player");
 
     Ok(())
 }

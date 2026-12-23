@@ -51,6 +51,8 @@ pub struct MediaDetails {
     /// The original title in Latin letters (TMDB romaji or romanization), if TMDB lists one.
     #[serde(default)]
     pub romanized_title: Option<String>,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
     pub original_language: Option<String>,
     pub tagline: Option<String>,
     pub overview: Option<String>,
@@ -277,6 +279,7 @@ mod tests {
             title: String::from("Dune"),
             original_title: None,
             romanized_title: None,
+            imdb_id: None,
             original_language: None,
             tagline: None,
             overview: None,
@@ -317,6 +320,7 @@ mod tests {
             title: String::from("The \"Matrix\""),
             original_title: Some(String::from("The Matrix")),
             romanized_title: None,
+            imdb_id: None,
             original_language: None,
             tagline: Some(String::from("Welcome to the real world.")),
             overview: Some(String::from("A - B wait...")),
@@ -360,5 +364,44 @@ mod tests {
 
         assert_ne!(overview, "A - B wait...");
         assert!(overview.contains('\u{2014}') || overview.contains('…'), "{overview:?}");
+    }
+
+    #[test]
+    fn details_cached_without_an_imdb_id_still_load() {
+        let cached = r#"{
+            "id": 603,
+            "kind": "movie",
+            "title": "The Matrix",
+            "original_title": null,
+            "romanized_title": null,
+            "original_language": "en",
+            "tagline": null,
+            "overview": null,
+            "year": 1999,
+            "released": "1999-03-31",
+            "status": "Released",
+            "runtime_minutes": 136,
+            "number_of_seasons": null,
+            "number_of_episodes": null,
+            "certification": null,
+            "vote": null,
+            "budget": null,
+            "genre_ids": [28],
+            "genres": ["Action"],
+            "countries": [],
+            "poster_path": null,
+            "backdrop_path": null,
+            "directors": [],
+            "cast": [],
+            "collection": [],
+            "recommendations": [],
+            "similar": [],
+            "trailers": []
+        }"#;
+
+        let details: MediaDetails = serde_json::from_str(cached).unwrap();
+
+        assert_eq!(details.id, TmdbId::new(603));
+        assert_eq!(details.imdb_id, None);
     }
 }

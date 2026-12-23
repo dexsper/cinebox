@@ -14,5 +14,6 @@ pub use layout::{SEEK_SECS, format_clock};
 #[cfg(not(target_os = "android"))]
 pub use mpv::{GlLoader, MpvPlayer, NativeDisplay};
 pub use player::{
-    Chapter, Decoding, Failure, Features, Media, Player, Snapshot, Track, TrackKind, VideoDecoder, VideoOutput,
+    Chapter, Decoding, Failure, Features, Media, Player, Snapshot, StreamKind, SubtitleFile, Track, TrackKind,
+    VideoDecoder, VideoOutput,
 };

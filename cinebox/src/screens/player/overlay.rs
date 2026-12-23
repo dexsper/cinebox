@@ -138,6 +138,7 @@ pub(super) struct ShownMark {
 pub(super) struct FooterView {
     pub time: f64,
     pub duration: f64,
+    pub is_live: bool,
     pub is_paused: bool,
     pub is_muted: bool,
     pub volume: f64,
@@ -273,10 +274,12 @@ pub(super) fn footer(ctx: &egui::Context, theme: &Theme, video: Rect, view: &Foo
 }
 
 fn clock_row(ui: &mut Ui, theme: &Theme, view: &FooterView) {
+    let end = if view.is_live { t!("player.live").into_owned() } else { format_clock(view.duration) };
+
     ui.horizontal(|ui| {
         ui.label(text::field_label(theme, format_clock(view.time)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(text::field_label(theme, format_clock(view.duration)));
+            ui.label(text::field_label(theme, end));
         });
     });
 }
@@ -284,6 +287,13 @@ fn clock_row(ui: &mut Ui, theme: &Theme, view: &FooterView) {
 fn seek_bar(ui: &mut Ui, theme: &Theme, view: &FooterView, out: &mut FooterOut) {
     let width = ui.available_width();
     let height = if view.is_touch { TOUCH_SEEK_H } else { SEEK_H };
+
+    if view.is_live {
+        let (_, rect) = ui.allocate_space(vec2(width, height));
+        out.seek_rect = rect;
+        return;
+    }
+
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     let response = button::pointing(response);
     out.seek_rect = rect;
@@ -398,8 +408,9 @@ fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Row, out: 
         out.is_prev_clicked = prev.clicked();
     }
 
-    let rewind = icon_btn(&mut center, theme, ICON_REPLAY_10, "−10s", on);
-    if rewind.clicked() {
+    if view.is_live {
+        center.allocate_space(on.size);
+    } else if icon_btn(&mut center, theme, ICON_REPLAY_10, "−10s", on).clicked() {
         out.seek_rel = Some(-SEEK_SECS);
     }
 
@@ -409,8 +420,9 @@ fn center_cluster(ui: &mut Ui, theme: &Theme, view: &FooterView, row: Row, out: 
     out.is_pause_toggled = play.clicked();
     out.play_id = play.id;
 
-    let forward = icon_btn(&mut center, theme, ICON_FORWARD_10, "+10s", on);
-    if forward.clicked() {
+    if view.is_live {
+        center.allocate_space(on.size);
+    } else if icon_btn(&mut center, theme, ICON_FORWARD_10, "+10s", on).clicked() {
         out.seek_rel = Some(SEEK_SECS);
     }
 

@@ -43,7 +43,8 @@ Build:    shinchiro mpv-dev 20260829 (git e8673660ab)
 
 AndroidX Media3 (ExoPlayer)
 ----------------
-Location: not in git; Gradle fetches androidx.media3:media3-exoplayer
+Location: not in git; Gradle fetches androidx.media3:media3-exoplayer,
+          media3-exoplayer-dash and media3-exoplayer-hls
           (android/gradle/libs.versions.toml) from Google's Maven
           repository into the APK
 License:  Apache License 2.0

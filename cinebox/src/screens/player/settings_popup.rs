@@ -2,6 +2,7 @@
 
 use cinebox_core::{TorrentPlaybackPrefs, VideoScale};
 use cinebox_player::{Features, Track, TrackKind};
+use cinebox_plugins::Quality;
 use egui::{Align, FontId, Label, Layout, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_material_icons::icons::{ICON_ARROW_BACK, ICON_CHEVRON_RIGHT};
 use rust_i18n::t;
@@ -34,6 +35,7 @@ pub(super) const SUB_DELAY_MAX: f64 = 10.0;
 pub(super) enum Page {
     Root,
     VideoSize,
+    Quality,
     Speed,
     Subtitles,
     Audio,
@@ -43,12 +45,49 @@ pub(super) enum Page {
 pub(super) struct View<'a> {
     pub page: Page,
     pub features: Features,
+    pub quality: Option<QualityChoice<'a>>,
     pub tracks: &'a [Track],
     pub prefs: TorrentPlaybackPrefs,
     pub sub_scale: f64,
     pub sub_delay: f64,
     /// The submenu just left for Root, whose row takes the D-pad back.
     pub left: Option<Page>,
+}
+
+/// The qualities a stream offers and the one it plays.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct QualityChoice<'a> {
+    pub options: &'a [Quality],
+
+    /// Id of an option; `None` plays the stream's own link.
+    pub chosen: Option<&'a str>,
+}
+
+impl<'a> QualityChoice<'a> {
+    // `None` also for an id the stream does not offer.
+    fn chosen_option(self) -> Option<&'a Quality> {
+        let id = self.chosen?;
+
+        self.options.iter().find(|option| option.id == id)
+    }
+}
+
+/// A quality to play, or the stream's own link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum QualityPick {
+    Auto,
+    Option(String),
+}
+
+impl QualityPick {
+    /// The id the player keeps; `None` plays the stream's own link.
+    #[must_use]
+    pub(super) fn into_id(self) -> Option<String> {
+        match self {
+            Self::Auto => None,
+            Self::Option(id) => Some(id),
+        }
+    }
 }
 
 /// A subtitle track to show, or none at all.
@@ -74,6 +113,7 @@ impl SubtitlePick {
 pub(super) struct Out {
     pub page: Option<Page>,
     pub scale: Option<VideoScale>,
+    pub quality: Option<QualityPick>,
     pub speed: Option<f64>,
     pub audio: Option<i64>,
     pub sub: Option<SubtitlePick>,
@@ -93,10 +133,21 @@ pub(super) fn paint(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
     match view.page {
         Page::Root => Out { page: root_page(ui, theme, view), ..Out::default() },
         Page::VideoSize => video_size_page(ui, theme, view),
+        Page::Quality => quality_page(ui, theme, view),
         Page::Speed => speed_page(ui, theme, view),
         Page::Subtitles => subtitles_page(ui, theme, view),
         Page::Audio => audio_page(ui, theme, view),
     }
+}
+
+fn offered_quality(quality: Option<QualityChoice<'_>>) -> Option<QualityChoice<'_>> {
+    quality.filter(|quality| !quality.options.is_empty())
+}
+
+fn quality_label(quality: QualityChoice<'_>) -> String {
+    let chosen = quality.chosen_option();
+
+    chosen.map_or_else(|| t!("player.quality_auto").into_owned(), |option| option.title.clone())
 }
 
 /// The submenu opened this frame.
@@ -104,6 +155,13 @@ fn root_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Option<Page> {
     let video_size = t!("player.video_size");
     let scale = scale_label(view.prefs.scale);
     let mut opened = submenu(ui, theme, view, &Entry { page: Page::VideoSize, label: &video_size, value: &scale });
+
+    if let Some(quality) = offered_quality(view.quality) {
+        let quality_title = t!("player.quality");
+        let chosen = quality_label(quality);
+        let entry = Entry { page: Page::Quality, label: &quality_title, value: &chosen };
+        opened = submenu(ui, theme, view, &entry).or(opened);
+    }
 
     if view.features.speed {
         let playback_speed = t!("player.playback_speed");
@@ -149,6 +207,39 @@ fn video_size_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
         let is_selected = *scale == view.prefs.scale;
         if radio(ui, theme, scale_label(*scale).as_ref(), is_selected) {
             out.scale = Some(*scale);
+            out.page = Some(Page::Root);
+        }
+    }
+
+    out
+}
+
+fn quality_page(ui: &mut Ui, theme: &Theme, view: &View<'_>) -> Out {
+    let mut out = Out::default();
+
+    if back_row(ui, theme, t!("player.quality").as_ref()) {
+        out.page = Some(Page::Root);
+        return out;
+    }
+
+    // The next file may come without qualities while this page is open.
+    let Some(quality) = offered_quality(view.quality) else {
+        out.page = Some(Page::Root);
+        return out;
+    };
+
+    let chosen = quality.chosen_option();
+    if radio(ui, theme, t!("player.quality_auto").as_ref(), chosen.is_none()) {
+        out.quality = Some(QualityPick::Auto);
+        out.page = Some(Page::Root);
+    }
+
+    for option in quality.options {
+        let is_selected = chosen.is_some_and(|chosen| chosen.id == option.id);
+        // A row's id is its label, and two options may share a title.
+        let row = ui.push_id(&option.id, |ui| radio(ui, theme, &option.title, is_selected));
+        if row.inner {
+            out.quality = Some(QualityPick::Option(option.id.clone()));
             out.page = Some(Page::Root);
         }
     }
@@ -430,6 +521,52 @@ mod tests {
 
     fn track(id: i64, kind: TrackKind, title: Option<&str>, lang: Option<&str>) -> Track {
         Track { id, kind, lang: lang.map(str::to_owned), title: title.map(str::to_owned), selected: false }
+    }
+
+    fn quality(id: &str) -> Quality {
+        let url = format!("https://video.example/{id}");
+
+        Quality { id: id.to_owned(), title: id.to_owned(), url, audio_url: None }
+    }
+
+    #[test]
+    fn quality_without_options_is_not_offered() {
+        let choice = QualityChoice { options: &[], chosen: None };
+
+        let offered = offered_quality(Some(choice));
+
+        assert!(offered.is_none());
+    }
+
+    #[test]
+    fn quality_with_one_option_is_offered() {
+        let options = [quality("hd")];
+        let choice = QualityChoice { options: &options, chosen: None };
+
+        let offered = offered_quality(Some(choice));
+
+        assert!(offered.is_some());
+    }
+
+    #[test]
+    fn quality_label_is_the_title_of_the_chosen_option() {
+        let full_hd = Quality { title: String::from("1080p"), ..quality("hd") };
+        let options = [quality("sd"), full_hd];
+        let choice = QualityChoice { options: &options, chosen: Some("hd") };
+
+        let label = quality_label(choice);
+
+        assert_eq!(label, "1080p");
+    }
+
+    #[test]
+    fn quality_the_stream_does_not_offer_is_not_chosen() {
+        let options = [quality("sd")];
+        let choice = QualityChoice { options: &options, chosen: Some("hd") };
+
+        let chosen = choice.chosen_option();
+
+        assert!(chosen.is_none());
     }
 
     #[test]

@@ -4,7 +4,7 @@ use cinebox_core::{
     CacheHit, CacheKey, CatalogItem, CreditPerson, KIND_MEDIA, LibraryMark, MediaDetails, MediaKind, TmdbId,
     format_money, language_key, media_cache_id, media_ttl, tmdb_image_url,
 };
-use egui::{Atom, Color32, Direction, Layout, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Atom, Color32, Context, Direction, Id, Layout, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_LOCAL_MOVIES, ICON_PLAY_CIRCLE};
 use rust_i18n::t;
@@ -26,6 +26,7 @@ use crate::widgets::poster::{ShelfFit, TileLook, Wrap};
 use crate::widgets::text;
 use crate::widgets::{self, flyout, focus, intro, poster, scroll, skeleton};
 
+use super::source_popup::{SourcePick, SourcePopup};
 use super::trailers::TrailersModal;
 
 const WATCH_BTN_SIZE: Vec2 = vec2(176.0, 46.0);
@@ -72,17 +73,20 @@ const PERSON_PHOTO: Vec2 = vec2(100.0, 150.0);
 const CARD_CAPTION_GAP: f32 = 4.0;
 const CARD_LINE_GAP: f32 = 2.0;
 
+type DetailsCache = super::swr::Cached<Box<MediaDetails>, CacheHit<Box<MediaDetails>>>;
+
 #[derive(Default)]
 pub(crate) struct MediaScreen {
     kind: Option<MediaKind>,
     id: Option<TmdbId>,
     preview: Option<CatalogItem>,
-    cache: super::swr::Cached<Box<MediaDetails>, CacheHit<Box<MediaDetails>>>,
+    cache: DetailsCache,
     intro_at: Option<f64>,
     intro_from: IntroFrom,
     pending_intro: bool,
     is_scroll_reset: bool,
     trailers: TrailersModal,
+    sources: SourcePopup,
     /// List popover anchor while it is open; follows the button as the page scrolls.
     lists_anchor: Option<Rect>,
 }
@@ -178,6 +182,7 @@ struct PageOut {
     open_trailers: bool,
     toggle_lists: bool,
     lists_button: Option<Rect>,
+    watch_button: Option<Id>,
 }
 
 /// A titled, horizontally scrolled row of cards.
@@ -189,11 +194,7 @@ struct CardRow<'a, T> {
 
 impl MediaScreen {
     pub(crate) fn ready(&mut self) -> Option<&MediaDetails> {
-        if let Some(Ok(details)) = self.cache.bind.read() {
-            return Some(details);
-        }
-
-        self.cache.disk.as_ref().map(|hit| hit.value.as_ref())
+        loaded(&mut self.cache)
     }
 
     pub(crate) fn seed(&mut self, item: CatalogItem) {
@@ -208,6 +209,7 @@ impl MediaScreen {
         self.is_scroll_reset = true;
         self.lists_anchor = None;
         let _ = self.trailers.close();
+        let _ = self.sources.close();
     }
 
     /// The hero grows back from the torrents page's, the reverse of its intro.
@@ -221,6 +223,10 @@ impl MediaScreen {
     }
 
     pub(crate) fn on_back(&mut self) -> bool {
+        if self.sources.close() {
+            return true;
+        }
+
         if self.lists_anchor.take().is_some() {
             return true;
         }
@@ -242,6 +248,7 @@ impl MediaScreen {
             self.is_scroll_reset = true;
             self.lists_anchor = None;
             let _ = self.trailers.close();
+            let _ = self.sources.close();
 
             let is_different = self.preview.as_ref().is_none_or(|item| item.kind != kind || item.id != id);
 
@@ -284,8 +291,8 @@ impl MediaScreen {
 
         let tmdb = svc.tmdb_ctx();
         let db = svc.db.clone();
-        let cache = self.cache.disk.as_ref();
-        let fresh = cache.is_some_and(|hit| hit.is_fresh(media_ttl(&hit.value)));
+        let has_sources = svc.plugins.has_sources();
+        let fresh = self.cache.disk.as_ref().is_some_and(|card| is_current(card, has_sources));
         let outcome = self.cache.resolve(fresh, move || jobs::load_media(tmdb, kind, id, db));
 
         if outcome.in_flight {
@@ -293,7 +300,7 @@ impl MediaScreen {
         }
 
         let mut retry = false;
-        let out = match outcome.view {
+        let mut out = match outcome.view {
             super::swr::Swr::Live => match self.cache.bind.read() {
                 Some(Ok(details)) => {
                     self.is_scroll_reset = false;
@@ -334,13 +341,31 @@ impl MediaScreen {
             self.open_trailers_from_details();
         }
 
+        out.action = self.offer_sources(svc, out.action);
+
         self.lists_popover(ui, svc, theme, &out);
 
         self.trailers.poll();
 
         let trailers_action = self.trailers.show(ui.ctx(), svc, theme);
 
-        out.action.or(trailers_action)
+        let source_pick = self.sources.show(ui.ctx(), svc, theme);
+        let source_action = source_pick.map(|pick| picked_action(ui.ctx(), pick, out.watch_button));
+
+        out.action.or(trailers_action).or(source_action)
+    }
+
+    fn offer_sources(&mut self, svc: &Services, action: Option<NavAction>) -> Option<NavAction> {
+        let is_watch = action == Some(NavAction::WatchTorrents);
+        if !is_watch || !svc.plugins.has_sources() {
+            return action;
+        }
+
+        let Some(details) = loaded(&mut self.cache) else { return action };
+
+        self.sources.open(svc, details);
+
+        None
     }
 
     fn open_trailers_from_details(&mut self) {
@@ -419,6 +444,34 @@ impl MediaScreen {
 impl super::LiveTmdb for MediaScreen {
     fn forget_live(&mut self) {
         self.cache.forget_live();
+    }
+}
+
+fn loaded(cache: &mut DetailsCache) -> Option<&MediaDetails> {
+    if let Some(Ok(details)) = cache.bind.read() {
+        return Some(details);
+    }
+
+    cache.disk.as_ref().map(|hit| hit.value.as_ref())
+}
+
+// Plugins look a title up by its IMDb id, which cards cached by older versions lack.
+fn is_current(card: &CacheHit<Box<MediaDetails>>, has_sources: bool) -> bool {
+    let lacks_imdb_id = has_sources && card.value.imdb_id.is_none();
+
+    !lacks_imdb_id && card.is_fresh(media_ttl(&card.value))
+}
+
+fn picked_action(ctx: &Context, pick: SourcePick, watch_button: Option<Id>) -> NavAction {
+    // The app keeps the focused widget for Back, and the picked row will not be there.
+    if let Some(watch) = watch_button.filter(|_| platform::profile(ctx).is_directional()) {
+        ctx.memory_mut(|memory| memory.request_focus(watch));
+    }
+
+    match pick {
+        SourcePick::Torrents => NavAction::WatchTorrents,
+        SourcePick::Plugin(picked) => NavAction::WatchSource(picked),
+        SourcePick::Settings(page) => NavAction::OpenSettingsAt(page),
     }
 }
 
@@ -541,6 +594,8 @@ fn hero_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
         if watch.clicked() {
             out.action = Some(NavAction::WatchTorrents);
         }
+
+        out.watch_button = Some(watch.id);
         let mut members = vec![watch.id];
 
         if !details.trailers.is_empty() {
@@ -818,6 +873,7 @@ fn narrow_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &T
         out.action = Some(NavAction::WatchTorrents);
     }
 
+    out.watch_button = Some(watch.id);
     let mut members = vec![watch.id];
     let has_trailers = !details.trailers.is_empty();
     let count = if has_trailers { 2.0 } else { 1.0 };
@@ -1199,6 +1255,8 @@ fn scroll_page(ui: &mut Ui, kind: MediaKind, id: TmdbId, is_scroll_reset: bool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Navigation;
+    use crate::services::jobs::OpenTarget;
 
     fn sample_item() -> CatalogItem {
         CatalogItem {
@@ -1209,6 +1267,21 @@ mod tests {
             vote: Some(8.0),
             poster_path: Some("/dune.jpg".into()),
         }
+    }
+
+    fn just_cached(imdb_id: Option<String>) -> CacheHit<Box<MediaDetails>> {
+        let film = OpenTarget { kind: MediaKind::Movie, id: TmdbId::new(603), runtime_minutes: None };
+        let details = MediaDetails { imdb_id, ..jobs::test_details(film) };
+
+        CacheHit { value: Box::new(details), fetched_at: i64::MAX }
+    }
+
+    fn screen_with_source_popup() -> MediaScreen {
+        let mut screen = MediaScreen::default();
+        screen.seed(sample_item());
+        screen.sources = SourcePopup::test_open();
+
+        screen
     }
 
     #[test]
@@ -1242,5 +1315,75 @@ mod tests {
 
         screen.seed(sample_item());
         assert!(screen.is_scroll_reset);
+    }
+
+    #[test]
+    fn a_card_without_an_imdb_id_is_loaded_again_for_the_sources() {
+        let card = just_cached(None);
+
+        let is_kept = is_current(&card, true);
+
+        assert!(!is_kept);
+    }
+
+    #[test]
+    fn a_card_without_an_imdb_id_is_kept_when_there_are_no_sources() {
+        let card = just_cached(None);
+
+        let is_kept = is_current(&card, false);
+
+        assert!(is_kept);
+    }
+
+    #[test]
+    fn a_card_with_an_imdb_id_is_kept_for_the_sources() {
+        let card = just_cached(Some(String::from("tt0133093")));
+
+        let is_kept = is_current(&card, true);
+
+        assert!(is_kept);
+    }
+
+    #[test]
+    fn back_closes_the_source_popup() {
+        let mut screen = screen_with_source_popup();
+
+        let is_handled = screen.on_back();
+
+        assert!(is_handled);
+        assert!(!screen.sources.is_open());
+    }
+
+    #[test]
+    fn back_closes_the_source_popup_before_the_lists() {
+        let mut screen = screen_with_source_popup();
+        screen.lists_anchor = Some(Rect::ZERO);
+
+        let is_handled = screen.on_back();
+
+        assert!(is_handled);
+        assert!(!screen.sources.is_open());
+        assert_eq!(screen.lists_anchor, Some(Rect::ZERO));
+    }
+
+    #[test]
+    fn seeding_another_title_closes_the_source_popup() {
+        let mut screen = screen_with_source_popup();
+
+        screen.seed(CatalogItem { id: TmdbId::new(2), ..sample_item() });
+
+        assert!(!screen.sources.is_open());
+    }
+
+    #[test]
+    fn a_picked_source_leaves_the_focus_on_watch() {
+        let ctx = Context::default();
+        platform::set_navigation(&ctx, Navigation::Directional);
+        let watch = Id::new("watch");
+
+        let action = picked_action(&ctx, SourcePick::Torrents, Some(watch));
+
+        assert_eq!(action, NavAction::WatchTorrents);
+        assert_eq!(ctx.memory(egui::Memory::focused), Some(watch));
     }
 }

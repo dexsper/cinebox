@@ -60,7 +60,7 @@ impl From<&JobError> for UserError {
             JobError::TorrServer(error) => torrserver(error),
             JobError::Youtube(error) => youtube(error),
             JobError::Skip(_) => Self::new(t!("error.skip")),
-            JobError::Store(_) => Self::new(t!("error.store")),
+            JobError::Store(_) | JobError::PluginStore(_) => Self::new(t!("error.store")),
             JobError::Plugins(error) => plugins::registry(error),
             JobError::PluginCall(error) => plugins::call(error),
         };
@@ -221,6 +221,16 @@ mod tests {
 
         assert_eq!(user.fix, None);
         assert!(user.hint.is_some());
+    }
+
+    #[test]
+    fn plugin_database_failure_reads_as_a_database_failure() {
+        let _guard = crate::i18n::lock_locale();
+        let error = JobError::PluginStore(cinebox_plugins::StoreError::Full);
+
+        let user = UserError::from(&error);
+
+        assert_eq!(user.title, t!("error.store"));
     }
 
     #[test]

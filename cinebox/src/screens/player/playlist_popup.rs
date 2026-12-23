@@ -1,11 +1,13 @@
 //! Playlist flyout: compact file rows (still, title, episode line, progress).
 
-use egui::{Align, Ui, Vec2};
+use egui::{Align, Id, Ui, Vec2};
 
 use crate::platform;
+use crate::screens::title_pane::Look;
 use crate::screens::torrents::{TorrentFileRow, season_episode_line};
 use crate::services::Services;
 use crate::theme::Theme;
+use crate::widgets::lazy_rows::LazyRows;
 use crate::widgets::text;
 use crate::widgets::{focus, media_row, scroll};
 
@@ -14,10 +16,27 @@ const ROW_GAP: f32 = 6.0;
 const VISIBLE_ROWS: f32 = 3.0;
 
 /// The files of the torrent and the one playing.
-#[derive(Clone, Copy)]
 pub(super) struct Playlist<'a> {
     pub files: &'a [TorrentFileRow],
     pub current: usize,
+    pub list: &'a mut PlaylistState,
+}
+
+/// What the list keeps from frame to frame.
+#[derive(Debug, Default)]
+pub(super) struct PlaylistState {
+    rows: LazyRows,
+
+    /// The list scrolls to the current file once.
+    is_scroll_pending: bool,
+}
+
+impl PlaylistState {
+    /// The list opens, perhaps for other files than the last time.
+    pub(super) fn open(&mut self) {
+        self.rows.reset();
+        self.is_scroll_pending = true;
+    }
 }
 
 /// How one file row is drawn this frame.
@@ -28,17 +47,11 @@ struct RowLook {
     is_scroll_target: bool,
 }
 
-/// Rows for every file; clicking one returns its index.
-///
-/// `scroll_to_current` centers the current row once, then resets to `false`.
-pub(super) fn paint(
-    ui: &mut Ui,
-    theme: &Theme,
-    svc: &Services,
-    playlist: Playlist<'_>,
-    scroll_to_current: &mut bool,
-) -> Option<usize> {
-    let Playlist { files, current } = playlist;
+/// Rows for the files; clicking one returns its index.
+pub(super) fn paint(ui: &mut Ui, look: Look<'_>, playlist: Playlist<'_>) -> Option<usize> {
+    let Look { svc, theme } = look;
+    let Playlist { files, current, list } = playlist;
+    let is_scroll_pending = std::mem::take(&mut list.is_scroll_pending);
     let mut jump = None;
     let row_h = theme.still_h * STILL_SCALE + 2.0 * media_row::MARGIN;
     let flyout_h = VISIBLE_ROWS * row_h + (VISIBLE_ROWS - 1.0) * ROW_GAP;
@@ -52,22 +65,28 @@ pub(super) fn paint(
 
     scroll::vertical_capped(ui, "player-playlist-scroll", max_h, |ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
-        for (index, file) in files.iter().enumerate() {
+        let focused = ui.memory(egui::Memory::focused);
+        let focused_row = focused.and_then(|id| files.iter().position(|file| file_row_id(ui, file) == id));
+        let keep = if is_scroll_pending { Some(current) } else { focused_row };
+
+        list.rows.show(ui, files.len(), keep, |ui, index| {
             let is_current = index == current;
-            let look = RowLook { still, is_current, is_scroll_target: is_current && *scroll_to_current };
-            if file_row(ui, theme, svc, file, look) {
+            let row = RowLook { still, is_current, is_scroll_target: is_current && is_scroll_pending };
+            if file_row(ui, theme, svc, &files[index], row) {
                 jump = Some(index);
             }
-        }
+        });
     });
-
-    *scroll_to_current = false;
 
     jump
 }
 
+fn file_row_id(ui: &Ui, file: &TorrentFileRow) -> Id {
+    ui.id().with(("player-playlist-file", file.id))
+}
+
 fn file_row(ui: &mut Ui, theme: &Theme, svc: &Services, file: &TorrentFileRow, look: RowLook) -> bool {
-    let id = ui.id().with(("player-playlist-file", file.id));
+    let id = file_row_id(ui, file);
     let still = || svc.images.slot(file.still_url.as_deref());
 
     let row = media_row::Look { id, still: look.still, is_selected: look.is_current };

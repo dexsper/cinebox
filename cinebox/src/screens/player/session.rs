@@ -24,10 +24,12 @@ impl MediaSession {
     pub(super) fn publish(&mut self, svc: &Services, state: &PlayerState, ctx: &egui::Context) {
         let artwork = self.artwork_for(svc, &state.card);
         let subtitle = (state.card.title != state.title).then(|| state.card.title.clone());
+        // Without a length the OS shows no seek bar.
+        let duration = if state.source.is_live() { 0.0 } else { state.duration };
         let session = MediaSessionState {
             title: state.title.clone(),
             subtitle,
-            duration: state.duration,
+            duration,
             artwork,
             playing: !state.is_paused,
             position: state.time,

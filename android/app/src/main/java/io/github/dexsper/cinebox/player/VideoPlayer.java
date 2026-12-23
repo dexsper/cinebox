@@ -25,6 +25,8 @@ import androidx.media3.exoplayer.ExoPlayer;
 
 import io.github.dexsper.cinebox.contract.CalledFromRust;
 
+import org.json.JSONException;
+
 import java.util.function.Consumer;
 
 /**
@@ -36,6 +38,7 @@ import java.util.function.Consumer;
 @OptIn(markerClass = UnstableApi.class)
 public final class VideoPlayer {
     private static final String TAG = "CineboxPlayer";
+    private static final String MALFORMED_STREAM = "the stream to play is malformed";
     /** How often the position is refreshed while a stream is loaded. */
     private static final long TICK_MS = 250;
 
@@ -73,9 +76,19 @@ public final class VideoPlayer {
         activity.addContentView(view, new FrameLayout.LayoutParams(match, match));
     }
 
-    /** {@code headers} holds {@code Name: value} lines; {@code audioUrl} is a separate audio stream. */
+    /** {@code stream} is the JSON of a {@link StreamRequest}. */
     @CalledFromRust
-    public void load(String url, String headers, @Nullable String audioUrl, long startMs) {
+    public void load(String stream) {
+        StreamRequest request;
+        try {
+            request = StreamRequest.parse(stream);
+        } catch (JSONException error) {
+            // Its message quotes the stream, which can hold cookies.
+            Log.e(TAG, MALFORMED_STREAM);
+            post(this::failToLoad);
+            return;
+        }
+
         post(() -> {
             ExoPlayer exo = getOrCreatePlayer();
             clear();
@@ -88,7 +101,7 @@ public final class VideoPlayer {
                     .build();
 
             exo.setTrackSelectionParameters(fresh);
-            exo.setMediaSource(MediaSources.create(url, headers, audioUrl), startMs);
+            exo.setMediaSource(MediaSources.create(request), startPosition(request));
             exo.prepare();
             exo.setPlayWhenReady(true);
 
@@ -100,16 +113,7 @@ public final class VideoPlayer {
     @CalledFromRust
     public void stop() {
         post(() -> {
-            main.removeCallbacks(tick);
-            if (player != null) {
-                player.stop();
-                player.clearMediaItems();
-            }
-
-            clear();
-            view.setVisibility(View.GONE);
-            updatePip();
-
+            unload();
             listener.onPlayerChanged();
         });
     }
@@ -276,6 +280,39 @@ public final class VideoPlayer {
         return player;
     }
 
+    /** The default position is the beginning of a film and the edge of a live stream. */
+    private static long startPosition(StreamRequest request) {
+        return request.startMs() == 0 ? C.TIME_UNSET : request.startMs();
+    }
+
+    private void failToLoad() {
+        unload();
+        state = state.toBuilder().setFailure(PlaybackFailure.OTHER, MALFORMED_STREAM).build();
+
+        listener.onPlayerChanged();
+    }
+
+    private void unload() {
+        main.removeCallbacks(tick);
+        if (player != null) {
+            player.stop();
+            player.clearMediaItems();
+        }
+
+        clear();
+        view.setVisibility(View.GONE);
+        updatePip();
+    }
+
+    private void returnToLiveEdge() {
+        if (player == null) {
+            return;
+        }
+
+        player.seekToDefaultPosition();
+        player.prepare();
+    }
+
     private void clear() {
         choices.clear();
         decoder.clear();
@@ -349,6 +386,12 @@ public final class VideoPlayer {
 
         @Override
         public void onPlayerError(PlaybackException error) {
+            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                Log.i(TAG, "fell behind the live window, back to its edge");
+                returnToLiveEdge();
+                return;
+            }
+
             Log.w(TAG, "playback failed: " + error.getErrorCodeName(), error);
             String message = error.getErrorCodeName() + ": " + error.getMessage();
             state = state.toBuilder().setFailure(PlaybackFailure.of(error.errorCode), message).build();

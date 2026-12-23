@@ -269,6 +269,7 @@ mod tests {
             title: String::from("T"),
             original_title: None,
             romanized_title: None,
+            imdb_id: None,
             original_language: None,
             tagline: None,
             overview: None,

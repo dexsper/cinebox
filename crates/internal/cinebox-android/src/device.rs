@@ -13,6 +13,7 @@ use jni::objects::{JByteArray, JObject, JValue, JValueOwned};
 use jni::sys::jint;
 
 use crate::contract::codes;
+use crate::contract::formats::to_millis;
 use crate::contract::methods::{JavaMethod, activity};
 use crate::events;
 use crate::jvm::Java;
@@ -41,7 +42,7 @@ impl Metadata {
         Self {
             title: state.title.clone(),
             subtitle: state.subtitle.clone(),
-            duration_ms: millis(state.duration),
+            duration_ms: to_millis(state.duration),
             artwork: state.artwork.clone(),
         }
     }
@@ -148,7 +149,7 @@ impl Device for AndroidDevice {
         self.call(&activity::SET_MEDIA_PLAYBACK, |_| {
             Ok(vec![
                 JValueOwned::Bool(state.playing),
-                JValueOwned::Long(millis(state.position)),
+                JValueOwned::Long(to_millis(state.position)),
                 JValueOwned::Bool(state.can_next),
                 JValueOwned::Bool(state.can_previous),
             ])
@@ -251,14 +252,7 @@ fn ask(java: &Java, method: &JavaMethod) -> Option<bool> {
     java.with_activity(&name, |env, activity| method.call(env, activity, &[])?.z())
 }
 
-fn millis(seconds: f64) -> i64 {
-    (seconds * 1000.0).round() as i64
-}
-
-pub(crate) fn optional_string<'local>(
-    env: &mut Env<'local>,
-    text: Option<&str>,
-) -> jni::errors::Result<JObject<'local>> {
+fn optional_string<'local>(env: &mut Env<'local>, text: Option<&str>) -> jni::errors::Result<JObject<'local>> {
     let Some(text) = text else {
         return Ok(JObject::null());
     };

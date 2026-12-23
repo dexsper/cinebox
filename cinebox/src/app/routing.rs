@@ -4,20 +4,21 @@ use egui::{Context, Key, Ui};
 use tracing::error;
 
 use super::App;
-use super::nav::{NavAction, RailEntry, Screen};
+use super::nav::{MediaRef, NavAction, RailEntry, Screen};
 use crate::platform;
+use crate::screens::player::Played;
 use crate::services::db_block_on;
 use crate::widgets::{focus, rail};
 
 impl App {
     pub(super) fn apply_nav(&mut self, action: NavAction, now: f64, ctx: &Context) {
         let before = self.nav.current();
-        self.nav.mark_focus(ctx.memory(egui::Memory::focused));
+        self.nav.mark_focus(focus::mark(ctx));
         self.apply_nav_action(action, now, ctx);
 
         let returned = self.nav.current() != before;
-        if let Some(id) = self.nav.focus_mark().filter(|_| returned) {
-            focus::return_to(ctx, id);
+        if returned {
+            focus::return_to(ctx, self.nav.focus_mark());
         }
     }
 
@@ -82,6 +83,14 @@ impl App {
                 self.torrents.ensure_open(details, &self.services.settings.parser.default_quality);
                 self.nav.push(Screen::Torrents { kind, id });
             }
+            NavAction::WatchSource(picked) => {
+                let Screen::Media { kind, id } = self.nav.current() else { return };
+
+                let Some(details) = self.media.ready() else { return };
+
+                self.source.open(details, *picked);
+                self.nav.push(Screen::Source { kind, id });
+            }
         }
     }
 
@@ -93,9 +102,7 @@ impl App {
         if self.nav.current().is_player() {
             let played = self.player.stop(&mut self.services, ctx);
             self.nav.pop();
-            if matches!(self.nav.current(), Screen::Torrents { .. }) {
-                self.torrents.after_playback(&self.services, played);
-            }
+            self.after_playback(played);
             return;
         }
 
@@ -109,7 +116,12 @@ impl App {
             return;
         }
 
-        if self.torrents.on_back(now) {
+        let is_on_source = matches!(self.nav.current(), Screen::Source { .. });
+        if is_on_source && self.source.on_back() {
+            return;
+        }
+
+        if !is_on_source && self.torrents.on_back(now) {
             return;
         }
 
@@ -125,9 +137,46 @@ impl App {
 
         let leaving_torrents = matches!(self.nav.current(), Screen::Torrents { .. });
         self.nav.pop();
-        if leaving_torrents {
+
+        if leaving_torrents || is_on_source {
             self.media.back_from_torrents();
         }
+    }
+
+    fn after_playback(&mut self, played: Option<Played>) {
+        match self.nav.current() {
+            Screen::Torrents { .. } => self.torrents.after_playback(&self.services, played),
+            Screen::Source { .. } => self.source.after_playback(played),
+            Screen::Home
+            | Screen::Section { .. }
+            | Screen::Category { .. }
+            | Screen::Discover { .. }
+            | Screen::Library
+            | Screen::Search
+            | Screen::Media { .. }
+            | Screen::Person { .. }
+            | Screen::Player { .. } => {}
+        }
+    }
+
+    /// Goes back from a page whose plugin the user removed or turned off, or that another title replaced.
+    pub(super) fn leave_lost_source(&mut self, now: f64, ctx: &Context) {
+        let Screen::Source { kind, id } = self.nav.current() else { return };
+
+        // Back would close the drawer first.
+        if self.settings_screen.is_open() {
+            return;
+        }
+
+        let opened = self.source.source();
+        let has_source = opened.is_some_and(|source| self.services.plugins.has_source(source));
+        if has_source && self.source.is_for(MediaRef { kind, id }) {
+            return;
+        }
+
+        self.apply_nav(NavAction::GoBack, now, ctx);
+        // The first Back may only close the files.
+        ctx.request_repaint();
     }
 
     /// Escape (Back on TV) goes back unless something on screen takes it first.
@@ -153,7 +202,7 @@ impl App {
     }
 
     pub(super) fn take_pending_play(&mut self, ctx: &Context) {
-        let req = self.torrents.take_play().or_else(|| self.media.take_play());
+        let req = self.torrents.take_play().or_else(|| self.source.take_play()).or_else(|| self.media.take_play());
         let Some(req) = req else {
             return;
         };
@@ -162,7 +211,7 @@ impl App {
         let kind = req.card.kind;
 
         self.player.start(req, &mut self.services, ctx);
-        self.nav.mark_focus(ctx.memory(egui::Memory::focused));
+        self.nav.mark_focus(focus::mark(ctx));
         self.nav.push(Screen::Player { kind, id });
     }
 }

@@ -16,7 +16,7 @@ use crate::services::{Services, db_block_on};
 use crate::widgets::focus;
 
 /// How long a plugin may take to be read, compiled and started.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 /// Settings of the plugin above its button: more than fit on a TV.
 const TOGGLES: usize = 16;
 
@@ -88,19 +88,19 @@ fn tv_at_plugin(name: &str) -> (Tv, Folder) {
     (tv, Folder(path))
 }
 
-fn place_of(tv: &Tv, label: &str) -> Option<Pos2> {
+pub(crate) fn place_of(tv: &Tv, label: &str) -> Option<Pos2> {
     tv.harness.query_all_by_label(label).last().map(|node| node.rect().center())
 }
 
 /// The stop with `label` in it: a row has no name of its own.
-fn stop_at(tv: &Tv, label: &str) -> Option<Id> {
+pub(crate) fn stop_at(tv: &Tv, label: &str) -> Option<Id> {
     let place = place_of(tv, label)?;
     let stops = focus::placed(&tv.harness.ctx);
 
     stops.into_iter().rfind(|stop| stop.rect.contains(place)).map(|stop| stop.id)
 }
 
-fn wait_for(tv: &mut Tv, label: &str) {
+pub(crate) fn wait_for(tv: &mut Tv, label: &str) {
     let started_at = Instant::now();
 
     while place_of(tv, label).is_none() {
@@ -112,7 +112,7 @@ fn wait_for(tv: &mut Tv, label: &str) {
     tv.settle_fully();
 }
 
-fn choose(tv: &mut Tv, label: &str) {
+pub(crate) fn choose(tv: &mut Tv, label: &str) {
     wait_for(tv, label);
     let stop = stop_at(tv, label).unwrap_or_else(|| panic!("the D-pad does not stop on {label}"));
 
@@ -121,7 +121,7 @@ fn choose(tv: &mut Tv, label: &str) {
 }
 
 /// Presses the arrow until the D-pad is on `label`.
-fn go_to(tv: &mut Tv, arrow: Key, label: &str) {
+pub(crate) fn go_to(tv: &mut Tv, arrow: Key, label: &str) {
     for _ in 0..3 * TOGGLES {
         if tv.focused().is_some() && tv.focused() == stop_at(tv, label) {
             return;

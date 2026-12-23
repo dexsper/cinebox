@@ -1,50 +1,43 @@
 //! Torrent explorer coordinator.
 
-mod files;
 mod list;
 mod state;
 
-pub(crate) use state::{
-    FilesPane, MovieBits, ReadyFiles, TorrentFileRow, TorrentHits, TorrentState, season_episode_line,
+pub(crate) use crate::screens::files::{FilesPane, ReadyFiles, TorrentFileRow, season_episode_line};
+pub(crate) use crate::screens::title_pane::{MovieBits, head_sizes};
+pub(crate) use list::{
+    LIST_APPEARS_AT, LIST_BOTTOM_PAD, NARROW_ROW_MARGIN, RING_INSET, hit_ring, name_galley, ring_inset,
 };
+pub(crate) use state::{TorrentHits, TorrentState};
 
 use std::time::Duration;
 
 use cinebox_core::{MediaDetails, MediaKind, QualityBand, Store, StoreError, TmdbId, tmdb_image_url};
 use cinebox_torrserver::{AddSpec, TorrCard, encode_data};
-use egui::{Align, Layout, Rect, Ui, UiBuilder, Vec2, pos2};
+use egui::{Align, Layout, Ui, UiBuilder};
 use egui_async::Bind;
 use futures_util::future::OptionFuture;
 use rust_i18n::t;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-use self::files::FilesOutcome;
 use self::list::ListOutcome;
 use crate::app::nav::{MediaRef, NavAction, SettingsPage};
 use crate::i18n::errors::UserError;
-use crate::platform::{self, Compact};
+use crate::platform;
+use crate::screens::files::{FilesOutcome, files_modal, files_panel};
 use crate::screens::play::PlaySource;
 use crate::screens::player::Played;
+use crate::screens::title_pane::{Look, Page, TitlePane, panes};
 use crate::services::Services;
 use crate::services::jobs::{self, JobError};
 use crate::theme::Theme;
 use crate::widgets::drawer::Overlay;
-use crate::widgets::heading;
 use crate::widgets::page_state::ErrorChoice;
-use crate::widgets::text;
-use crate::widgets::{self, intro, poster, scroll};
+use crate::widgets::{self, intro};
 
 /// Releases loaded longer ago are searched again when the page is opened.
-const STALE_AFTER: Duration = Duration::from_mins(15);
-
-/// Between the title's pane and the list.
-const PANE_GAP: f32 = 12.0;
-/// The title's poster above the list on an upright phone.
-const NARROW_POSTER: Vec2 = Vec2::new(96.0, 144.0);
-/// The title's column beside the list on a phone on its side: wider than its
-/// poster, so the names under it do not break inside a word.
-const SHORT_COLUMN_W: f32 = 184.0;
+pub(crate) const STALE_AFTER: Duration = Duration::from_mins(15);
 
 pub(crate) struct TorrentsScreen {
     state: Option<TorrentState>,
@@ -139,7 +132,7 @@ impl TorrentsScreen {
             return;
         };
 
-        if ready.hash == hash {
+        if ready.key == hash {
             ready.take_progress(played, stopped);
         }
     }
@@ -184,10 +177,11 @@ impl TorrentsScreen {
         let compact = platform::compact(ui.ctx());
         let page = Page { full, compact, t };
         let panes = panes(theme, page);
+        let look = Look { svc, theme };
 
         ui.scope_builder(UiBuilder::new().max_rect(panes.movie).layout(Layout::top_down(Align::Min)), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(panes.movie));
-            self.movie_pane(ui, svc, theme, page);
+            self.movie_pane(ui, look, page);
         });
         ui.scope_builder(UiBuilder::new().max_rect(panes.list).layout(Layout::top_down(Align::Min)), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(panes.list));
@@ -195,7 +189,7 @@ impl TorrentsScreen {
 
             // A phone has no room for the modal: the files take the list's place until Back.
             if compact.is_some() && state.files.is_open() {
-                files = files::files_panel(ui, state, svc, theme);
+                files = files_panel(ui, state.file_list(), look);
                 return;
             }
 
@@ -212,7 +206,7 @@ impl TorrentsScreen {
 
         let open_files = self.state.as_mut().filter(|state| compact.is_none() && state.files.is_open());
         if let Some(state) = open_files {
-            files = files::files_modal(ui.ctx(), state, svc, theme);
+            files = files_modal(ui.ctx(), state.file_list(), look);
         }
 
         if listed.is_refresh_requested || listed.error_choice == Some(ErrorChoice::Retry) {
@@ -239,187 +233,15 @@ impl TorrentsScreen {
         listed.error_choice.and_then(ErrorChoice::nav).or(files_fix)
     }
 
-    fn movie_pane(&self, ui: &mut Ui, svc: &Services, theme: &Theme, page: Page) {
+    fn movie_pane(&self, ui: &mut Ui, look: Look<'_>, page: Page) {
         let Some(state) = &self.state else {
             return;
         };
 
-        let poster = poster_size(theme, page);
-        match page.compact {
-            None => left_pane(ui, svc, theme, state, poster),
-            Some(Compact::Short) => short_column(ui, svc, theme, state, poster),
-            Some(Compact::Narrow) => narrow_head(ui, svc, theme, state, poster),
-        }
+        let title = TitlePane { kind: state.kind, id: state.id, movie: &state.movie };
+        title.show(ui, look, page);
     }
-}
 
-/// The title's pane beside the list on the TV and the desktop.
-fn left_pane(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, size: Vec2) {
-    let Vec2 { x: poster_w, y: poster_h } = size;
-
-    let overview_size = theme.text_small * 1.5;
-
-    scroll::vertical(ui, "torrent-movie", |ui| {
-        // The order of the hero on the media page, in a narrow column.
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            movie_poster(ui, svc, theme, state, Vec2::new(poster_w, poster_h));
-
-            ui.vertical(|ui| {
-                ui.set_max_width(ui.available_width());
-                movie_names(ui, theme, state, head_sizes(theme, None));
-                ui.add_space(8.0);
-
-                widgets::rating::row(
-                    ui,
-                    theme,
-                    state.movie.vote,
-                    None, // MovieBits doesn't carry TMDB status
-                    state.movie.certification.as_deref(),
-                );
-
-                if state.movie.genres_line.is_empty() {
-                    return;
-                }
-
-                ui.add_space(6.0);
-                ui.label(text::note(theme, &state.movie.genres_line));
-            });
-        });
-
-        let Some(overview) = state.movie.overview.as_deref() else {
-            return;
-        };
-
-        ui.add_space(18.0);
-        ui.label(text::plain(overview, overview_size, theme.body));
-    });
-}
-
-/// On a phone on its side: a column as wide as the poster, the names under it.
-fn short_column(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, poster: Vec2) {
-    let sizes = head_sizes(theme, Some(Compact::Short));
-    scroll::vertical(ui, "torrent-movie", |ui| {
-        movie_poster(ui, svc, theme, state, poster);
-        ui.add_space(8.0);
-        movie_names(ui, theme, state, sizes);
-
-        if state.movie.genres_line.is_empty() {
-            return;
-        }
-
-        ui.add_space(4.0);
-        ui.label(text::note(theme, &state.movie.genres_line));
-    });
-}
-
-/// On an upright phone: a small poster with the names beside it, above the list.
-fn narrow_head(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, poster: Vec2) {
-    let sizes = head_sizes(theme, Some(Compact::Narrow));
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = PANE_GAP;
-        movie_poster(ui, svc, theme, state, poster);
-
-        let column_w = ui.available_width();
-        ui.vertical(|ui| {
-            ui.set_width(column_w);
-            movie_names(ui, theme, state, sizes);
-        });
-    });
-}
-
-fn movie_poster(ui: &mut Ui, svc: &Services, theme: &Theme, state: &TorrentState, size: Vec2) {
-    let marks = svc.tile_marks(state.kind, state.id);
-    poster::marked_image(ui, theme, size, marks, || {
-        svc.images.poster_path(state.movie.poster_path.as_deref(), svc.settings.tmdb.poster_size)
-    });
-}
-
-/// The mark on a release or a file the user has begun watching.
-fn started_mark(theme: &Theme) -> egui::RichText {
-    text::plain(t!("torrents.started").as_ref(), theme.text_caption, theme.ok)
-}
-
-/// The head line over the title, at the sizes the media page's hero grows from.
-fn movie_names(ui: &mut Ui, theme: &Theme, state: &TorrentState, sizes: HeadSizes) {
-    let names = heading::Names {
-        head: &state.movie.head_line,
-        title: &state.movie.title,
-        head_size: sizes.head,
-        title_size: sizes.title,
-        gap: heading::NAMES_GAP,
-    };
-
-    heading::names(ui, theme, &names);
-}
-
-/// The page's area, the screen it lays out for and how far its intro has run.
-#[derive(Clone, Copy)]
-struct Page {
-    full: Rect,
-    compact: Option<Compact>,
-    t: f32,
-}
-
-/// Where the title's pane and the release list go.
-struct Panes {
-    movie: Rect,
-    list: Rect,
-}
-
-/// The title's pane beside the list, or on an upright phone above it. On a
-/// phone both keep the media page's gap under the title bar.
-fn panes(theme: &Theme, page: Page) -> Panes {
-    let Page { full, compact, .. } = page;
-    let (left_w, top) = match compact {
-        None => (theme.explorer_left, full.top()),
-        Some(Compact::Short) => (SHORT_COLUMN_W, full.top() + PANE_GAP),
-        Some(Compact::Narrow) => {
-            let head = Vec2::new(full.width(), poster_size(theme, page).y);
-            let movie = Rect::from_min_size(pos2(full.left(), full.top() + PANE_GAP), head);
-            let list = Rect::from_min_max(pos2(full.left(), movie.bottom() + PANE_GAP), full.right_bottom());
-
-            return Panes { movie, list };
-        }
-    };
-
-    let movie = Rect::from_min_size(pos2(full.left(), top), Vec2::new(left_w, full.bottom() - top));
-    let list = Rect::from_min_max(pos2(movie.right() + PANE_GAP, top), full.right_bottom());
-
-    Panes { movie, list }
-}
-
-/// The poster shrinks from the media page's hero as the page opens.
-fn poster_size(theme: &Theme, page: Page) -> Vec2 {
-    let t = page.t;
-    let from = crate::screens::media::hero_poster(theme, page.compact, page.full.height());
-    let to = head_sizes(theme, page.compact).poster;
-
-    Vec2::new(intro::lerp(from.x, to.x, t), intro::lerp(from.y, to.y, t))
-}
-
-/// Poster and text sizes of the title on this page.
-#[derive(Clone, Copy)]
-pub(crate) struct HeadSizes {
-    pub poster: Vec2,
-    pub title: f32,
-    pub head: f32,
-}
-
-/// Also where the media page's hero grows back from on Back.
-#[must_use]
-pub(crate) fn head_sizes(theme: &Theme, compact: Option<Compact>) -> HeadSizes {
-    match compact {
-        Some(Compact::Narrow) => HeadSizes { poster: NARROW_POSTER, title: theme.text_display, head: theme.text_small },
-        None | Some(Compact::Short) => HeadSizes {
-            poster: Vec2::new(theme.explorer_poster_w, theme.explorer_poster_h),
-            title: theme.text_display,
-            head: theme.text_section,
-        },
-    }
-}
-
-impl TorrentsScreen {
     /// Kick off the async watch-hash lookup; `apply_local_hits` picks up the
     /// result on a later frame.
     fn retag_local_hits(&mut self, svc: &Services, saved: Option<JoinHandle<()>>) {
@@ -640,7 +462,7 @@ impl TorrentsScreen {
             title: file.title.clone(),
             backdrop_path: state.movie.backdrop_path.clone(),
             source: PlaySource::Torrent {
-                hash: ready.hash.clone(),
+                hash: ready.key.clone(),
                 files: ready.files.clone(),
                 file_index,
                 start: file.timecode,

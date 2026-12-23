@@ -10,9 +10,8 @@ use jni::refs::Global;
 use jni::{Env, JavaVM};
 
 use crate::contract::codes::{self, FailureKind};
-use crate::contract::formats;
+use crate::contract::formats::{self, to_millis};
 use crate::contract::methods::{JavaMethod, activity, player_state, video_player};
-use crate::device::optional_string;
 use crate::events;
 use crate::jvm::Java;
 
@@ -79,16 +78,11 @@ impl Player for ExoPlayer {
     /// Java's networking follows the OS proxy by itself, so `http_proxy` is
     /// not passed on.
     fn load(&self, media: &Media<'_>) -> Result<(), Error> {
-        let headers = formats::request_headers(media.headers);
-        let start_ms = to_millis(media.start_seconds.max(0.0));
+        let stream = formats::stream(media).map_err(Error::platform)?;
 
         self.call("load", |env, player| {
-            let url = env.new_string(media.url)?;
-            let headers = env.new_string(&headers)?;
-            let audio = optional_string(env, media.audio_url)?;
-            let args = [JValue::Object(&url), JValue::Object(&headers), JValue::Object(&audio), JValue::Long(start_ms)];
-
-            video_player::LOAD.call(env, player, &args)?.v()
+            let stream = env.new_string(&stream)?;
+            video_player::LOAD.call(env, player, &[JValue::Object(&stream)])?.v()
         })
     }
 
@@ -257,10 +251,6 @@ fn video_size(width: i32, height: i32) -> Option<[u32; 2]> {
     let height = u32::try_from(height).ok().filter(|&height| height > 0)?;
 
     Some([width, height])
-}
-
-fn to_millis(seconds: f64) -> i64 {
-    (seconds * 1000.0).round() as i64
 }
 
 fn to_seconds(millis: i64) -> f64 {

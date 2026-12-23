@@ -238,6 +238,7 @@ mod tests {
             title: String::from("Игра престолов"),
             original_title: Some(String::from("Game of Thrones")),
             romanized_title: None,
+            imdb_id: None,
             original_language: Some(String::from("en")),
             tagline: None,
             overview: Some(String::from("Семь благородных семей")),

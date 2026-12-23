@@ -44,6 +44,11 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
     }
 
     modal::keep_in_modal(ctx, &last, &mut next);
+
+    if last.behind_popup.is_some() {
+        next.before_modal = last.behind_popup;
+    }
+
     modal::start_focus(ctx, &last, raw_input);
 
     with_state(ctx, |live| *live = next);

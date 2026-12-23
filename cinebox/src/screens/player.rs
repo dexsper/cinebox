@@ -8,6 +8,9 @@ mod input;
 mod menu_row;
 mod overlay;
 mod playlist_popup;
+mod plugin;
+mod plugin_events;
+mod preparing;
 mod progress;
 mod session;
 mod settings_popup;
@@ -22,26 +25,31 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cinebox_core::{DecodingMode, MediaKind, PlayerSettings, TmdbId, TorrentPlaybackPrefs, VideoScale};
-use cinebox_player::{Area, Decoding, Failure, Media, Player, Track, VideoOutput, fit_video};
+use cinebox_player::{Area, Decoding, Failure, Media, Player, StreamKind, SubtitleFile, Track, VideoOutput, fit_video};
 use cinebox_skip::SegmentType;
-use egui::{Align, Align2, Color32, CursorIcon, Rect, RichText, Sense, Ui, pos2};
+use egui::{Align, Align2, Color32, CursorIcon, Rect, RichText, Sense, Ui, UiBuilder, pos2};
 use egui_async::Bind;
 use rust_i18n::t;
 use tracing::{info, trace, warn};
 
 use self::buffering::{Buffering, PreloadMeter};
 use self::overlay::{Activity, FooterOut, FooterView, SeekMark};
+use self::plugin::PluginWatch;
+use self::plugin_events::PluginEvents;
+use self::preparing::Preparing;
 use self::sleep::SleepTimer;
 use self::window::{PlayerWindow, Stage};
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{MediaCommand, Orientation};
 use crate::screens::play::{PlayRequest, PlaySource, WatchCard};
+use crate::screens::title_pane::Look;
 use crate::screens::torrents::TorrentFileRow;
 use crate::services::jobs::{self, JobError};
 use crate::services::{Services, db_block_on};
 use crate::theme::{self, Theme};
 use crate::widgets::flyout;
+use crate::widgets::page_state::ErrorChoice;
 
 #[expect(
     clippy::struct_excessive_bools,
@@ -68,6 +76,8 @@ struct PlayerState {
     /// Playback was seen before the file's tail since it loaded; only then
     /// does its end move on to the next file.
     has_played_before_tail: bool,
+    /// Seen running since it loaded, which only a plugin's stream notes.
+    has_run: bool,
 }
 
 impl PlayerState {
@@ -89,6 +99,7 @@ impl PlayerState {
             decoder: None,
             is_start_checked: false,
             has_played_before_tail: false,
+            has_run: false,
         }
     }
 
@@ -135,6 +146,16 @@ impl PlayerState {
     }
 
     #[must_use]
+    fn is_plugin(&self) -> bool {
+        self.source.plugin().is_some()
+    }
+
+    #[must_use]
+    fn is_live(&self) -> bool {
+        self.source.is_live()
+    }
+
+    #[must_use]
     fn playhead(&self) -> skip::Playhead {
         skip::Playhead { time_secs: self.time, duration_secs: self.duration, is_paused: self.is_paused }
     }
@@ -149,6 +170,7 @@ pub(crate) struct Played {
 
 enum PlayerPhase {
     Buffering(Buffering),
+    Preparing(Preparing),
     Playing(PlayerState),
 }
 
@@ -162,6 +184,7 @@ impl PlayerPhase {
                 file_index: state.file_index,
                 start: state.resume_at,
             },
+            Self::Preparing(state) => PlaySource::Plugin(state.play),
         }
     }
 }
@@ -190,7 +213,6 @@ struct VideoCallback {
     callback: Arc<egui_glow::CallbackFn>,
 }
 
-#[expect(clippy::struct_excessive_bools, reason = "independent screen flags, each set and cleared on its own")]
 pub(crate) struct PlayerScreen {
     phase: Option<PlayerPhase>,
     window: PlayerWindow,
@@ -202,8 +224,7 @@ pub(crate) struct PlayerScreen {
     popup: Popup,
     /// See [`settings_popup::View::left`].
     settings_left: Option<settings_popup::Page>,
-    /// The playlist scrolls to the current file once it opens.
-    is_playlist_scroll_pending: bool,
+    playlist: playlist_popup::PlaylistState,
     prefs: TorrentPlaybackPrefs,
     sub_scale: f64,
     sub_delay: f64,
@@ -222,6 +243,9 @@ pub(crate) struct PlayerScreen {
     seek_mark: Option<SeekMark>,
     /// Kept across the files of one playback, cleared when it stops.
     sleep: SleepTimer,
+    plugin_watch: PluginWatch,
+    /// Kept across the files of one playback: a file starts only after the one before it has stopped.
+    plugin_events: Option<PluginEvents>,
 }
 
 impl Default for PlayerScreen {
@@ -234,7 +258,7 @@ impl Default for PlayerScreen {
             is_play_focus_pending: false,
             popup: Popup::None,
             settings_left: None,
-            is_playlist_scroll_pending: false,
+            playlist: playlist_popup::PlaylistState::default(),
             prefs: TorrentPlaybackPrefs::default(),
             sub_scale: 1.0,
             sub_delay: 0.0,
@@ -249,6 +273,8 @@ impl Default for PlayerScreen {
             clicks: input::Clicks::default(),
             seek_mark: None,
             sleep: SleepTimer::default(),
+            plugin_watch: PluginWatch::default(),
+            plugin_events: None,
         }
     }
 }
@@ -263,6 +289,10 @@ impl PlayerScreen {
                 .as_ref()
                 .and_then(|db| db_block_on(db.get_torrent_prefs(hash)).ok().flatten())
                 .unwrap_or_default();
+        }
+
+        if let Some(play) = req.source.plugin() {
+            self.prefs = plugin::saved_prefs(svc, play);
         }
 
         self.sub_scale = 1.0;
@@ -283,9 +313,11 @@ impl PlayerScreen {
     /// timecodes just saved.
     pub(crate) fn stop(&mut self, svc: &mut Services, ctx: &egui::Context) -> Option<Played> {
         let saved = self.save_progress(svc, true);
+        self.leave_plugin_file(svc);
+        self.plugin_events = None;
         stop_player(svc);
 
-        self.abort_buffering();
+        self.abort_wait();
         self.skip_state.reset();
         let played = self.phase.take().map(|phase| Played { source: phase.into_source(), saved });
         self.popup = Popup::None;
@@ -367,6 +399,7 @@ impl PlayerScreen {
     pub(crate) fn tick(&mut self, svc: &mut Services, ctx: &egui::Context) {
         self.window.sync(ctx);
         self.poll_buffering(svc);
+        self.poll_preparing(svc);
 
         let is_playing = matches!(&self.phase, Some(PlayerPhase::Playing(state)) if !state.is_paused);
         let has_run_out = self.sleep.count(is_playing, Instant::now());
@@ -379,7 +412,7 @@ impl PlayerScreen {
 
         let Some(player) = &svc.player else { return };
 
-        let snapshot = player.snapshot();
+        let mut snapshot = player.snapshot();
         // Logged on every change: the player may fall back to software mid-stream.
         let decoder = player.video_decoder();
         if decoder.is_some() && decoder != state.decoder {
@@ -390,17 +423,21 @@ impl PlayerScreen {
             state.decoder = decoder;
         }
 
+        let is_live = state.is_live();
         state.is_paused = snapshot.paused;
-        state.time = snapshot.time;
-        state.duration = snapshot.duration;
+        state.time = state.clock(&snapshot);
+        // The length of a live stream only grows, so it says nothing about an end.
+        state.duration = if is_live { 0.0 } else { snapshot.duration };
         state.is_muted = snapshot.muted;
         state.volume = snapshot.volume;
         state.video_size = snapshot.video_size;
-        state.subtitle = snapshot.subtitle;
+        state.subtitle = snapshot.subtitle.take();
 
         if self.sleep.wakes(snapshot.paused) {
             crate::platform::device(ctx).keep_screen_on(true);
         }
+
+        let had_error = state.error.is_some();
 
         if let Some(failure) = &snapshot.failure
             && state.error.is_none()
@@ -409,8 +446,9 @@ impl PlayerScreen {
             state.error = Some(failure_message(failure));
         }
 
-        let has_started = http_stream_started(snapshot.time, snapshot.duration);
-        let is_waiting = state.is_youtube() && state.error.is_none() && !has_started;
+        let has_started = state.has_started(&snapshot);
+        let has_direct_link = state.is_youtube() || state.is_plugin();
+        let is_waiting = has_direct_link && state.error.is_none() && !has_started;
         let is_stalled = is_waiting && state.loaded_at.elapsed() > STREAM_STALL;
 
         if is_stalled {
@@ -418,15 +456,28 @@ impl PlayerScreen {
             state.error = Some(t!("player.stream_stalled").into_owned());
         }
 
-        let is_restart_due = snapshot.duration > 1.0 && state.track_tail(snapshot.time, snapshot.duration);
+        state.fail_if_broken_off(&snapshot);
+
+        let has_tail = snapshot.duration > 1.0 && !is_live;
+        let is_restart_due = has_tail && state.track_tail(snapshot.time, snapshot.duration);
         // mpv also stops, at its end, on a stream that broke off mid-file: only an end in the tail finishes it.
         let is_in_tail = snapshot.time >= finished_tail(snapshot.duration);
         let is_finished = snapshot.eof && is_in_tail && state.has_played_before_tail;
         let can_go_next = is_finished && svc.settings.player.auto_next && state.has_next();
         let is_sleep_due = has_run_out || (is_finished && self.sleep.waits_for_end());
+        let has_position = has_started || !state.is_plugin();
+
+        let has_just_failed = state.error.is_some() && !had_error;
+        if has_just_failed && self.refresh_link(svc) {
+            return;
+        }
 
         if is_stalled {
             stop_player(svc);
+        }
+
+        if has_started {
+            self.follow_plugin(svc);
         }
 
         if is_restart_due {
@@ -437,7 +488,9 @@ impl PlayerScreen {
             warn!(%error, "failed to mark the file viewed in TorrServer");
         }
 
-        self.save_progress(svc, false);
+        if has_position {
+            self.save_progress(svc, false);
+        }
 
         if is_sleep_due {
             self.fall_asleep(svc, ctx);
@@ -471,6 +524,7 @@ impl PlayerScreen {
                 self.buffering_ui(ui, svc, theme, video);
                 None
             }
+            Some(PlayerPhase::Preparing(_)) => self.preparing_ui(ui, svc, theme),
             Some(PlayerPhase::Playing(_)) => {
                 self.playing_ui(ui, svc, theme, video);
                 None
@@ -480,11 +534,13 @@ impl PlayerScreen {
 }
 
 /// What one frame of playback draws, copied out of [`PlayerState`].
+#[expect(clippy::struct_excessive_bools, reason = "independent facts about the stream, copied one by one")]
 struct PlayingView {
     title: String,
     error: Option<String>,
     time: f64,
     duration: f64,
+    is_live: bool,
     is_paused: bool,
     is_muted: bool,
     volume: f64,
@@ -508,6 +564,7 @@ impl From<&PlayerState> for PlayingView {
             error: state.error.clone(),
             time: state.time,
             duration: state.duration,
+            is_live: state.is_live(),
             is_paused: state.is_paused,
             is_muted: state.is_muted,
             volume: state.volume,
@@ -565,11 +622,25 @@ impl PlayerScreen {
 
         let (rect, _) = ui.allocate_exact_size(video.size(), Sense::hover());
         let response = ui.interact(rect, input::video_id(), Sense::click());
-        if self.dpad_video_focus(ui, &response, was_popup_open, now) {
+
+        let has_failure_page = self.has_plugin_page(&ctx);
+        if has_failure_page {
+            // So that the D-pad gets to the button.
+            response.surrender_focus();
+        } else if self.dpad_video_focus(ui, &response, was_popup_open, now) {
             self.is_play_focus_pending = true;
         }
 
-        if let Some(error) = view.error.as_deref() {
+        let failure = view.error.as_deref();
+        if let Some(error) = failure.filter(|_| has_failure_page) {
+            let mut page = ui.new_child(UiBuilder::new().max_rect(rect));
+            let choice = plugin::failure_page(&mut page, theme, error);
+            if choice == Some(ErrorChoice::Retry) {
+                self.renew_link(svc);
+                ctx.request_repaint();
+                return;
+            }
+        } else if let Some(error) = failure {
             ui.painter().rect_filled(rect, 0.0, theme.video_bg);
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, error, theme.ui_font(theme.text_body), theme.err);
         } else {
@@ -583,6 +654,14 @@ impl PlayerScreen {
                 subtitle_outline: theme.subtitle_outline,
             };
             paint_video(ui, rect, svc.player.clone(), &mut self.video_cb, &frame);
+
+            let look = Look { svc, theme };
+            if let Some(PlayerPhase::Playing(opening)) = &self.phase
+                && opening.is_opening()
+            {
+                let mut page = ui.new_child(UiBuilder::new().max_rect(rect));
+                preparing::paint_opening(&mut page, look, opening);
+            }
         }
 
         // The OS draws the floating window's buttons and takes its taps; an
@@ -594,7 +673,8 @@ impl PlayerScreen {
 
         let alpha = self.activity.visual_t(now);
         if self.window.stage() == Stage::Floating {
-            let floating = floating::controls(ui, theme, rect, view.is_paused, alpha);
+            let look = floating::FloatingView { video: rect, is_live: view.is_live, is_paused: view.is_paused, alpha };
+            let floating = floating::controls(ui, theme, &look);
             self.apply_floating(svc, &ctx, &view, &floating);
 
             hide_resting_cursor(&ctx, rect, alpha);
@@ -709,6 +789,7 @@ impl PlayerScreen {
         FooterView {
             time: view.time,
             duration: view.duration,
+            is_live: view.is_live,
             is_paused: view.is_paused,
             is_muted: view.is_muted,
             volume: view.volume,
@@ -729,6 +810,10 @@ impl PlayerScreen {
     fn tick_skip(&mut self, svc: &mut Services, ctx: &egui::Context, view: &PlayingView, now: f64) {
         if let Some(Err(error)) = self.skip_save_job.take() {
             warn!(%error, "failed to save the skip choice");
+        }
+
+        if view.is_live {
+            return;
         }
 
         if let Some(target) = self.skip_state.tick(now, view.playhead(), view.skip_target(), svc) {
@@ -860,6 +945,7 @@ impl PlayerScreen {
             sub_scale: self.sub_scale,
             sub_delay: self.sub_delay,
             left: self.settings_left,
+            quality: self.quality_choice(),
         };
 
         let mut out = settings_popup::Out::default();
@@ -930,6 +1016,10 @@ impl PlayerScreen {
             });
         }
 
+        if let Some(pick) = out.quality {
+            self.choose_quality(svc, pick.into_id());
+        }
+
         if is_dirty {
             self.save_prefs(svc);
         }
@@ -941,30 +1031,25 @@ impl PlayerScreen {
 
     fn playlist_popup(&mut self, ctx: &egui::Context, svc: &mut Services, theme: &Theme, anchor: Rect) {
         let mut jump = None;
-        let mut scroll_to_current = self.is_playlist_scroll_pending;
+        let look = Look { svc, theme };
 
         let dismissed = {
             let Some(PlayerPhase::Playing(state)) = &self.phase else {
                 return;
             };
-            let playlist = playlist_popup::Playlist { files: state.files(), current: state.file_index() };
+            let (files, current) = (state.files(), state.file_index());
+            let playlist = playlist_popup::Playlist { files, current, list: &mut self.playlist };
 
             let fly = if crate::platform::profile(ctx).is_handheld() {
                 let sheet = flyout::Placement { id: "player-playlist-sheet", anchor, width: PLAYLIST_SHEET_W };
-                overlay::side_sheet(ctx, theme, sheet, |ui, theme| {
-                    jump = playlist_popup::paint(ui, theme, svc, playlist, &mut scroll_to_current);
-                })
+                overlay::side_sheet(ctx, theme, sheet, |ui, _| jump = playlist_popup::paint(ui, look, playlist))
             } else {
                 let placement = flyout::Placement { id: "player-playlist-flyout", anchor, width: 380.0 };
-                flyout::show(ctx, theme, placement, |ui, theme| {
-                    jump = playlist_popup::paint(ui, theme, svc, playlist, &mut scroll_to_current);
-                })
+                flyout::show(ctx, theme, placement, |ui, _| jump = playlist_popup::paint(ui, look, playlist))
             };
 
             fly.dismissed
         };
-
-        self.is_playlist_scroll_pending = scroll_to_current;
 
         if let Some(index) = jump {
             self.popup = Popup::None;
@@ -1055,7 +1140,7 @@ impl PlayerScreen {
         }
 
         if matches!(popup, Popup::Playlist) {
-            self.is_playlist_scroll_pending = true;
+            self.playlist.open();
         }
 
         self.settings_left = None;
@@ -1136,17 +1221,24 @@ struct LoadMedia {
     audio: Option<String>,
     proxy: Option<String>,
     start: f64,
+    kind: StreamKind,
+    subtitles: Vec<SubtitleFile>,
+}
+
+fn stream_proxy(svc: &Services) -> Option<String> {
+    let net = jobs::net_config(&svc.settings);
+    let proxy = cinebox_net::http_proxy_url(&net);
+    if net.use_system_proxy && proxy.is_none() {
+        warn!("system proxy is on but no http proxy url was found for the player");
+    }
+
+    proxy
 }
 
 fn load_args(state: &PlayerState, svc: &Services) -> Result<LoadMedia, String> {
     match &state.source {
         PlaySource::Youtube { video_url, audio_url, http_header_fields } => {
-            let net = jobs::net_config(&svc.settings);
-            let proxy = cinebox_net::http_proxy_url(&net);
-            if net.use_system_proxy && proxy.is_none() {
-                warn!("system proxy is on but no http proxy url was found for the player");
-            }
-
+            let proxy = stream_proxy(svc);
             tracing::debug!(has_proxy = proxy.is_some(), "youtube load");
 
             Ok(LoadMedia {
@@ -1155,6 +1247,8 @@ fn load_args(state: &PlayerState, svc: &Services) -> Result<LoadMedia, String> {
                 audio: audio_url.clone(),
                 proxy,
                 start: 0.0,
+                kind: StreamKind::default(),
+                subtitles: Vec::new(),
             })
         }
         PlaySource::Torrent { hash, files, file_index, .. } => {
@@ -1176,20 +1270,34 @@ fn load_args(state: &PlayerState, svc: &Services) -> Result<LoadMedia, String> {
             let pass = svc.settings.torrserver.password.expose();
             let auth = cinebox_torrserver::basic_auth_header(user, pass);
 
-            Ok(LoadMedia { url, headers: auth.into_iter().collect(), audio: None, proxy: None, start: state.time })
+            Ok(LoadMedia {
+                url,
+                headers: auth.into_iter().collect(),
+                audio: None,
+                proxy: None,
+                start: state.time,
+                kind: StreamKind::default(),
+                subtitles: Vec::new(),
+            })
+        }
+        PlaySource::Plugin(play) => {
+            let load = plugin::load_media(svc, play, state.time);
+            load.ok_or_else(|| t!("common.failed").into_owned())
         }
     }
 }
 
 impl PlayerScreen {
-    /// Cancels an in-flight buffer wait, if any.
+    /// Cancels an in-flight wait, if any.
     ///
     /// Dropping or overwriting `self.phase` alone does not stop the
     /// background task, only an explicit `abort()` does. Call this before
-    /// leaving `Buffering` so a stale wait doesn't keep polling TorrServer.
-    fn abort_buffering(&mut self) {
-        if let Some(PlayerPhase::Buffering(buffering)) = &mut self.phase {
-            buffering.job.abort();
+    /// leaving `Buffering` or `Preparing` so a stale wait doesn't go on.
+    fn abort_wait(&mut self) {
+        match &mut self.phase {
+            Some(PlayerPhase::Buffering(buffering)) => buffering.job.abort(),
+            Some(PlayerPhase::Preparing(preparing)) => preparing.abort(),
+            Some(PlayerPhase::Playing(_)) | None => {}
         }
     }
 
@@ -1197,14 +1305,21 @@ impl PlayerScreen {
     fn begin_load(&mut self, svc: &mut Services, ctx: &egui::Context, spec: LoadSpec) {
         self.popup = Popup::None;
         self.activity.poke(ctx.input(|i| i.time));
-        self.abort_buffering();
+        self.abort_wait();
         self.skip_state.reset();
         self.clicks = input::Clicks::default();
         self.taps = input::Taps::default();
         self.seek_mark = None;
+        self.plugin_watch = PluginWatch::default();
 
-        let can_skip_preload = spec.source.is_youtube() || !svc.settings.torrserver.wait_preload;
+        let is_link_missing = spec.source.plugin().is_some_and(|play| play.stream.is_none());
+        if is_link_missing {
+            self.prepare(svc, spec, None);
+            return;
+        }
 
+        let has_direct_link = spec.source.is_youtube() || spec.source.plugin().is_some();
+        let can_skip_preload = has_direct_link || !svc.settings.torrserver.wait_preload;
         if can_skip_preload {
             self.phase = Some(PlayerPhase::Playing(PlayerState::from_spec(&spec)));
             self.load_current(svc);
@@ -1336,6 +1451,8 @@ impl PlayerScreen {
             start_seconds: load.start,
             loudnorm: svc.settings.player.loudnorm,
             decoding: decoding(&svc.settings.player),
+            kind: load.kind,
+            subtitles: &load.subtitles,
         };
 
         if let Err(error) = player.load(&media) {
@@ -1423,6 +1540,10 @@ impl PlayerScreen {
                     state.backdrop_path.clone(),
                     None,
                 ),
+                PlayerPhase::Preparing(state) => {
+                    let source = PlaySource::Plugin(state.play.clone());
+                    (state.card.clone(), source, state.backdrop_path.clone(), Some(state.play.file_index))
+                }
             };
 
             if current == Some(index) {
@@ -1437,18 +1558,22 @@ impl PlayerScreen {
                 (file.title.clone(), file.timecode)
             };
 
-            let PlaySource::Torrent { hash, files, .. } = source else {
-                return;
+            let source = match source {
+                PlaySource::Torrent { hash, files, .. } => {
+                    PlaySource::Torrent { hash, files, file_index: index, start }
+                }
+                PlaySource::Plugin(play) => {
+                    let Some(next) = play.at_file(index) else { return };
+
+                    PlaySource::Plugin(Box::new(next))
+                }
+                PlaySource::Youtube { .. } => return,
             };
 
-            LoadSpec {
-                card,
-                title,
-                source: PlaySource::Torrent { hash, files, file_index: index, start },
-                backdrop_path,
-            }
+            LoadSpec { card, title, source, backdrop_path }
         };
 
+        self.leave_plugin_file(svc);
         self.begin_load(svc, ctx, spec);
     }
 
@@ -1504,13 +1629,25 @@ impl PlayerScreen {
         }
     }
 
+    fn is_live(&self) -> bool {
+        matches!(&self.phase, Some(PlayerPhase::Playing(state)) if state.is_live())
+    }
+
     fn seek_rel(&mut self, svc: &Services, delta: f64, now: f64) {
+        if self.is_live() {
+            return;
+        }
+
         seek_by(svc, delta);
         self.seek_mark = Some(SeekMark::after(self.seek_mark, delta, now));
         self.activity.poke(now);
     }
 
     fn seek_abs(&mut self, svc: &Services, to: f64) {
+        if self.is_live() {
+            return;
+        }
+
         with_player(svc, |player| {
             log_player("seek_to", player.seek_to(to));
         });

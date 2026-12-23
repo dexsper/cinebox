@@ -9,7 +9,8 @@ use crate::details_map::{MAX_ROW, media_from_body, person_from_body};
 use crate::{Api, Error, send_json};
 
 const DETAILS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
-const MEDIA_APPENDS: &str = "credits,videos,recommendations,similar,release_dates,content_ratings,alternative_titles";
+const MEDIA_APPENDS: &str = "credits,videos,recommendations,similar,release_dates,content_ratings,\
+                             alternative_titles,external_ids";
 
 pub(crate) async fn fetch_media(
     api: &Api,

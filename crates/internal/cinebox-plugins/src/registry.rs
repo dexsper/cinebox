@@ -15,10 +15,12 @@ mod look;
 mod records;
 mod settings;
 mod source;
+mod sources;
 mod start;
 #[cfg(test)]
 mod tests;
 mod updates;
+mod watching;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -35,7 +37,7 @@ use crate::host::web::SharedNet;
 use crate::manifest::{Language, PluginId};
 use crate::package::Downloader;
 use crate::runtime::{Call, CallError, Limits, StopReason};
-use crate::store::{LastSource, Store, StoreError};
+use crate::store::{SourceId, Store, StoreError};
 use code::CodeFolder;
 use ledger::Ledger;
 use living::Living;
@@ -50,6 +52,7 @@ pub use records::{RefusedUpdate, Update};
 pub use settings::{SettingError, SettingValue};
 pub use source::InstallSource;
 pub use updates::UpdateCheck;
+pub use watching::{FileKey, Position, ReleaseKey};
 
 const RECORDS_FILE: &str = "plugins.json";
 const STORE_FILE: &str = "plugins.sqlite";
@@ -293,12 +296,17 @@ impl Registry {
     }
 
     /// The source `title` was last played from. `title` is any text that names it for good.
-    pub async fn last_source(&self, title: &str) -> Result<Option<LastSource>, StoreError> {
+    pub async fn last_source(&self, title: &str) -> Result<Option<SourceId>, StoreError> {
         self.inner.store.last_source(title).await
     }
 
-    pub async fn set_last_source(&self, title: &str, last: &LastSource) -> Result<(), StoreError> {
+    pub async fn set_last_source(&self, title: &str, last: &SourceId) -> Result<(), StoreError> {
         self.inner.store.set_last_source(title, last).await
+    }
+
+    /// The user went on to something that is not a plugin.
+    pub async fn forget_last_source(&self, title: &str) -> Result<(), StoreError> {
+        self.inner.store.forget_last_source(title).await
     }
 
     /// Carries `work` out on a task of its own, so a caller that gives up does not leave it half done.
