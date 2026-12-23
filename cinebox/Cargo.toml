@@ -17,6 +17,7 @@ cinebox-skip.workspace = true
 cinebox-tmdb.workspace = true
 cinebox-torrserver.workspace = true
 cinebox-player.workspace = true
+cinebox-plugins.workspace = true
 cinebox-youtube.workspace = true
 rust-i18n = "4.2.4"
 egui.workspace = true
@@ -25,7 +26,7 @@ egui_extras.workspace = true
 egui_glow.workspace = true
 egui_material_icons.workspace = true
 egui-async.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 futures-util.workspace = true
 reqwest.workspace = true
 thiserror.workspace = true
@@ -37,6 +38,10 @@ image = { version = "0.25.10", default-features = false, features = [
     "jpeg",
 ] }
 sys-locale = "0.3.2"
+
+# Asks the desktop portal on Linux, so no GTK is linked.
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { workspace = true, features = ["wayland", "x11"] }

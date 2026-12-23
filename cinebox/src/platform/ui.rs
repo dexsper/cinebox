@@ -21,7 +21,9 @@ pub(crate) fn take_input(ctx: &Context, raw_input: &mut RawInput) -> Vec<DeviceE
         match event {
             DeviceEvent::Text(text) => text_input::feed(ctx, raw_input, text),
             DeviceEvent::Back => press_escape(raw_input),
-            DeviceEvent::Media(_) | DeviceEvent::Speech(_) | DeviceEvent::SearchKey => for_app.push(event),
+            DeviceEvent::Media(_) | DeviceEvent::Speech(_) | DeviceEvent::SearchKey | DeviceEvent::File(_) => {
+                for_app.push(event);
+            }
         }
     }
 

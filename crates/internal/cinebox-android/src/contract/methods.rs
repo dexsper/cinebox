@@ -59,6 +59,7 @@ pub(crate) mod activity {
         START_TEXT_INPUT = "startTextInput" "(IILjava/lang/String;II)V";
         UPDATE_TEXT_INPUT = "updateTextInput" "(Ljava/lang/String;II)V";
         STOP_TEXT_INPUT = "stopTextInput" "()V";
+        PICK_FILE = "pickFile" "(I)V";
     }
 }
 

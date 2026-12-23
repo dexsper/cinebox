@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use cinebox::platform::{
-    Device, DeviceEvent, EdgePixels, FieldText, MediaSessionState, Orientation, PictureInPicture, Profile,
+    Device, DeviceEvent, EdgePixels, FieldText, FileRequest, MediaSessionState, Orientation, PictureInPicture, Profile,
     SpeechRequest, TextInputSpec, UiSound,
 };
 use eframe::egui;
@@ -22,6 +22,8 @@ type Args<'local> = jni::errors::Result<Vec<JValueOwned<'local>>>;
 pub struct AndroidDevice {
     java: Option<Java>,
     speech: bool,
+    /// TVs come without a document picker, or with one the remote cannot use.
+    has_file_picker: bool,
     /// Last metadata sent; Java decodes the artwork again on every send.
     shown: Mutex<Option<Metadata>>,
 }
@@ -46,10 +48,11 @@ impl Metadata {
 }
 
 impl AndroidDevice {
-    pub fn new(java: Option<Java>) -> Self {
+    pub fn new(java: Option<Java>, profile: Profile) -> Self {
         let speech = java.as_ref().is_some_and(speech_available);
+        let has_file_picker = java.is_some() && profile.is_handheld();
 
-        Self { java, speech, shown: Mutex::new(None) }
+        Self { java, speech, has_file_picker, shown: Mutex::new(None) }
     }
 
     /// Calls a `void` method of the activity with what `args` builds; a failure is logged.
@@ -201,6 +204,15 @@ impl Device for AndroidDevice {
 
     fn stop_text_input(&self) {
         self.call(&activity::STOP_TEXT_INPUT, |_| Ok(Vec::new()));
+    }
+
+    fn can_pick_file(&self) -> bool {
+        self.has_file_picker
+    }
+
+    fn pick_file(&self, request: &FileRequest) {
+        let max_bytes = jint::try_from(request.max_bytes).unwrap_or(jint::MAX);
+        self.call(&activity::PICK_FILE, |_| Ok(vec![JValueOwned::Int(max_bytes)]));
     }
 
     fn poll_event(&self) -> Option<DeviceEvent> {

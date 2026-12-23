@@ -230,7 +230,7 @@ async fn errors_point_into_the_authors_file_without_secrets() {
 
     let failure = call_failure(&runner).await;
 
-    assert_eq!(failure.to_string(), "TypeError: bad ***");
+    assert!(failure.to_string().starts_with("TypeError: bad *** (index.ts:6:"));
     assert_eq!(failure.at.map(|at| (at.file, at.line)), Some(("index.ts".to_owned(), 6)));
 }
 

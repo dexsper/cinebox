@@ -59,7 +59,7 @@ fn android_main(app: AndroidApp) {
     let profile = device::profile(java.as_ref());
 
     let player = java.as_ref().and_then(ExoPlayer::attach);
-    let device = AndroidDevice::new(java);
+    let device = AndroidDevice::new(java, profile);
 
     if let Err(error) = run(app, profile, device, player) {
         tracing::error!(%error, "running eframe application");

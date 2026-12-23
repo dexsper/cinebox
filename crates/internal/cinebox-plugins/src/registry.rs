@@ -145,6 +145,12 @@ struct Inner {
 }
 
 impl Registry {
+    /// Whether a plugin was ever installed in `folder`. Creates nothing, unlike [`Self::open`].
+    #[must_use]
+    pub fn is_used(folder: &Path) -> bool {
+        folder.join(RECORDS_FILE).exists()
+    }
+
     /// Use the plugins in `folder`, which must exist. Only `plugins.json`, `plugins.sqlite`, `plugins.lock` and
     /// `plugins` in it belong to the registry.
     ///

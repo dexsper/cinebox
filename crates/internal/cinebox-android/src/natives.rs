@@ -1,6 +1,7 @@
 //! The `static native` methods of `io.github.dexsper.cinebox.bridge.Natives`,
-//! called on the Java UI thread. [`register`] binds them as the library loads,
-//! so they are found by this table, not by their symbol names.
+//! called on the Java UI thread, or on the one that reads a picked file.
+//! [`register`] binds them as the library loads, so they are found by this
+//! table, not by their symbol names.
 
 #![expect(unsafe_code, reason = "registering native methods trusts that each function matches its signature")]
 #![expect(
@@ -9,8 +10,8 @@
     reason = "native_method! fixes the parameters and the result of each function"
 )]
 
-use cinebox::platform::{DeviceEvent, EdgePixels, FieldText, SpeechEvent, TextInputEvent};
-use jni::objects::{JClass, JString};
+use cinebox::platform::{DeviceEvent, EdgePixels, FieldText, FilePick, SpeechEvent, TextInputEvent};
+use jni::objects::{JByteArray, JClass, JString};
 use jni::strings::JNIStr;
 use jni::sys::{jdouble, jint};
 use jni::{Env, NativeMethod, jni_str, native_method};
@@ -23,8 +24,8 @@ pub(crate) const CLASS: &JNIStr = jni_str!("io/github/dexsper/cinebox/bridge/Nat
 
 /// Every native method of `Natives`; `native_method!` checks each function against its signature.
 ///
-/// A panic aborts the process, except in the methods that read a Java string,
-/// where it becomes a Java exception.
+/// A panic aborts the process, except in the methods that read a Java string
+/// or array, where it becomes a Java exception.
 pub(crate) const METHODS: &[NativeMethod<'static>] = &[
     native_method! { static fn on_media_command(code: jint, seconds: jdouble), catch_unwind = false },
     native_method! { static fn on_speech_listening(), catch_unwind = false },
@@ -41,6 +42,10 @@ pub(crate) const METHODS: &[NativeMethod<'static>] = &[
         static fn on_insets_changed(left: jint, top: jint, right: jint, bottom: jint, keyboard: jint),
         catch_unwind = false,
     },
+    native_method! { static fn on_file_picked(name: JString, contents: jbyte[]) },
+    native_method! { static fn on_file_pick_cancelled(), catch_unwind = false },
+    native_method! { static fn on_file_too_big(), catch_unwind = false },
+    native_method! { static fn on_file_pick_failed(reason: JString) },
 ];
 
 type Outcome = jni::errors::Result<()>;
@@ -135,5 +140,29 @@ fn on_insets_changed(
     let edges = EdgePixels { left: pixels(left), top: pixels(top), right: pixels(right), bottom: pixels(bottom) };
 
     events::set_covered(edges, pixels(keyboard));
+    Ok(())
+}
+
+fn on_file_picked(env: &mut Env<'_>, _class: JClass<'_>, name: JString<'_>, contents: JByteArray<'_>) -> Outcome {
+    let name = name.try_to_string(env)?;
+    let contents = env.convert_byte_array(&contents)?;
+
+    events::push(DeviceEvent::File(FilePick::Picked { name, contents }));
+    Ok(())
+}
+
+fn on_file_pick_cancelled(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::push(DeviceEvent::File(FilePick::Cancelled));
+    Ok(())
+}
+
+fn on_file_too_big(_env: &mut Env<'_>, _class: JClass<'_>) -> Outcome {
+    events::push(DeviceEvent::File(FilePick::TooBig));
+    Ok(())
+}
+
+fn on_file_pick_failed(env: &mut Env<'_>, _class: JClass<'_>, reason: JString<'_>) -> Outcome {
+    let reason = reason.try_to_string(env)?;
+    events::push(DeviceEvent::File(FilePick::Failed(reason)));
     Ok(())
 }

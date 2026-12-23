@@ -6,7 +6,7 @@ use cinebox_player::Features;
 use crate::app::nav::SettingsPage;
 use crate::services::settings_input::{InputKind, KeyHint, doh_url_ok, tmdb_key_hint, tmdb_url_ok};
 use egui_material_icons::MaterialIcon;
-use egui_material_icons::icons::{ICON_CLOUD, ICON_MOVIE, ICON_PLAY_CIRCLE, ICON_SEARCH, ICON_TUNE};
+use egui_material_icons::icons::{ICON_CLOUD, ICON_EXTENSION, ICON_MOVIE, ICON_PLAY_CIRCLE, ICON_SEARCH, ICON_TUNE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CategoryId {
@@ -15,6 +15,8 @@ pub(super) enum CategoryId {
     Parser,
     TorrServer,
     Tmdb,
+    /// Its pages are not made of [`Field`]s: see `plugins`.
+    Plugins,
 }
 
 impl CategoryId {
@@ -26,6 +28,7 @@ impl CategoryId {
             Self::Parser => "parser",
             Self::TorrServer => "torrserver",
             Self::Tmdb => "tmdb",
+            Self::Plugins => "plugins",
         }
     }
 }
@@ -183,6 +186,13 @@ const CATALOG: &[Category] = &[
         subtitle: "settings.tmdb_hint",
         icon: ICON_MOVIE,
         fields: TMDB,
+    },
+    Category {
+        id: CategoryId::Plugins,
+        title: "settings.plugins",
+        subtitle: "settings.plugins_hint",
+        icon: ICON_EXTENSION,
+        fields: &[],
     },
 ];
 

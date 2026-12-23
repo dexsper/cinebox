@@ -164,7 +164,7 @@ async fn the_reason_of_a_rollback_is_kept() {
 
     assert_eq!(plugin.manifest().version.to_string(), "1.0.0");
     assert_eq!(refused.version().unwrap().to_string(), "2.0.0");
-    assert_eq!(refused.reason().to_string(), "the plugin cannot start: Error: out of order");
+    assert!(refused.reason().to_string().starts_with("the plugin cannot start: Error: out of order (index.js:"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

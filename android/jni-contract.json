@@ -14,7 +14,11 @@
       "onBack": "()V",
       "onPlayerChanged": "()V",
       "onPictureInPictureChanged": "(I)V",
-      "onInsetsChanged": "(IIIII)V"
+      "onInsetsChanged": "(IIIII)V",
+      "onFilePicked": "(Ljava/lang/String;[B)V",
+      "onFilePickCancelled": "()V",
+      "onFileTooBig": "()V",
+      "onFilePickFailed": "(Ljava/lang/String;)V"
     }
   },
   "calls": {
@@ -32,7 +36,8 @@
       "stopSpeechInput": "()V",
       "startTextInput": "(IILjava/lang/String;II)V",
       "updateTextInput": "(Ljava/lang/String;II)V",
-      "stopTextInput": "()V"
+      "stopTextInput": "()V",
+      "pickFile": "(I)V"
     },
     "io/github/dexsper/cinebox/player/VideoPlayer": {
       "load": "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",

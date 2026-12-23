@@ -2,6 +2,7 @@
 
 mod catalog;
 mod controls;
+mod plugins;
 mod speed;
 
 use std::convert::Infallible;
@@ -14,6 +15,7 @@ use egui_material_icons::icons::{ICON_KEY, ICON_NETWORK_PING, ICON_SEARCH};
 use rust_i18n::t;
 
 use crate::app::nav::{NavAction, SettingsPage};
+use crate::platform::FilePick;
 use crate::services::Services;
 use crate::services::jobs::{self, JobError};
 use crate::services::settings_input::{adopt_proxy_info, changed_value};
@@ -29,6 +31,7 @@ use controls::{
     probe_spinner, secret_row, select_row, select_row_with, speed_test_row, text_row, toggle_row, visibility_chip_row,
     wizard_row,
 };
+use plugins::{Exit, PluginPages};
 use speed::SpeedMeter;
 
 pub(crate) struct SettingsScreen {
@@ -43,6 +46,7 @@ pub(crate) struct SettingsScreen {
     proxy: Bind<Option<ProxyInfo>, Infallible>,
     speed: Bind<(), JobError>,
     speed_meter: SpeedMeter,
+    plugins: PluginPages,
     wizard_requested: bool,
 }
 
@@ -58,6 +62,7 @@ impl Default for SettingsScreen {
             proxy: Bind::new(true),
             speed: Bind::new(true),
             speed_meter: SpeedMeter::new(),
+            plugins: PluginPages::default(),
             wizard_requested: false,
         }
     }
@@ -87,6 +92,22 @@ impl SettingsScreen {
         self.category = Some(CategoryId::from(page));
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_plugins(&mut self) {
+        self.category = Some(CategoryId::Plugins);
+    }
+
+    /// As if the button that opens the file dialog was pressed.
+    #[cfg(test)]
+    pub(crate) fn await_file(&mut self) {
+        self.plugins.await_file();
+    }
+
+    /// The file dialog has closed.
+    pub(crate) fn on_file(&mut self, pick: FilePick) {
+        self.plugins.on_file(pick);
+    }
+
     /// Consume Escape / chrome Back. `true` if the drawer handled it.
     pub(crate) fn on_back(&mut self, now: f64) -> bool {
         if !self.overlay.is_blocking(now) {
@@ -94,6 +115,10 @@ impl SettingsScreen {
         }
 
         if !self.overlay.is_open() {
+            return true;
+        }
+
+        if self.category == Some(CategoryId::Plugins) && self.plugins.on_back() {
             return true;
         }
 
@@ -114,6 +139,7 @@ impl SettingsScreen {
         if !self.overlay.is_blocking(now) {
             self.category = None;
             self.left_category = None;
+            self.plugins.reset();
         }
 
         let mut overlay = std::mem::take(&mut self.overlay);
@@ -128,6 +154,7 @@ impl SettingsScreen {
 
     fn leave_category(&mut self) {
         self.left_category = self.category.take();
+        self.plugins.reset();
     }
 
     /// Asks the server at the committed proxy address whether it is a Cinebox proxy and needs a key.
@@ -152,6 +179,13 @@ impl SettingsScreen {
     }
 
     fn paint_body(&mut self, ui: &mut Ui, svc: &mut Services, theme: &Theme) {
+        if self.category == Some(CategoryId::Plugins) {
+            if self.plugins.ui(ui, svc, theme) == Exit::Leave {
+                self.leave_category();
+            }
+            return;
+        }
+
         if let Some(id) = self.category {
             self.paint_category(ui, svc, theme, id);
             return;

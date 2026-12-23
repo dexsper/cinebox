@@ -142,6 +142,15 @@ impl App {
             self.services.start_torrserver_sync(ctx.input(|i| i.time));
         }
     }
+
+    fn look_after_plugins(&mut self, ctx: &egui::Context) {
+        self.services.plugins.poll(&self.services.settings);
+
+        // An update stops the plugin, and in the settings the user may be waiting for one.
+        if !self.settings_screen.is_open() {
+            self.services.plugins.keep_up_to_date(ctx.input(|input| input.time));
+        }
+    }
 }
 
 /// Platform, theme, fonts and the async runtime, before anything else needs them.
@@ -185,6 +194,7 @@ impl eframe::App for App {
         self.services.drop_refused_keyless();
         self.sync_tmdb();
         self.sync_torrserver(ctx);
+        self.look_after_plugins(ctx);
 
         if self.services.take_home_refresh() {
             self.home.refresh();
@@ -217,5 +227,9 @@ impl eframe::App for App {
         }
 
         self.services.images.end_frame();
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.services.plugins.close();
     }
 }

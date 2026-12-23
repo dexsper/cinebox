@@ -1,5 +1,8 @@
 //! Job failures worded for the viewer: what happened, what to try, where to fix it.
 
+mod plugins;
+
+use cinebox_plugins::{CallError, StopReason};
 use rust_i18n::t;
 
 use crate::app::nav::SettingsPage;
@@ -58,10 +61,24 @@ impl From<&JobError> for UserError {
             JobError::Youtube(error) => youtube(error),
             JobError::Skip(_) => Self::new(t!("error.skip")),
             JobError::Store(_) => Self::new(t!("error.store")),
+            JobError::Plugins(error) => plugins::registry(error),
+            JobError::PluginCall(error) => plugins::call(error),
         };
 
         user.detail = Some(error_chain(error));
         user
+    }
+}
+
+impl From<&StopReason> for UserError {
+    fn from(reason: &StopReason) -> Self {
+        Self { detail: Some(error_chain(reason)), ..plugins::stop(reason) }
+    }
+}
+
+impl From<&CallError> for UserError {
+    fn from(error: &CallError) -> Self {
+        Self { detail: Some(error_chain(error)), ..plugins::call(error) }
     }
 }
 

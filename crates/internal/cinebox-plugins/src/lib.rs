@@ -24,7 +24,7 @@ pub use manifest::{
     Choice, Filter, Filters, HostPattern, HostPatternError, InvalidPluginId, Language, Manifest, ManifestError,
     PluginId, Problem, ProblemKind, SearchTab, Section, Setting, SettingKind, Source, Text,
 };
-pub use package::PackageError;
+pub use package::{MAX_ARCHIVE_BYTES, PackageError};
 pub use registry::{
     Candidate, InstallSource, Installed, LookError, OldData, RecordsError, RefusedUpdate, Registry, RegistryError,
     Relation, SettingError, SettingValue, Update, UpdateCheck,

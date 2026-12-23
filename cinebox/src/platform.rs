@@ -7,6 +7,8 @@
 //! each OS keeps its own [`Device`] in a module of its own.
 
 mod common;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod file_dialog;
 #[cfg(target_os = "linux")]
 mod linux;
 mod ui;
@@ -24,9 +26,9 @@ use crate::theme;
 pub use crate::theme::fonts::FontFiles;
 pub(crate) use common::SessionPublisher;
 pub use common::{
-    Device, DeviceEvent, Direction, EdgePixels, FieldText, MediaCommand, MediaSessionState, Navigation, NoDevice,
-    Orientation, PictureInPicture, Profile, SpeechEvent, SpeechRequest, TextAction, TextInputEvent, TextInputSpec,
-    TextPurpose, UiSound, Viewing, Windowing,
+    Device, DeviceEvent, Direction, EdgePixels, FieldText, FilePick, FileRequest, MediaCommand, MediaSessionState,
+    Navigation, NoDevice, Orientation, PictureInPicture, Profile, SpeechEvent, SpeechRequest, TextAction,
+    TextInputEvent, TextInputSpec, TextPurpose, UiSound, Viewing, Windowing,
 };
 pub(crate) use ui::{begin_frame, end_frame, take_input, text_input};
 

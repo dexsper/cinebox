@@ -36,4 +36,12 @@ final class Natives {
 
     /** Physical pixels, see {@code CoveredInsets}. */
     static native void onInsetsChanged(int left, int top, int right, int bottom, int keyboard);
+
+    static native void onFilePicked(String name, byte[] contents);
+
+    static native void onFilePickCancelled();
+
+    static native void onFileTooBig();
+
+    static native void onFilePickFailed(String reason);
 }

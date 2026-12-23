@@ -6,13 +6,15 @@ import io.github.dexsper.cinebox.player.PipState;
 import io.github.dexsper.cinebox.player.PlayerListener;
 import io.github.dexsper.cinebox.speech.SpeechListener;
 import io.github.dexsper.cinebox.system.CoveredInsets;
+import io.github.dexsper.cinebox.system.FilePickListener;
 import io.github.dexsper.cinebox.system.SystemListener;
 import io.github.dexsper.cinebox.text.FieldText;
 import io.github.dexsper.cinebox.text.TextInputListener;
 
 /** Hands every event of the app's Java parts to the Rust side, which queues it for its next frame. */
 public final class RustBridge
-        implements MediaCommandListener, PlayerListener, SpeechListener, SystemListener, TextInputListener {
+        implements FilePickListener, MediaCommandListener, PlayerListener, SpeechListener, SystemListener,
+        TextInputListener {
     private static final double MS_PER_SECOND = 1_000.0;
 
     @Override
@@ -78,5 +80,25 @@ public final class RustBridge
     @Override
     public void onKeyboardHidden() {
         Natives.onKeyboardHidden();
+    }
+
+    @Override
+    public void onFilePicked(String name, byte[] contents) {
+        Natives.onFilePicked(name, contents);
+    }
+
+    @Override
+    public void onFilePickCancelled() {
+        Natives.onFilePickCancelled();
+    }
+
+    @Override
+    public void onFileTooBig() {
+        Natives.onFileTooBig();
+    }
+
+    @Override
+    public void onFilePickFailed(String reason) {
+        Natives.onFilePickFailed(reason);
     }
 }

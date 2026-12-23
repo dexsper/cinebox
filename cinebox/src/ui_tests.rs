@@ -8,6 +8,7 @@ mod home;
 mod interact;
 mod onboarding;
 mod pane;
+mod plugins;
 mod scroll;
 mod toasts;
 mod tv;

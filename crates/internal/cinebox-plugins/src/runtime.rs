@@ -50,7 +50,7 @@ pub(crate) struct Limits {
 
 /// An error thrown by the plugin's code. Secrets from its settings are cut out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[error("{name}: {message}")]
+#[error("{name}: {message}{}", place(.at.as_ref()))]
 #[non_exhaustive]
 pub struct Failure {
     pub name: String,
@@ -173,6 +173,11 @@ struct CancelOnDrop<'runner> {
 
     // `None` once there is nothing to cancel.
     id: Option<i64>,
+}
+
+/// Where the plugin's author should look, as the end of an error message.
+fn place(at: Option<&Location>) -> String {
+    at.map(|at| format!(" ({at})")).unwrap_or_default()
 }
 
 impl Default for Limits {

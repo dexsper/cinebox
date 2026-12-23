@@ -60,6 +60,14 @@ pub trait Device: Send + Sync {
 
     fn stop_text_input(&self) {}
 
+    /// Whether [`Self::pick_file`] can show the user their files.
+    fn can_pick_file(&self) -> bool {
+        false
+    }
+
+    /// Ends in one [`DeviceEvent::File`]. Does nothing while the user still picks another file.
+    fn pick_file(&self, _request: &FileRequest) {}
+
     fn poll_event(&self) -> Option<DeviceEvent> {
         None
     }
@@ -211,6 +219,30 @@ pub enum DeviceEvent {
     Text(TextInputEvent),
     /// The OS Back (a gesture or a key) when it does not arrive as a key event.
     Back,
+    File(FilePick),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRequest {
+    /// What the files are, as the dialog names them.
+    pub name: String,
+    /// Without the dot. A dialog that knows files only by their type shows all of them.
+    pub extensions: &'static [&'static str],
+    /// A larger file is not read.
+    pub max_bytes: usize,
+}
+
+/// How [`Device::pick_file`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilePick {
+    Picked {
+        name: String,
+        contents: Vec<u8>,
+    },
+    Cancelled,
+    TooBig,
+    /// The technical reason, for the small print.
+    Failed(String),
 }
 
 /// A text field's content as the keyboard sees it. Keyboards and remote

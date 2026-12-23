@@ -15,7 +15,8 @@ pub(crate) use download::Downloader;
 use download::Remote;
 
 const MAX_SOURCE_BYTES: usize = MEBIBYTE;
-const MAX_ARCHIVE_BYTES: usize = 10 * MEBIBYTE;
+/// No plugin that installs is larger, so there is no need to read more of a file than this.
+pub const MAX_ARCHIVE_BYTES: usize = 10 * MEBIBYTE;
 
 /// Why the files of a plugin cannot be read.
 #[derive(Debug, thiserror::Error)]

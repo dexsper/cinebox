@@ -7,7 +7,8 @@ mod power_request;
 
 use std::sync::{Mutex, PoisonError};
 
-use super::Device;
+use super::file_dialog::FileDialog;
+use super::{Device, DeviceEvent, FileRequest};
 use power_request::PowerRequest;
 
 const REASON: &str = "Playing a video";
@@ -16,6 +17,8 @@ const REASON: &str = "Playing a video";
 pub(crate) struct WindowsDevice {
     /// `Some` while playback holds the display on; dropping it lets go.
     awake: Mutex<Option<PowerRequest>>,
+
+    files: FileDialog,
 }
 
 impl Device for WindowsDevice {
@@ -35,5 +38,17 @@ impl Device for WindowsDevice {
             Ok(request) => *awake = Some(request),
             Err(error) => tracing::warn!(%error, "cannot keep the screen on during playback"),
         }
+    }
+
+    fn can_pick_file(&self) -> bool {
+        true
+    }
+
+    fn pick_file(&self, request: &FileRequest) {
+        self.files.open(request);
+    }
+
+    fn poll_event(&self) -> Option<DeviceEvent> {
+        self.files.take().map(DeviceEvent::File)
     }
 }

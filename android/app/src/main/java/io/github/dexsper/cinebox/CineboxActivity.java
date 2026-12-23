@@ -1,6 +1,7 @@
 package io.github.dexsper.cinebox;
 
 import android.app.NativeActivity;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -13,12 +14,16 @@ import android.view.WindowManager;
 
 import androidx.annotation.Nullable;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import io.github.dexsper.cinebox.bridge.RustBridge;
 import io.github.dexsper.cinebox.contract.CalledFromRust;
 import io.github.dexsper.cinebox.media.MediaSessionController;
 import io.github.dexsper.cinebox.player.PictureInPicture;
 import io.github.dexsper.cinebox.player.VideoPlayer;
 import io.github.dexsper.cinebox.speech.SpeechInput;
+import io.github.dexsper.cinebox.system.FilePicker;
 import io.github.dexsper.cinebox.system.FormFactor;
 import io.github.dexsper.cinebox.system.SystemEvents;
 import io.github.dexsper.cinebox.system.UiSound;
@@ -46,6 +51,8 @@ public final class CineboxActivity extends NativeActivity {
     private SpeechInput speech;
     private PictureInPicture pip;
     private VideoPlayer videoPlayer;
+    private FilePicker filePicker;
+    private final ExecutorService fileReader = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,6 +63,7 @@ public final class CineboxActivity extends NativeActivity {
         speech = new SpeechInput(this, rust);
         pip = new PictureInPicture(this, isTelevision(), rust);
         videoPlayer = new VideoPlayer(this, pip, rust);
+        filePicker = new FilePicker(this, rust, fileReader);
 
         super.onCreate(savedInstanceState);
         addContentView(textInput, new ViewGroup.LayoutParams(1, 1));
@@ -94,7 +102,18 @@ public final class CineboxActivity extends NativeActivity {
         videoPlayer.release();
         mediaSession.release();
         speech.release();
+        fileReader.shutdown();
         super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != FilePicker.PICK_REQUEST) {
+            return;
+        }
+
+        filePicker.onResult(resultCode == RESULT_OK ? data : null);
     }
 
     @Override
@@ -210,6 +229,11 @@ public final class CineboxActivity extends NativeActivity {
     @CalledFromRust
     public void stopTextInput() {
         onUiThread(textInput::stop);
+    }
+
+    @CalledFromRust
+    public void pickFile(int maxBytes) {
+        onUiThread(() -> filePicker.open(maxBytes));
     }
 
     /**

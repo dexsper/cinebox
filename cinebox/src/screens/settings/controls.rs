@@ -1,7 +1,10 @@
 //! Shared styled controls for the settings drawer.
 
 use cinebox_core::SecretString;
-use egui::{Align, Color32, FontId, Layout, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{
+    Align, Color32, FontId, Label, Layout, Rect, Response, Sense, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2,
+    vec2,
+};
 use egui_async::Bind;
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
@@ -26,6 +29,8 @@ const TOGGLE_W: f32 = 44.0;
 const TOGGLE_H: f32 = 26.0;
 const TOGGLE_GAP: f32 = 12.0;
 const HINT_GAP: f32 = 3.0;
+/// The switch beside a row that opens a page, with room around it for a finger.
+const SWITCH_COLUMN_W: f32 = TOGGLE_W + 2.0 * TOGGLE_GAP;
 const ROW_PAD_Y: f32 = 4.0;
 const ACTION_H: f32 = 36.0;
 const NAV_PAD: Vec2 = vec2(12.0, 10.0);
@@ -56,18 +61,27 @@ pub(super) struct Action<'a> {
 }
 
 /// A row that opens a page of the drawer.
-struct NavRow<'a> {
-    icon: MaterialIcon,
-    title: &'a str,
-    subtitle: &'a str,
-    id: &'a str,
+#[derive(Clone, Copy)]
+pub(super) struct NavRow<'a> {
+    pub icon: MaterialIcon,
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    pub id: &'a str,
+    /// Texts of any length, cut to one line each.
+    pub is_cut: bool,
 }
 
-pub(super) fn category_row(ui: &mut Ui, theme: &Theme, cat: &Category) -> egui::Response {
+/// What a [`nav_switch_row`] was used for.
+pub(super) struct SwitchRow {
+    pub row: Response,
+    pub is_switched: bool,
+}
+
+pub(super) fn category_row(ui: &mut Ui, theme: &Theme, cat: &Category) -> Response {
     let title = crate::i18n::tr(cat.title);
     let subtitle = crate::i18n::tr(cat.subtitle);
 
-    let row = NavRow { icon: cat.icon, title: &title, subtitle: &subtitle, id: cat.id.as_key() };
+    let row = NavRow { icon: cat.icon, title: &title, subtitle: &subtitle, id: cat.id.as_key(), is_cut: false };
 
     nav_row(ui, theme, &row)
 }
@@ -75,16 +89,37 @@ pub(super) fn category_row(ui: &mut Ui, theme: &Theme, cat: &Category) -> egui::
 pub(super) fn wizard_row(ui: &mut Ui, theme: &Theme) -> bool {
     let title = t!("settings.run_wizard");
     let subtitle = t!("settings.run_wizard_hint");
-    let row = NavRow { icon: ICON_AUTO_FIX_HIGH, title: &title, subtitle: &subtitle, id: "run-wizard" };
+    let row = NavRow { icon: ICON_AUTO_FIX_HIGH, title: &title, subtitle: &subtitle, id: "run-wizard", is_cut: false };
 
     nav_row(ui, theme, &row).clicked()
 }
 
-fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
+/// A [`nav_row`] with a switch of its own at the right.
+pub(super) fn nav_switch_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>, is_on: bool) -> SwitchRow {
+    let row_w = (ui.available_width() - SWITCH_COLUMN_W).max(1.0);
+    let narrowed = |row_ui: &mut Ui| {
+        row_ui.set_max_width(row_w);
+        nav_row(row_ui, theme, nav)
+    };
+    let row = ui.scope(narrowed).inner;
+
+    let column = Rect::from_min_size(row.rect.right_top(), vec2(SWITCH_COLUMN_W, row.rect.height()));
+    let switch_rect = Rect::from_center_size(column.center(), vec2(TOGGLE_W, TOGGLE_H));
+    let mut knob = ui.new_child(UiBuilder::new().max_rect(switch_rect));
+    paint_switch(&mut knob, theme, is_on);
+
+    let switch = hit_on_top(ui, column, "switch");
+    let is_enabled = switch.enabled();
+    switch.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, is_enabled, is_on, nav.title));
+
+    SwitchRow { row, is_switched: switch.clicked() }
+}
+
+fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> Response {
     let row_w = ui.available_width();
-    let is_compact = platform::compact(ui.ctx()).is_some();
+    let is_growing = platform::compact(ui.ctx()).is_some() && !nav.is_cut;
     let text_w = nav_text_width(ui, theme, row_w);
-    let height = if is_compact { nav_row_height(ui, theme, nav, text_w) } else { CATEGORY_H };
+    let height = if is_growing { nav_row_height(ui, theme, nav, text_w) } else { CATEGORY_H };
     let (rect, _) = ui.allocate_exact_size(vec2(row_w, height), Sense::hover());
     let fill_slot = ui.painter().add(egui::Shape::Noop);
 
@@ -96,12 +131,14 @@ fn nav_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>) -> egui::Response {
 
     row.add_space(NAV_GAP);
     row.vertical(|text| {
-        if is_compact {
+        if is_growing || nav.is_cut {
             text.set_max_width(text_w);
         }
 
-        text.label(text::title(theme, nav.title, theme.text_section));
-        text.label(text::note(theme, nav.subtitle));
+        let title = Label::new(text::title(theme, nav.title, theme.text_section));
+        let subtitle = Label::new(text::note(theme, nav.subtitle));
+        text.add(if nav.is_cut { title.truncate() } else { title });
+        text.add(if nav.is_cut { subtitle.truncate() } else { subtitle });
     });
 
     row.with_layout(Layout::right_to_left(Align::Center), |trailing| {
@@ -167,7 +204,7 @@ pub(super) fn nav_header(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
     .clicked();
 
     row.add_space(8.0);
-    row.label(text::title(theme, title, theme.text_heading));
+    row.add(Label::new(text::title(theme, title, theme.text_heading)).truncate());
 
     back
 }
@@ -399,7 +436,7 @@ fn field_label(ui: &mut Ui, theme: &Theme, label: &str, hint: Option<&str>) {
     });
 }
 
-fn action_button(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str, primary: bool) -> bool {
+pub(super) fn action_button(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str, primary: bool) -> bool {
     let width = ui.available_width();
     let size = vec2(width, control_height(ui, ACTION_H));
 
@@ -414,7 +451,7 @@ fn action_opts(primary: bool, size: Vec2) -> button::Opts {
     button::Opts::secondary(size)
 }
 
-fn hit_on_top(ui: &mut Ui, rect: Rect, id: &str) -> egui::Response {
+fn hit_on_top(ui: &mut Ui, rect: Rect, id: &str) -> Response {
     button::click_rect(ui, ui.id().with(id), rect)
 }
 

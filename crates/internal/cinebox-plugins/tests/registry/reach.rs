@@ -51,7 +51,7 @@ async fn a_secret_does_not_come_out_in_errors() {
 
     let error = run(&registry, "throw new Error(`no access for ${settings.token}`)").await.unwrap_err();
 
-    assert_eq!(error.to_string(), "Error: no access for ***");
+    assert!(error.to_string().starts_with("Error: no access for *** (index.js:"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

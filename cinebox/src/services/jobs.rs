@@ -42,6 +42,10 @@ pub(crate) enum JobError {
     Skip(#[from] cinebox_skip::Error),
     #[error(transparent)]
     Store(#[from] cinebox_core::StoreError),
+    #[error(transparent)]
+    Plugins(#[from] cinebox_plugins::RegistryError),
+    #[error(transparent)]
+    PluginCall(#[from] cinebox_plugins::CallError),
 }
 
 /// Network snapshot shared by TMDB and parser jobs (the setting is global).

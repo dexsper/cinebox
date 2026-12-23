@@ -4,6 +4,7 @@ pub(crate) mod discovery;
 pub(crate) mod images;
 pub(crate) mod jobs;
 pub(crate) mod library;
+pub(crate) mod plugins;
 pub(crate) mod settings_input;
 pub(crate) mod toasts;
 pub(crate) mod youtube;
@@ -23,6 +24,7 @@ use tracing::{error, info, warn};
 use crate::screens::play::WatchCard;
 use crate::services::images::ImageCache;
 use crate::services::library::Library;
+use crate::services::plugins::Plugins;
 use crate::services::toasts::Toasts;
 use crate::widgets::poster::{Posters, TileMarks};
 
@@ -38,6 +40,7 @@ pub(crate) struct Services {
     pub library: Library,
     /// One for the app, so that the TV player it loads serves every trailer.
     pub youtube: Arc<cinebox_youtube::Resolver>,
+    pub plugins: Plugins,
     watched: HashSet<(MediaKind, TmdbId)>,
     home_needs_refresh: bool,
     keyless_refusal: jobs::KeylessRefusal,
@@ -51,6 +54,7 @@ impl Services {
         let upgraded = mark_existing_setup_onboarded(&mut settings);
         let db = open_app_db(&settings);
         let images = ImageCache::with_db(db.clone());
+        let plugins = Plugins::system(&settings);
         let watched_keys = db.as_ref().and_then(|db| db_block_on(db.watched_keys()).ok());
         let watched = watched_keys.unwrap_or_default().into_iter().collect();
 
@@ -71,6 +75,7 @@ impl Services {
             player,
             library,
             youtube: youtube::resolver(),
+            plugins,
             watched,
             home_needs_refresh: false,
             keyless_refusal: jobs::KeylessRefusal::default(),
@@ -98,6 +103,7 @@ impl Services {
             player: None,
             library: Library::default(),
             youtube: Arc::new(cinebox_youtube::Resolver::new("http://127.0.0.1:9", None)),
+            plugins: Plugins::new(None),
             watched: HashSet::new(),
             home_needs_refresh: false,
             keyless_refusal: jobs::KeylessRefusal::default(),
