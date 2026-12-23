@@ -146,8 +146,8 @@ impl App {
     fn look_after_plugins(&mut self, ctx: &egui::Context) {
         self.services.plugins.poll(&self.services.settings);
 
-        // An update stops the plugin, and in the settings the user may be waiting for one.
-        if !self.settings_screen.is_open() {
+        // An update stops the plugin, and in the settings the user may be waiting for one. A film needs the device.
+        if !self.settings_screen.is_open() && !self.nav.current().is_player() {
             self.services.plugins.keep_up_to_date(ctx.input(|input| input.time));
         }
     }
@@ -191,7 +191,9 @@ impl eframe::App for App {
         let net = jobs::net_config(&self.services.settings);
         self.services.images.poll(ctx, &net, &self.services.settings.tmdb.proxy_url);
 
+        // The answer comes second, because the refusal may be from the proxy used before.
         self.services.drop_refused_keyless();
+        self.services.poll_tmdb_proxy();
         self.sync_tmdb();
         self.sync_torrserver(ctx);
         self.look_after_plugins(ctx);

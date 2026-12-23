@@ -11,6 +11,7 @@
 
 mod changes;
 mod home;
+mod plugins;
 mod walks;
 
 use std::collections::HashMap;
@@ -184,9 +185,13 @@ impl Arrow {
 
 impl Tv {
     fn new(services: Services) -> Self {
+        Self::with_device(services, Arc::new(QuietTv))
+    }
+
+    fn with_device(services: Services, device: Arc<dyn Device>) -> Self {
         let fonts = FontFiles::embedded();
         let locale = crate::i18n::lock_locale();
-        let host = Host { profile: Profile::tv(), device: Arc::new(QuietTv), player: None, fonts };
+        let host = Host { profile: Profile::tv(), device, player: None, fonts };
 
         let mut boot = Some((host, services));
         let running = Running { app: None, frame: eframe::Frame::_new_kittest() };

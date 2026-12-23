@@ -9,11 +9,15 @@ use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cinebox_plugins::{Candidate, MAX_ARCHIVE_BYTES, PluginId, Registry, SettingValue, UpdateCheck};
-use egui::{Context, Ui};
+use cinebox_plugins::{Candidate, Language, MAX_ARCHIVE_BYTES, PluginId, Registry, SettingValue, UpdateCheck};
+use egui::{Context, Id, Ui};
 use egui_async::Bind;
+use egui_material_icons::icons::ICON_EXTENSION;
 use rust_i18n::t;
 
+use super::catalog::CategoryId;
+use super::category::{Category, Entry, page};
+use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{self, FilePick, FileRequest};
 use crate::services::Services;
@@ -23,6 +27,13 @@ use crate::theme::Theme;
 use consent::Consent;
 use parts::Notice;
 
+const ENTRY: Entry = Entry {
+    id: CategoryId::Plugins,
+    key: "plugins",
+    title: "settings.plugins",
+    subtitle: "settings.plugins_hint",
+    icon: ICON_EXTENSION,
+};
 const FILE_EXTENSIONS: &[&str] = &["ts", "js", "zip"];
 /// How long a change may take before the page says that it goes on.
 const CHANGE_PATIENCE: Duration = Duration::from_millis(400);
@@ -31,8 +42,6 @@ const CHANGE_PATIENCE: Duration = Duration::from_millis(400);
 pub(super) struct PluginPages {
     /// Pages opened over the list, the one on screen last.
     pages: Vec<Page>,
-    /// Whether anything has changed since the last [`Self::reset`].
-    is_touched: bool,
     /// The plugin whose page was left for the list; its row takes the D-pad back.
     left: Option<PluginId>,
     link: String,
@@ -87,18 +96,10 @@ enum Step {
     },
 }
 
-/// Whether the plugins are still what the drawer shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Exit {
-    Stay,
-    Leave,
-}
-
 impl Default for PluginPages {
     fn default() -> Self {
         Self {
             pages: Vec::new(),
-            is_touched: false,
             left: None,
             link: String::new(),
             notice: None,
@@ -113,17 +114,37 @@ impl Default for PluginPages {
     }
 }
 
-impl PluginPages {
-    /// Back to an untouched list. What has begun is carried out, but nobody is told how it ended.
-    pub(super) fn reset(&mut self) {
-        if self.is_touched {
-            *self = Self::default();
-        }
+impl Category for PluginPages {
+    fn entry(&self) -> Entry {
+        ENTRY
     }
 
-    /// `false` on the list, which has nothing to go back to here.
-    pub(super) fn on_back(&mut self) -> bool {
-        let Some(page) = self.pages.pop() else { return false };
+    fn ui(&mut self, ui: &mut Ui, svc: &mut Services, theme: &Theme) -> Option<NavAction> {
+        if let Some(pick) = svc.picked_file.take() {
+            self.on_file(pick);
+        }
+
+        self.take_outcomes();
+        self.leave_missing(svc);
+
+        let language = plugins::language(svc.settings.general.language);
+        let title = self.title(svc, language);
+
+        page(ui, theme, self.page_id(), &title, |ui| {
+            let steps = self.paint(ui, svc, theme, language);
+            let action = self.act_on(steps, svc, ui.ctx());
+            self.look_at_addition(svc);
+
+            action
+        })
+    }
+
+    fn on_back(&mut self) -> bool {
+        let Some(page) = self.pages.pop() else {
+            // What has begun is carried out, but nobody is told how it ended.
+            *self = Self::default();
+            return false;
+        };
 
         if let Page::Plugin(plugin) = page {
             self.left = Some(plugin);
@@ -132,13 +153,10 @@ impl PluginPages {
         self.forget_outcomes();
         true
     }
+}
 
-    #[cfg(test)]
-    pub(super) fn await_file(&mut self) {
-        self.is_file_awaited = true;
-    }
-
-    pub(super) fn on_file(&mut self, pick: FilePick) {
+impl PluginPages {
+    fn on_file(&mut self, pick: FilePick) {
         // The user has left the plugins in the meantime.
         if !mem::take(&mut self.is_file_awaited) {
             return;
@@ -155,31 +173,42 @@ impl PluginPages {
         }
     }
 
-    pub(super) fn ui(&mut self, ui: &mut Ui, svc: &mut Services, theme: &Theme) -> Exit {
-        self.is_touched = true;
-        self.take_outcomes();
-        self.leave_missing(svc);
-
-        let step = self.paint(ui, svc, theme);
-        let exit = step.map_or(Exit::Stay, |step| self.act(step, svc, ui.ctx()));
-        self.look_at_addition(svc);
-
-        exit
+    fn page_id(&self) -> Id {
+        match self.pages.last() {
+            Some(Page::Plugin(plugin)) => Id::new(("plugin", plugin.as_str())),
+            Some(Page::Consent(_)) => Id::new("plugin-consent"),
+            Some(Page::Removal(_)) => Id::new("plugin-removal"),
+            None => Id::new(ENTRY.key),
+        }
     }
 
-    fn paint(&mut self, ui: &mut Ui, svc: &Services, theme: &Theme) -> Option<Step> {
-        let language = plugins::language(svc.settings.general.language);
+    fn title(&self, svc: &Services, language: Language) -> String {
+        match self.pages.last() {
+            Some(Page::Plugin(plugin)) => {
+                let installed = svc.plugins.registry().and_then(|registry| registry.plugin(plugin));
+                installed.map_or_else(String::new, |installed| installed.manifest().name.get(language).to_owned())
+            }
+            Some(Page::Consent(consent)) => consent.title(),
+            Some(Page::Removal(_)) => t!("plugins.removal").into_owned(),
+            None => t!("settings.plugins").into_owned(),
+        }
+    }
+
+    fn paint(&mut self, ui: &mut Ui, svc: &Services, theme: &Theme, language: Language) -> Vec<Step> {
         let busy = self.busy(ui);
         let status = parts::Status { busy: busy.as_deref(), notice: self.notice.as_ref() };
+        let installed = |plugin: &PluginId| svc.plugins.registry().and_then(|registry| registry.plugin(plugin));
 
-        match self.pages.last_mut() {
+        let step = match self.pages.last_mut() {
             Some(Page::Plugin(plugin)) => {
-                let installed = svc.plugins.registry()?.plugin(plugin)?;
-                details::ui(ui, theme, status, details::Shown { installed: &installed, language })
+                let Some(installed) = installed(plugin) else { return Vec::new() };
+
+                return details::ui(ui, theme, status, details::Shown { installed: &installed, language });
             }
             Some(Page::Consent(consent)) => consent::ui(ui, theme, status, consent, language),
             Some(Page::Removal(plugin)) => {
-                let installed = svc.plugins.registry()?.plugin(plugin)?;
+                let Some(installed) = installed(plugin) else { return Vec::new() };
+
                 details::removal(ui, theme, status, details::Shown { installed: &installed, language })
             }
             None => {
@@ -188,16 +217,31 @@ impl PluginPages {
                 let is_adding = self.addition.is_some();
                 list::ui(ui, theme, status, list::Shown { access, is_adding, link: &mut self.link, left, language })
             }
-        }
+        };
+
+        step.into_iter().collect()
     }
 
-    fn act(&mut self, step: Step, svc: &mut Services, ctx: &Context) -> Exit {
-        match step {
-            Step::Back => {
-                if !self.on_back() {
-                    return Exit::Leave;
+    /// Stops at the first step that fails, since the next one counts on it. Returns what is left for the app to do.
+    fn act_on(&mut self, steps: Vec<Step>, svc: &mut Services, ctx: &Context) -> Option<NavAction> {
+        let mut action = None;
+
+        for step in steps {
+            match self.act(step, svc, ctx) {
+                Ok(next) => action = action.or(next),
+                Err(error) => {
+                    self.fail(error);
+                    break;
                 }
             }
+        }
+
+        action
+    }
+
+    fn act(&mut self, step: Step, svc: &mut Services, ctx: &Context) -> Result<Option<NavAction>, UserError> {
+        match step {
+            Step::Back => return Ok(Some(NavAction::GoBack)),
             Step::Open(page) => self.open(page),
             Step::Reopen => svc.plugins.open(&svc.settings),
             Step::PickFile => {
@@ -207,10 +251,7 @@ impl PluginPages {
             }
             Step::Set { plugin, key, value } => {
                 self.notice = None;
-
-                if let Err(error) = svc.plugins.set_setting(&plugin, &key, value) {
-                    self.fail(UserError::from(&error));
-                }
+                svc.plugins.set_setting(&plugin, &key, value).map_err(|error| UserError::from(&error))?;
             }
             Step::Look(link) => {
                 if !self.is_working() {
@@ -224,7 +265,7 @@ impl PluginPages {
             }
         }
 
-        Exit::Stay
+        Ok(None)
     }
 
     fn add(&mut self, addition: Addition) {

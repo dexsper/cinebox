@@ -7,7 +7,7 @@ use rust_i18n::t;
 
 use super::Step;
 use super::parts::{self, Status};
-use crate::screens::settings::controls::{nav_header, toggle_row};
+use crate::screens::settings::controls::toggle_row;
 use crate::services::plugins::Change;
 use crate::theme::Theme;
 use crate::widgets::{scroll, text};
@@ -56,6 +56,13 @@ impl Consent {
         }
     }
 
+    pub(super) fn title(&self) -> String {
+        match &self.offer {
+            Offer::Install(_) => t!("plugins.installation").into_owned(),
+            Offer::Update { .. } => t!("plugins.updating").into_owned(),
+        }
+    }
+
     fn asks_about_data(&self) -> bool {
         match &self.offer {
             Offer::Install(candidate) => candidate.has_unknown_author(),
@@ -88,15 +95,6 @@ pub(super) fn ui(
     consent: &mut Consent,
     language: Language,
 ) -> Option<Step> {
-    let title = match &consent.offer {
-        Offer::Install(_) => t!("plugins.installation"),
-        Offer::Update { .. } => t!("plugins.updating"),
-    };
-
-    if nav_header(ui, theme, &title) {
-        return Some(Step::Back);
-    }
-
     status.ui(ui, theme);
     let mut step = None;
 

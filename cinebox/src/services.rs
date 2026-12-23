@@ -10,6 +10,7 @@ pub(crate) mod toasts;
 pub(crate) mod youtube;
 
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -17,14 +18,17 @@ use cinebox_core::{
     LibraryMark, ListStatus, MediaKind, Settings, SettingsStore, Store, StoreError, TmdbId, allowed_image_sizes,
 };
 use cinebox_player::{Features, Player};
+use cinebox_tmdb::ProxyInfo;
 use egui_async::Bind;
 use rust_i18n::t;
 use tracing::{error, info, warn};
 
+use crate::platform::FilePick;
 use crate::screens::play::WatchCard;
 use crate::services::images::ImageCache;
 use crate::services::library::Library;
 use crate::services::plugins::Plugins;
+use crate::services::settings_input::adopt_proxy_info;
 use crate::services::toasts::Toasts;
 use crate::widgets::poster::{Posters, TileMarks};
 
@@ -41,9 +45,13 @@ pub(crate) struct Services {
     /// One for the app, so that the TV player it loads serves every trailer.
     pub youtube: Arc<cinebox_youtube::Resolver>,
     pub plugins: Plugins,
+    /// How the file dialog ended, until the page that opened it takes this.
+    pub picked_file: Option<FilePick>,
     watched: HashSet<(MediaKind, TmdbId)>,
     home_needs_refresh: bool,
     keyless_refusal: jobs::KeylessRefusal,
+    proxy_answer: Bind<Option<ProxyInfo>, Infallible>,
+    found_proxy: Option<ProxyInfo>,
     torr_sync: Bind<jobs::SyncOutcome, jobs::JobError>,
     torr_sync_at: Option<f64>,
 }
@@ -76,9 +84,12 @@ impl Services {
             library,
             youtube: youtube::resolver(),
             plugins,
+            picked_file: None,
             watched,
             home_needs_refresh: false,
             keyless_refusal: jobs::KeylessRefusal::default(),
+            proxy_answer: Bind::new(true),
+            found_proxy: None,
             torr_sync: Bind::new(true),
             torr_sync_at: None,
         };
@@ -104,9 +115,12 @@ impl Services {
             library: Library::default(),
             youtube: Arc::new(cinebox_youtube::Resolver::new("http://127.0.0.1:9", None)),
             plugins: Plugins::new(None),
+            picked_file: None,
             watched: HashSet::new(),
             home_needs_refresh: false,
             keyless_refusal: jobs::KeylessRefusal::default(),
+            proxy_answer: Bind::new(true),
+            found_proxy: None,
             torr_sync: Bind::new(true),
             torr_sync_at: None,
         }
@@ -225,6 +239,34 @@ impl Services {
     #[must_use]
     pub(crate) fn tmdb_ctx(&self) -> jobs::TmdbCtx {
         jobs::TmdbCtx::new(&self.settings, &self.keyless_refusal)
+    }
+
+    /// Asks the server at the TMDB proxy address whether it is a Cinebox proxy and needs a key.
+    pub(crate) fn ask_tmdb_proxy(&mut self) {
+        let proxy_url = self.settings.tmdb.proxy_url.clone();
+        let net = jobs::net_config(&self.settings);
+
+        self.found_proxy = None;
+        self.proxy_answer.refresh(async move { Ok(jobs::probe_tmdb_proxy(proxy_url, net).await) });
+    }
+
+    /// Once a frame: applies the answer to [`Self::ask_tmdb_proxy`], whatever screen the user is on by then.
+    pub(crate) fn poll_tmdb_proxy(&mut self) {
+        let Some(info) = self.proxy_answer.take_ok() else { return };
+
+        adopt_proxy_info(&mut self.settings.tmdb, info.as_ref());
+        self.persist();
+        self.found_proxy = info;
+    }
+
+    #[must_use]
+    pub(crate) fn is_asking_tmdb_proxy(&mut self) -> bool {
+        self.proxy_answer.is_pending()
+    }
+
+    /// The Cinebox proxy that answered since the last call.
+    pub(crate) fn take_found_proxy(&mut self) -> Option<ProxyInfo> {
+        self.found_proxy.take()
     }
 
     /// A proxy that refused a keyless request wants the viewer's key now: the key field and the gate come back.

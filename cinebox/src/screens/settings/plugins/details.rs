@@ -1,7 +1,9 @@
 //! The page of an installed plugin, and the question before it is removed.
 
 use cinebox_core::SecretString;
-use cinebox_plugins::{Choice, InstallSource, Installed, Language, Setting, SettingKind, SettingValue, Update};
+use cinebox_plugins::{
+    Choice, InstallSource, Installed, Language, Setting, SettingKind, SettingValue, StopReason, Update,
+};
 use egui::Ui;
 use egui_material_icons::icons::{ICON_CLOSE, ICON_DELETE, ICON_DOWNLOAD, ICON_PLAY_ARROW, ICON_REFRESH};
 use rust_i18n::t;
@@ -10,9 +12,7 @@ use super::consent::{self, Consent};
 use super::parts::{self, Notice, Status};
 use super::{Page, Step, list};
 use crate::i18n::errors::UserError;
-use crate::screens::settings::controls::{
-    Labeled, TextRow, nav_header, secret_row, select_row_with, text_row, toggle_row,
-};
+use crate::screens::settings::controls::{Labeled, TextRow, secret_row, select_row_with, text_row, toggle_row};
 use crate::services::plugins::Change;
 use crate::services::settings_input::{InputKind, changed_value};
 use crate::theme::Theme;
@@ -28,44 +28,43 @@ pub(super) struct Shown<'a> {
     pub language: Language,
 }
 
-pub(super) fn ui(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Option<Step> {
+/// Returns all that was done in this frame, in the order to carry it out in.
+pub(super) fn ui(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Vec<Step> {
     let manifest = shown.installed.manifest();
-
-    if nav_header(ui, theme, manifest.name.get(shown.language)) {
-        return Some(Step::Back);
-    }
+    let mut steps = Vec::new();
 
     ui.add_space(GROUP_GAP);
     ui.label(text::note(theme, format!("{} · {}", manifest.version, manifest.id)));
     status.ui(ui, theme);
-    let mut step = None;
 
     scroll::vertical(ui, ("settings-plugin", manifest.id.as_str()), |ui| {
         ui.spacing_mut().item_spacing.y = FIELD_GAP;
-        step = ui.push_id(manifest.id.as_str(), |ui| body(ui, theme, status, shown)).inner;
+        steps = body(ui, theme, status, shown);
     });
 
-    step
+    // A click on a button also ends the typing in a field, and the button may need what was typed.
+    steps.sort_by_key(|step| !matches!(step, Step::Set { .. }));
+
+    steps
 }
 
-fn body(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Option<Step> {
+fn body(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Vec<Step> {
     let Shown { installed, language } = shown;
     let manifest = installed.manifest();
-    let mut step = None;
+    let mut steps = Vec::new();
 
     show_health(ui, theme, status, installed);
 
     let mut is_on = installed.is_on();
 
     if toggle_row(ui, theme, &t!("plugins.enabled"), None, &mut is_on) {
-        step = Some(Step::Change(list::switched(installed)));
+        steps.push(Step::Change(list::switched(installed)));
     }
 
-    step = step.or(update(ui, theme, installed));
+    steps.extend(update(ui, theme, installed));
 
     for setting in &manifest.settings {
-        let changed = ui.push_id(&setting.key, |ui| field(ui, theme, shown, setting)).inner;
-        step = step.or(changed);
+        steps.extend(ui.push_id(&setting.key, |ui| field(ui, theme, shown, setting)).inner);
     }
 
     ui.add_space(GROUP_GAP);
@@ -78,14 +77,14 @@ fn body(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Opt
     let is_from_link = matches!(installed.source(), InstallSource::Link(_));
 
     if is_from_link && parts::button(ui, theme, ICON_REFRESH, &t!("plugins.check_update"), false) {
-        step = step.or(Some(Step::CheckUpdate(manifest.id.clone())));
+        steps.push(Step::CheckUpdate(manifest.id.clone()));
     }
 
     if parts::button(ui, theme, ICON_DELETE, &t!("plugins.remove"), false) {
-        step = step.or(Some(Step::Open(Page::Removal(manifest.id.clone()))));
+        steps.push(Step::Open(Page::Removal(manifest.id.clone())));
     }
 
-    step
+    steps
 }
 
 /// Why the plugin does not run, or else what it failed at last.
@@ -93,7 +92,11 @@ fn show_health(ui: &mut Ui, theme: &Theme, status: Status<'_>, installed: &Insta
     if let Some(reason) = installed.stop_reason() {
         let hint = if installed.is_on() { t!("plugins.restart_hint") } else { t!("plugins.turn_on_hint") };
         parts::trouble(ui, theme, &UserError::from(reason));
-        ui.label(text::note(theme, hint));
+
+        if helps_to_restart(reason) {
+            ui.label(text::note(theme, hint));
+        }
+
         return;
     }
 
@@ -105,6 +108,13 @@ fn show_health(ui: &mut Ui, theme: &Theme, status: Status<'_>, installed: &Insta
     if let Some(error) = installed.last_error() {
         parts::last_error(ui, theme, &UserError::from(error));
     }
+}
+
+fn helps_to_restart(reason: &StopReason) -> bool {
+    let is_lasting =
+        matches!(reason, StopReason::Changed | StopReason::Damaged | StopReason::CannotCompile(_) | StopReason::NoRoom);
+
+    !is_lasting
 }
 
 /// The version that waits, or the one that could not start.
@@ -212,10 +222,6 @@ fn set(installed: &Installed, setting: &Setting, value: SettingValue) -> Step {
 }
 
 pub(super) fn removal(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Option<Step> {
-    if nav_header(ui, theme, &t!("plugins.removal")) {
-        return Some(Step::Back);
-    }
-
     status.ui(ui, theme);
 
     let mut step = None;

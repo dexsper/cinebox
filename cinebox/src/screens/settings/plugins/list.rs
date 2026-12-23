@@ -9,7 +9,7 @@ use super::parts::{self, Status};
 use super::{Page, Step};
 use crate::i18n::errors::UserError;
 use crate::platform::{self, TextPurpose};
-use crate::screens::settings::controls::{NavRow, SwitchRow, TextRow, nav_header, nav_switch_row, text_row};
+use crate::screens::settings::controls::{NavRow, SwitchRow, TextRow, nav_switch_row, text_row};
 use crate::services::jobs::JobError;
 use crate::services::plugins::{Access, Change};
 use crate::theme::Theme;
@@ -30,10 +30,6 @@ pub(super) struct Shown<'a> {
 }
 
 pub(super) fn ui(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Option<Step> {
-    if nav_header(ui, theme, &t!("settings.plugins")) {
-        return Some(Step::Back);
-    }
-
     status.ui(ui, theme);
     let mut step = None;
 

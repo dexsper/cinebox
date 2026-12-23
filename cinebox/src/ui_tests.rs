@@ -10,5 +10,6 @@ mod onboarding;
 mod pane;
 mod plugins;
 mod scroll;
+mod settings;
 mod toasts;
 mod tv;

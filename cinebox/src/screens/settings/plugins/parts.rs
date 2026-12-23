@@ -1,17 +1,21 @@
 //! What the pages of plugins have in common.
 
+use std::borrow::Cow;
+
 use cinebox_plugins::{HostPattern, Language, Manifest, SettingKind, Text, UpdateCheck};
-use egui::{RichText, Sense, Ui, UiBuilder};
+use egui::{RichText, Sense, Ui, UiBuilder, Vec2};
 use egui_material_icons::MaterialIcon;
 use rust_i18n::t;
 
 use crate::i18n::errors::UserError;
 use crate::screens::settings::controls::action_button;
 use crate::theme::Theme;
-use crate::widgets::{self, focus, text};
+use crate::widgets::{self, button, focus, text};
 
 const BLOCK_GAP: f32 = 3.0;
 const STATUS_GAP: f32 = 8.0;
+/// How much of an error is shown, in characters. A plugin may say pages of text, and the log has them all.
+const MAX_ERROR_CHARS: usize = 300;
 
 /// How something the user asked for has ended.
 #[derive(Debug)]
@@ -31,6 +35,21 @@ pub(super) struct Status<'a> {
 
 impl Status<'_> {
     pub(super) fn ui(self, ui: &mut Ui, theme: &Theme) {
+        let top = ui.cursor().top();
+        self.lines(ui, theme);
+        let height = ui.cursor().top() - top;
+
+        let id = ui.id().with("status-height");
+        let before = ui.data_mut(|data| data.get_temp_mut_or(id, height).to_owned());
+        ui.data_mut(|data| data.insert_temp(id, height));
+
+        // The lines push the page down, and the button pressed just now may be at its lower edge.
+        if (height - before).abs() > f32::EPSILON {
+            focus::reveal_again(ui.ctx());
+        }
+    }
+
+    fn lines(self, ui: &mut Ui, theme: &Theme) {
         ui.add_space(STATUS_GAP);
 
         if let Some(busy) = self.busy {
@@ -69,12 +88,19 @@ fn checked(theme: &Theme, check: &UpdateCheck) -> RichText {
 pub(super) fn trouble(ui: &mut Ui, theme: &Theme, error: &UserError) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = BLOCK_GAP;
-        ui.label(text::error(theme, error.summary()));
+        ui.label(text::error(theme, cut(&error.summary())));
 
         if let Some(detail) = &error.detail {
-            ui.label(text::caption(theme, detail));
+            ui.label(text::caption(theme, cut(detail)));
         }
     });
+}
+
+fn cut(message: &str) -> Cow<'_, str> {
+    match message.char_indices().nth(MAX_ERROR_CHARS) {
+        Some((end, _)) => Cow::Owned(format!("{}…", message[..end].trim_end())),
+        None => Cow::Borrowed(message),
+    }
 }
 
 /// A button that keeps the D-pad when a line appears or goes away above it.
@@ -82,7 +108,27 @@ pub(super) fn button(ui: &mut Ui, theme: &Theme, icon: MaterialIcon, label: &str
     // egui tells buttons apart by their order on the page, unless the area around one has an id of its own.
     let area = UiBuilder::new().id(ui.id().with(("button", label)));
 
-    ui.scope_builder(area, |ui| action_button(ui, theme, icon, label, is_main)).inner
+    let shown = fitted(ui, theme, icon, label);
+
+    ui.scope_builder(area, |ui| action_button(ui, theme, icon, &shown, is_main)).inner
+}
+
+/// `label` cut to the width of the page. A button does not wrap, and a wider one would widen all that is below it.
+fn fitted<'a>(ui: &Ui, theme: &Theme, icon: MaterialIcon, label: &'a str) -> Cow<'a, str> {
+    let opts = button::Opts::primary(Vec2::ZERO);
+    let room = ui.available_width();
+    let has_room = |text: &str| button::icon_label_width(ui, theme, icon, text, opts) <= room;
+
+    if has_room(label) {
+        return Cow::Borrowed(label);
+    }
+
+    let shortened = |end: usize| format!("{}…", label[..end].trim_end());
+    let ends: Vec<usize> = label.char_indices().map(|(at, _)| at).collect();
+    let fitting = ends.partition_point(|&end| has_room(&shortened(end)));
+    let end = ends.get(fitting.saturating_sub(1)).copied().unwrap_or_default();
+
+    Cow::Owned(shortened(end))
 }
 
 /// What the plugin failed at last, long after it did.

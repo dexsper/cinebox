@@ -39,7 +39,7 @@ impl App {
                 DeviceEvent::Media(command) => self.media_command(command, ctx),
                 DeviceEvent::Speech(speech) => self.voice_search(speech, ctx),
                 DeviceEvent::SearchKey => self.search_bar.start_search(ctx),
-                DeviceEvent::File(pick) => self.settings_screen.on_file(pick),
+                DeviceEvent::File(pick) => self.services.picked_file = Some(pick),
                 // Already turned into input for the focused field by `take_input`.
                 DeviceEvent::Text(_) | DeviceEvent::Back => {}
             }

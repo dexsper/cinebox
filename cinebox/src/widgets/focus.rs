@@ -204,6 +204,11 @@ fn first_row_of(response: &Response) -> Option<Id> {
     scroll::can_show_top(ctx, page, response.rect).then_some(page)
 }
 
+/// Scrolls the focused widget into view once more, after the page around it has moved or changed its size.
+pub(crate) fn reveal_again(ctx: &Context) {
+    with_state(ctx, |state| state.revealed = None);
+}
+
 /// The D-pad moves focus after the frame's widgets are built, so by the next
 /// frame egui no longer reports it as `gained_focus`. While a list around the
 /// widget is still scrolling, as under a held arrow, it waits for it to stop.

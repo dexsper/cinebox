@@ -12,10 +12,12 @@ use egui_material_icons::icons::{
 };
 use rust_i18n::t;
 
-use super::catalog::Category;
+use super::category::Entry;
 use super::speed::{self, SpeedMeter};
 use crate::i18n::errors::UserError;
+use crate::i18n::tr;
 use crate::platform::{self, TextPurpose};
+use crate::services::Services;
 use crate::services::jobs::JobError;
 use crate::theme::Theme;
 use crate::widgets::chips;
@@ -64,9 +66,13 @@ pub(super) struct Action<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct NavRow<'a> {
     pub icon: MaterialIcon,
+
     pub title: &'a str,
+
     pub subtitle: &'a str,
+
     pub id: &'a str,
+
     /// Texts of any length, cut to one line each.
     pub is_cut: bool,
 }
@@ -77,11 +83,10 @@ pub(super) struct SwitchRow {
     pub is_switched: bool,
 }
 
-pub(super) fn category_row(ui: &mut Ui, theme: &Theme, cat: &Category) -> Response {
-    let title = crate::i18n::tr(cat.title);
-    let subtitle = crate::i18n::tr(cat.subtitle);
-
-    let row = NavRow { icon: cat.icon, title: &title, subtitle: &subtitle, id: cat.id.as_key(), is_cut: false };
+pub(super) fn category_row(ui: &mut Ui, theme: &Theme, entry: &Entry) -> Response {
+    let title = tr(entry.title);
+    let subtitle = tr(entry.subtitle);
+    let row = NavRow { icon: entry.icon, title: &title, subtitle: &subtitle, id: entry.key, is_cut: false };
 
     nav_row(ui, theme, &row)
 }
@@ -209,8 +214,20 @@ pub(super) fn nav_header(ui: &mut Ui, theme: &Theme, title: &str) -> bool {
     back
 }
 
-pub(super) fn error_line(ui: &mut Ui, theme: &Theme, text: &str) {
+fn error_line(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.label(text::error(theme, text));
+}
+
+/// Why the settings could not be loaded or saved, if so.
+pub(super) fn paint_errors(ui: &mut Ui, svc: &Services, theme: &Theme) {
+    if let Some(error) = &svc.load_error {
+        error_line(ui, theme, t!("settings.load_error").as_ref());
+        error_line(ui, theme, error);
+    }
+
+    if let Some(error) = &svc.save_error {
+        error_line(ui, theme, &format!("{} {error}", t!("settings.could_not_save")));
+    }
 }
 
 pub(super) fn toggle_row(ui: &mut Ui, theme: &Theme, label: &str, hint: Option<&str>, value: &mut bool) -> bool {
