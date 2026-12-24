@@ -11,17 +11,34 @@
 
 ## Что это и зачем
 
-Cinebox - нативное приложение для Windows, Linux, Android TV и телефонов. Каталог фильмов и сериалов, поиск раздач и просмотр в одном окне, без браузера и без отдельного плеера.
+Cinebox - нативное приложение для Windows, Linux, Android TV и телефонов.\
+Каталог фильмов и сериалов, поиск раздач и просмотр в одном окне.
 
-По стеку это то же самое, к чему все привыкли в **LAMPA MX**: TMDB, Jackett или Prowlarr, TorrServer. Но LAMPA - сайт. Она открывается в браузере или в WebView, встроенный плеер мало какие кодеки умеет и часто тормозит, поэтому почти всегда поток уходит в VLC или MPC-HC. Плюс сам браузер отдельно ест память.
+Часто для этого открывают сайт в браузере, а браузер сам по себе ест память.\
+Плеер там открывает не все видео и часто тормозит,\
+поэтому фильм всё равно уходит в VLC или MPC-HC.
 
-С TMDB отдельная история. В регионах, где `api.themoviedb.org` режут по DNS (в том числе в РФ), LAMPA ходит через чужой TMDB-прокси. Cinebox ходит на TMDB сам. Если обычный DNS хост не резолвит, срабатывает встроенный DNS-over-HTTPS: можно указать свой сервер, иначе Quad9 / DNS.SB / AliDNS. Отдельный плагин и чужой прокси не нужны.
+Cinebox сделан, чтобы хватало одной программы: без браузера и без отдельного плеера.
 
-Если TMDB режут ещё и по IP, Cinebox может ходить через кэширующий прокси: свой или публичный из мастера первого запуска. Это одно поле: «Настройки > TMDB > Адрес прокси». Сам прокси, [`cinebox-tmdb-proxy`](packaging/tmdb-proxy/README.md), лежит в каждом релизе, как его поднять, написано в его README. Если у прокси свой ключ TMDB, пользователям ключ не нужен.
+<details>
+<summary><b>Чем отличается от других приложений</b></summary>
+
+| | На ПК без браузера внутри | Смотреть сразу, без скачивания | Другой плеер не нужен | Платформы |
+| --- | :-: | :-: | :-: | --- |
+| **Cinebox** | ✅ | ✅ | ✅ | Windows, Linux, Android, Android TV |
+| **Stremio** | ❌ | ✅ | ✅ | Windows, Linux, macOS, Android, iOS, Android TV, Samsung TV, LG TV |
+| **Jellyfin** | ❌ | ❌ | ✅ | Windows, Linux, macOS, Android, iOS, Android TV, Samsung TV, LG TV |
+| **LAMPA** | ❌ | ✅ | ❌ | Любой браузер, Android, Android TV, Samsung TV, LG TV |
+
+</details>
 
 ## Возможности
 
-**Каталог**
+Программа одна и та же на компьютере, телевизоре и телефоне,\
+под устройство подстраиваются раскладка, управление и плеер.
+
+<details>
+<summary><b>Каталог</b></summary>
 
 - Разделы: Фильмы, Мультфильмы, Сериалы, Аниме, в каждом свои подборки
 - Подбор по жанрам, десятилетию, рейтингу и сортировке
@@ -33,39 +50,40 @@ Cinebox - нативное приложение для Windows, Linux, Android T
 - Продолжение с места остановки для фильма или серии
 - Продолжение на другом устройстве через свой TorrServer, в том числе из LAMPA
 
-**Просмотр**
+</details>
+
+<details>
+<summary><b>Просмотр</b></summary>
 
 - Встроенный libmpv: MKV, HEVC и HDR без внешнего плеера
-- Аппаратное декодирование видео на видеокарте
+- Аппаратное декодирование видео на видеокарте, декодер можно задать вручную
 - На Android - ExoPlayer: 4K, HDR10 и Dolby Vision на аппаратном декодере
 - Поиск раздач в Jackett или Prowlarr с фильтрами по качеству, HDR, озвучке и языку
 - Стрим через TorrServer с прелоадом и автопереходом к следующему файлу
 - Дорожки и субтитры, задержка субтитров, скорость, масштаб, нормализация звука
 - Выбор дорожек, скорости и масштаба запоминается для раздачи
-- Полный экран, автоскрытие панели и курсора, перемотка на 10 секунд
+- Картинка в картинке на компьютере и телефоне
+- Таймер сна: пауза через заданное время или в конце видео
 - Трейлеры с YouTube в том же плеере
 - Пропуск интро, "ранее", титров и превью по TheIntroDB или главам файла, с автопропуском
 
-**Приложение**
+</details>
+
+<details>
+<summary><b>Приложение</b></summary>
 
 - Интерфейс на русском, английском и украинском, TMDB на том же языке
 - Системный прокси для TMDB и парсера, TorrServer всегда напрямую
 - Встроенный DNS-over-HTTPS для обхода DNS-блокировок
 - Проверка подключения к TMDB, парсеру и TorrServer, спидтест
+- На Android TV: голосовой поиск и ввод текста с пульта в телефоне
+- На Android TV: отступ от краёв для телевизоров, которые обрезают картинку, настраивается в мастере первого запуска
 
-**Android TV**
-
-- Управление с пульта: крестовина, медиакнопки и "Назад", как принято на Android TV
-- Голосовой поиск и ввод текста с пульта в телефоне
-- Отступ от краёв для телевизоров, которые обрезают картинку, настраивается в мастере первого запуска
-
-**Телефоны на Android**
-
-- Своя раскладка: разделы в нижней панели, поиск в заголовке, страницы в одну колонку
-- Портретная и альбомная ориентация, при просмотре экран поворачивается горизонтально
-- Плеер под пальцы: тап показывает панель, двойной тап сбоку перематывает
+</details>
 
 ## Как это работает
+
+Вы выбираете фильм, Cinebox находит раздачу, TorrServer её качает, а видео сразу идёт в плеер.
 
 ```mermaid
 flowchart LR
@@ -79,7 +97,8 @@ flowchart LR
   Parser -.-> DoH
 ```
 
-
+<details>
+<summary><b>Подробно по шагам</b></summary>
 
 1. **Каталог.** Cinebox ходит в TMDB по вашему ключу: главная, разделы, подбор, поиск, карточки, сезоны, картинки. Ответы и постеры складываются в SQLite, чтобы при плохой сети не грузить все заново.
 2. **Раздачи.** По кнопке "Смотреть" название уходит в Jackett или Prowlarr. Из имен релизов вытаскиваются качество, HDR, озвучка, серии, и уже по этому фильтруется список. Обновить список можно кнопкой рядом с "Фильтрами", через 15 минут он обновится сам.
@@ -89,138 +108,89 @@ flowchart LR
 6. **Трейлеры.** С TMDB приходит ключ ролика, Cinebox достает подписанные ссылки YouTube и открывает их в том же плеере.
 7. **Сеть.** TMDB и парсер могут идти через системный прокси. Если этот путь не проходит и включен обход DNS, хост резолвится по DoH и запрос уходит напрямую. TorrServer без прокси.
 
-
+</details>
 
 ## Установка
 
 Сборки лежат в **[GitHub Releases](https://github.com/dexsper/cinebox/releases)**:
 
 - **Windows x64:** распакуйте zip и запустите `cinebox.exe`. Настройки и база хранятся в той же папке.
-- **Linux x86_64**, на выбор:
-  - **Flatpak** (любой дистрибутив): `flatpak install --user cinebox-*.flatpak`. Появится в меню приложений и в GNOME Software или Discover; рантайм и кодеки приходят с Flathub. Для обновления поставьте новый файл поверх. Настройки и база лежат в `~/.var/app/io.github.dexsper.cinebox/`.
-  - **.deb** (Debian 12+, Ubuntu 24.04+, Mint 22+): `sudo apt install ./cinebox_*.deb`. Использует системную libmpv.
-  - **AppImage** (Debian 12, Ubuntu 24.04, Fedora 37 или новее): `chmod +x` и запустить. libmpv внутри. Ярлык в меню и обновления дают [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) или AppImageLauncher, как для любого AppImage.
+- **Android TV и телефоны** (Android 8.0+, ARM): поставьте `cinebox-*-android.apk`. APK один на оба.
 
-  Вне Flatpak настройки в `~/.config/cinebox`, база в `~/.local/share/cinebox`.
-- **Android TV и телефоны** (Android 8.0+, ARM): поставьте `cinebox-*-android.apk`. APK один на оба, раскладка подстраивается под устройство.
+<details>
+<summary><b>Linux x86_64</b></summary>
+
+На выбор:
+
+- **Flatpak** (любой дистрибутив): `flatpak install --user cinebox-*.flatpak`. Появится в меню приложений и в GNOME Software или Discover; рантайм и кодеки приходят с Flathub. Для обновления поставьте новый файл поверх. Настройки и база лежат в `~/.var/app/io.github.dexsper.cinebox/`.
+- **.deb** (Debian 12+, Ubuntu 24.04+, Mint 22+): `sudo apt install ./cinebox_*.deb`. Использует системную libmpv.
+- **AppImage** (Debian 12, Ubuntu 24.04, Fedora 37 или новее): `chmod +x` и запустить. libmpv внутри. Ярлык в меню и обновления дают [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) или AppImageLauncher, как для любого AppImage.
+
+Вне Flatpak настройки в `~/.config/cinebox`, база в `~/.local/share/cinebox`.
+
+</details>
 
 Сам Cinebox не ставит TMDB, парсер и TorrServer, их нужно поднять отдельно:
 
-
-| Что                                                                                                | Куда в настройках | Типичный адрес          |
-| -------------------------------------------------------------------------------------------------- | ----------------- | ----------------------- |
-| Ключ [TMDB](https://www.themoviedb.org/settings/api)                                               | TMDB              | -                       |
-| [Jackett](https://github.com/Jackett/Jackett) или [Prowlarr](https://github.com/Prowlarr/Prowlarr) | Парсер            | `http://127.0.0.1:9117` |
-| [TorrServer](https://github.com/YouROK/TorrServer)                                                 | TorrServer        | `http://127.0.0.1:8090` |
-
-На Android `127.0.0.1` подходит только для того, что запущено на самом телевизоре или телефоне. Для сервера на другом компьютере укажите его адрес в локальной сети.
+| Что | Куда в настройках | Типичный адрес |
+| --- | --- | --- |
+| Ключ [TMDB](https://www.themoviedb.org/settings/api) | TMDB | - |
+| [Jackett](https://github.com/Jackett/Jackett) или [Prowlarr](https://github.com/Prowlarr/Prowlarr) | Парсер | `http://127.0.0.1:9117` |
+| [TorrServer](https://github.com/YouROK/TorrServer) | TorrServer | `http://127.0.0.1:8090` |
 
 > [!IMPORTANT]
 > В TMDB нужен короткий API-ключ (32 шестнадцатеричных символа). JWT-токен сюда не подходит.
 
-При первом запуске откройте настройки (шестеренка) и пропишите ключ и адреса. Там же можно проверить ключ TMDB, парсер и пингануть TorrServer. Если каталог пустой из-за блокировки TMDB, не выключайте обход DNS - по умолчанию он включен.
+<details>
+<summary><b>Первый запуск</b></summary>
+
+При первом запуске откройте настройки (шестеренка) и пропишите ключ и адреса. Там же можно проверить ключ TMDB, парсер и пингануть TorrServer.
+
+На Android `127.0.0.1` подходит только для того, что запущено на самом телевизоре или телефоне. Для сервера на другом компьютере укажите его адрес в локальной сети.
+
+</details>
+
+### Если TMDB заблокирован
+
+В РФ и некоторых других странах `api.themoviedb.org` блокируют по DNS.\
+Cinebox обходит это сам через DNS-over-HTTPS, он включён по умолчанию.\
+Можно указать свой сервер, иначе берутся Quad9, DNS.SB и AliDNS.
+
+Если TMDB блокируют ещё и по IP, нужен прокси:\
+публичный из мастера первого запуска или свой.\
+Впишите его адрес в «Настройки > TMDB > Адрес прокси».\
+Если у прокси свой ключ TMDB, пользователям ключ не нужен.
+
+Сам прокси, `cinebox-tmdb-proxy`, лежит в каждом релизе. **[Как поднять свой](packaging/tmdb-proxy/README.md)**
 
 ### Сборка из исходников
 
-Нужно, если собираетесь править код или релиза еще нет.
-
-#### 1. Инструменты
-
-[Rust](https://rustup.rs/) **1.95+** и инструменты для вашей платформы:
-
-**Windows 10/11 x64:** MSVC C++ Build Tools, `lib.exe` должен быть в `PATH`.\
-Первая сборка скачает libmpv (около 30 МБ) в `crates/internal/cinebox-player/mpv-src/`.
-
-**Linux:** компилятор C, `pkg-config` и системная libmpv 0.35+ с заголовками.
-
-```bash
-# Debian / Ubuntu
-sudo apt install build-essential pkg-config libmpv-dev
-
-# Arch
-sudo pacman -S --needed base-devel mpv
-```
-
-#### 2. Сборка и запуск
-
-```bash
-git clone https://github.com/dexsper/cinebox.git
-cd cinebox
-cargo run -p cinebox --release
-```
-
-Тесты:
-
-```bash
-cargo test --workspace
-```
-
-#### Пакеты для Linux
-
-**.deb:**
-
-```bash
-cargo install cargo-deb
-cargo deb -p cinebox
-```
-
-**Flatpak** собирается офлайн из `packaging/flatpak/`, нужен [`org.flatpak.Builder`](https://flathub.org/apps/org.flatpak.Builder):
-
-```bash
-flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean \
-  .flatpak-builder/build-dir packaging/flatpak/io.github.dexsper.cinebox.yml
-```
-
-> [!NOTE]
-> После изменения `Cargo.lock` запустите `./scripts/flatpak-cargo-sources.sh` и закоммитьте обновленный `cargo-sources.json`.
-
-#### APK для Android
-
-Нужны JDK 17+ и Android SDK с NDK r28 (задан `ANDROID_HOME`). Затем добавьте Rust-таргеты и cargo-ndk:
-
-```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi
-cargo install cargo-ndk --locked
-```
-
-Отладочная сборка:
-
-```bash
-./scripts/android-build.sh debug
-```
-
-Без `debug` собирается релизный APK. Он подписывается, если заданы все четыре переменные:
-
-| Переменная | Что это |
-| --- | --- |
-| `ANDROID_KEYSTORE_PATH` | Путь к keystore |
-| `ANDROID_KEYSTORE_PASSWORD` | Пароль keystore |
-| `ANDROID_KEY_ALIAS` | Алиас ключа |
-| `ANDROID_KEY_PASSWORD` | Пароль ключа |
-
-
+Нужно, если собираетесь править код или релиза еще нет. **[Как собрать для Windows, Linux и Android](docs/building.ru.md)**
 
 ## Архитектура
 
 Репозиторий разбит на несколько крейтов. Окно и экраны живут в `cinebox`, остальное - библиотеки.
 
+<details>
+<summary><b>Все крейты</b></summary>
 
-| Крейт                | Что делает                                      |
-| -------------------- | ----------------------------------------------- |
-| `cinebox`            | Окно (egui/eframe), экраны, переводы            |
-| `cinebox-core`       | Модели, `settings.json`, SQLite (кэш, история, списки) |
-| `cinebox-tmdb`       | Запросы к TMDB, подборки разделов, подбор       |
-| `cinebox-net`        | HTTP: прокси, DoH, повторы                      |
-| `cinebox-indexer`    | Jackett и Prowlarr, разбор названий раздач, озвучки, фильтры |
-| `cinebox-torrserver` | Клиент TorrServer, разбор файлов/серий          |
-| `cinebox-player`     | libmpv через OpenGL; ExoPlayer на Android       |
-| `cinebox-youtube`    | Ссылки YouTube InnerTube для плеера             |
-| `cinebox-skip`       | Данные о сегментах для пропуска (TheIntroDB; расширяемо) |
-| `cinebox-typograf`   | Типографика заголовков (ru / en-US)             |
-| `cinebox-android`    | Точка входа Android; Java-часть лежит в `android/` |
+| Крейт | Что делает |
+| --- | --- |
+| `cinebox` | Окно (egui/eframe), экраны, переводы |
+| `cinebox-core` | Модели, `settings.json`, SQLite (кэш, история, списки) |
+| `cinebox-tmdb` | Запросы к TMDB, подборки разделов, подбор |
+| `cinebox-net` | HTTP: прокси, DoH, повторы |
+| `cinebox-indexer` | Jackett и Prowlarr, разбор названий раздач, озвучки, фильтры |
+| `cinebox-torrserver` | Клиент TorrServer, разбор файлов/серий |
+| `cinebox-player` | libmpv через OpenGL; ExoPlayer на Android |
+| `cinebox-youtube` | Ссылки YouTube InnerTube для плеера |
+| `cinebox-skip` | Данные о сегментах для пропуска (TheIntroDB; расширяемо) |
+| `cinebox-plugins` | Плагины на JavaScript: установка, запуск, обновление |
+| `cinebox-typograf` | Типографика заголовков (ru / en-US) |
+| `cinebox-android` | Точка входа Android; Java-часть лежит в `android/` |
 | `cinebox-tmdb-proxy` | Кэширующий прокси TMDB для своего сервера, отдельный бинарь ([установка](packaging/tmdb-proxy/README.md)) |
 
-
+</details>
 
 ## Как помочь
 

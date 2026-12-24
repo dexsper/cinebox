@@ -11,17 +11,34 @@
 
 ## What and why
 
-Cinebox is a native app for Windows, Linux, Android TV & phones. Movie and series catalog, torrent search, and playback in one window: no browser, no extra player.
+Cinebox is a native app for Windows, Linux, Android TV & phones.\
+Movie and series catalog, torrent search, and playback in one window.
 
-The stack is the same one people already use in **LAMPA MX**: TMDB, Jackett or Prowlarr, TorrServer. LAMPA is a website. It runs in a browser or a WebView, the built-in player handles few codecs and often stutters, so the stream almost always ends up in VLC or MPC-HC. The browser also eats RAM on its own.
+People often open a website in a browser for this, and the browser alone eats RAM.\
+The player there does not open every video and often stutters,\
+so the movie ends up in VLC or MPC-HC anyway.
 
-TMDB is a separate story. In regions where `api.themoviedb.org` is DNS-blocked (including Russia), LAMPA goes through someone else's TMDB proxy. Cinebox talks to TMDB itself. If regular DNS cannot resolve the host, built-in DNS-over-HTTPS kicks in: you can set your own server, otherwise Quad9 / DNS.SB / AliDNS. No extra plugin and no third-party proxy.
+Cinebox is made so that one program is enough: no browser, no extra player.
 
-If TMDB is blocked by IP too, Cinebox can go through a caching proxy: your own or a public one from the first-run wizard. It is one field, Settings > TMDB > Proxy address. The proxy, [`cinebox-tmdb-proxy`](packaging/tmdb-proxy/README.md), comes with every release, and its README says how to run it. If the proxy has its own TMDB key, users need none.
+<details>
+<summary><b>How it compares to other apps</b></summary>
+
+| | No browser inside on a PC | Watch right away, no downloading first | No other player needed | Platforms |
+| --- | :-: | :-: | :-: | --- |
+| **Cinebox** | ✅ | ✅ | ✅ | Windows, Linux, Android, Android TV |
+| **Stremio** | ❌ | ✅ | ✅ | Windows, Linux, macOS, Android, iOS, Android TV, Samsung TV, LG TV |
+| **Jellyfin** | ❌ | ❌ | ✅ | Windows, Linux, macOS, Android, iOS, Android TV, Samsung TV, LG TV |
+| **LAMPA** | ❌ | ✅ | ❌ | Any browser, Android, Android TV, Samsung TV, LG TV |
+
+</details>
 
 ## Features
 
-**Catalog**
+It is the same program on a computer, a TV, and a phone;\
+the layout, the controls, and the player adapt to the device.
+
+<details>
+<summary><b>Catalog</b></summary>
 
 - Sections: Movies, Cartoons, Series, Anime, each with its own themed shelves
 - Discover: filter by genre, decade, rating, and sort order
@@ -33,39 +50,40 @@ If TMDB is blocked by IP too, Cinebox can go through a caching proxy: your own o
 - Resume from the last position per movie or episode
 - Continue on another device through your TorrServer, LAMPA included
 
-**Playback**
+</details>
+
+<details>
+<summary><b>Playback</b></summary>
 
 - Built-in libmpv: MKV, HEVC, and HDR play without an external player
-- Hardware video decoding on the GPU
+- Hardware video decoding on the GPU; the decoder can be set by hand
 - On Android, ExoPlayer: 4K, HDR10, and Dolby Vision on the hardware decoder
 - Torrent search via Jackett or Prowlarr with quality, HDR, voice, and language filters
 - Streaming through TorrServer with preload and auto-play of the next file
 - Audio and subtitle tracks, subtitle delay, speed, scale, loudness normalization
 - Track, speed, and scale choices remembered per torrent
-- Fullscreen with auto-hiding controls and cursor, 10-second seek
+- Picture in picture on computers and phones
+- Sleep timer: pause after a set time or at the end of the video
 - YouTube trailers in the same player
 - Skip intro, recap, credits, and preview from TheIntroDB or the file's chapters, with optional auto-skip
 
-**App**
+</details>
+
+<details>
+<summary><b>App</b></summary>
 
 - English, Russian, and Ukrainian UI; TMDB content follows the UI language
 - System proxy for TMDB and the parser; TorrServer always connects directly
 - Built-in DNS-over-HTTPS to get around DNS blocks
 - Connection checks for TMDB, the parser, and TorrServer, plus a speed test
+- On Android TV: voice search and typing from the phone remote
+- On Android TV: edge margin for TVs that crop the picture, set in the first-run wizard
 
-**Android TV**
-
-- Remote control: D-pad, media keys, and Back the way Android TV apps work
-- Voice search and typing from the phone remote
-- Edge margin for TVs that crop the picture, set in the first-run wizard
-
-**Android phones**
-
-- Phone layout: sections in a bottom bar, search in the title bar, pages in one column
-- Portrait and landscape; playback turns to landscape
-- Touch player: tap for the controls, double tap on a side to seek
+</details>
 
 ## How it works
+
+You pick a movie, Cinebox finds a torrent, TorrServer downloads it, and the video goes straight to the player.
 
 ```mermaid
 flowchart LR
@@ -79,6 +97,9 @@ flowchart LR
   Parser -.-> DoH
 ```
 
+<details>
+<summary><b>Step by step</b></summary>
+
 1. **Catalog.** Cinebox calls TMDB with your key: home, sections, discover, search, title pages, seasons, images. Responses and posters go into SQLite so a bad network does not force a full reload.
 2. **Releases.** The Watch button sends the title to Jackett or Prowlarr. Quality, HDR, voice, and episodes are parsed out of release names, then the list is filtered on that. The refresh button next to Filters reloads the list, and it reloads itself after 15 minutes.
 3. **Stream.** The magnet goes to TorrServer. You can wait for preload, then the stream opens in the player. No browser in this path.
@@ -87,18 +108,27 @@ flowchart LR
 6. **Trailers.** TMDB gives a video id. Cinebox asks YouTube InnerTube for the media URLs and feeds them into the same player.
 7. **Network.** TMDB and the parser can use the system proxy. If that path fails and DNS bypass is on, the host is resolved over DoH and the request goes out direct. TorrServer is never proxied.
 
+</details>
+
 ## Install
 
 Get a build from **[GitHub Releases](https://github.com/dexsper/cinebox/releases)**:
 
 - **Windows x64:** unpack the zip and run `cinebox.exe`. Settings and the database stay in that folder.
-- **Linux x86_64**, pick one:
-  - **Flatpak** (any distribution): `flatpak install --user cinebox-*.flatpak`. Shows up in the app menu and in GNOME Software or Discover; the runtime and codecs come from Flathub. To update, install the newer file over it. Settings and the database live in `~/.var/app/io.github.dexsper.cinebox/`.
-  - **.deb** (Debian 12+, Ubuntu 24.04+, Mint 22+): `sudo apt install ./cinebox_*.deb`. Uses the system libmpv.
-  - **AppImage** (Debian 12, Ubuntu 24.04, Fedora 37 or newer): `chmod +x` and run. libmpv is inside. For a menu entry and updates, open it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or AppImageLauncher, like any other AppImage.
+- **Android TV and phones** (Android 8.0+, ARM): install `cinebox-*-android.apk`. One APK for both.
 
-  Outside Flatpak, settings go to `~/.config/cinebox` and the database to `~/.local/share/cinebox`.
-- **Android TV and phones** (Android 8.0+, ARM): install `cinebox-*-android.apk`. One APK for both; the layout follows the device.
+<details>
+<summary><b>Linux x86_64</b></summary>
+
+Pick one:
+
+- **Flatpak** (any distribution): `flatpak install --user cinebox-*.flatpak`. Shows up in the app menu and in GNOME Software or Discover; the runtime and codecs come from Flathub. To update, install the newer file over it. Settings and the database live in `~/.var/app/io.github.dexsper.cinebox/`.
+- **.deb** (Debian 12+, Ubuntu 24.04+, Mint 22+): `sudo apt install ./cinebox_*.deb`. Uses the system libmpv.
+- **AppImage** (Debian 12, Ubuntu 24.04, Fedora 37 or newer): `chmod +x` and run. libmpv is inside. For a menu entry and updates, open it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or AppImageLauncher, like any other AppImage.
+
+Outside Flatpak, settings go to `~/.config/cinebox` and the database to `~/.local/share/cinebox`.
+
+</details>
 
 Cinebox does not ship TMDB, a parser, or TorrServer. You run those yourself:
 
@@ -108,94 +138,41 @@ Cinebox does not ship TMDB, a parser, or TorrServer. You run those yourself:
 | [Jackett](https://github.com/Jackett/Jackett) or [Prowlarr](https://github.com/Prowlarr/Prowlarr) | Parser | `http://127.0.0.1:9117` |
 | [TorrServer](https://github.com/YouROK/TorrServer) | TorrServer | `http://127.0.0.1:8090` |
 
-On Android, `127.0.0.1` works only for what runs on the TV or phone itself; for a server on another machine, use its LAN address.
-
 > [!IMPORTANT]
 > TMDB wants the short API key (32 hex characters). A JWT access token will not work here.
 
-On first launch, open Settings (gear) and fill in the key and URLs. Same screen can check the TMDB key, the parser, and ping TorrServer. If the catalog is empty because TMDB is blocked, leave DNS bypass on: it is on by default.
+<details>
+<summary><b>First launch</b></summary>
+
+On first launch, open Settings (gear) and fill in the key and URLs. Same screen can check the TMDB key, the parser, and ping TorrServer.
+
+On Android, `127.0.0.1` works only for what runs on the TV or phone itself; for a server on another machine, use its LAN address.
+
+</details>
+
+### If TMDB is blocked
+
+In Russia and a few other countries `api.themoviedb.org` is blocked by DNS.\
+Cinebox gets around it on its own with DNS-over-HTTPS, which is on by default.\
+You can set your own server; otherwise it uses Quad9, DNS.SB, and AliDNS.
+
+If TMDB is blocked by IP too, you need a proxy:\
+a public one from the first-run wizard or your own.\
+Enter its address in Settings > TMDB > Proxy address.\
+If the proxy has its own TMDB key, users need none.
+
+The proxy, `cinebox-tmdb-proxy`, comes with every release. **[How to run your own](packaging/tmdb-proxy/README.md)**
 
 ### Build from source
 
-For hacking on the code, or if there is no release yet.
-
-#### 1. Toolchain
-
-[Rust](https://rustup.rs/) **1.95+**, plus for your platform:
-
-**Windows 10/11 x64:** MSVC C++ Build Tools, with `lib.exe` on `PATH`.\
-The first build downloads libmpv (about 30 MB) into `crates/internal/cinebox-player/mpv-src/`.
-
-**Linux:** a C compiler, `pkg-config`, and the system libmpv 0.35+ with headers.
-
-```bash
-# Debian / Ubuntu
-sudo apt install build-essential pkg-config libmpv-dev
-
-# Arch
-sudo pacman -S --needed base-devel mpv
-```
-
-#### 2. Build and run
-
-```bash
-git clone https://github.com/dexsper/cinebox.git
-cd cinebox
-cargo run -p cinebox --release
-```
-
-Tests:
-
-```bash
-cargo test --workspace
-```
-
-#### Linux packages
-
-**.deb:**
-
-```bash
-cargo install cargo-deb
-cargo deb -p cinebox
-```
-
-**Flatpak** builds offline from `packaging/flatpak/` and needs [`org.flatpak.Builder`](https://flathub.org/apps/org.flatpak.Builder):
-
-```bash
-flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean \
-  .flatpak-builder/build-dir packaging/flatpak/io.github.dexsper.cinebox.yml
-```
-
-> [!NOTE]
-> After changing `Cargo.lock`, run `./scripts/flatpak-cargo-sources.sh` and commit the refreshed `cargo-sources.json`.
-
-#### Android APK
-
-You need JDK 17+ and the Android SDK with NDK r28 (`ANDROID_HOME` set). Then add the Rust targets and cargo-ndk:
-
-```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi
-cargo install cargo-ndk --locked
-```
-
-Debug build:
-
-```bash
-./scripts/android-build.sh debug
-```
-
-Without `debug` it builds the release APK. It is signed when all four variables are set:
-
-| Variable | What |
-| --- | --- |
-| `ANDROID_KEYSTORE_PATH` | Path to the keystore |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `ANDROID_KEY_ALIAS` | Key alias |
-| `ANDROID_KEY_PASSWORD` | Key password |
+For hacking on the code, or if there is no release yet. **[How to build for Windows, Linux, and Android](docs/building.md)**
 
 ## Architecture
 
 The repo is split into crates. The window and screens live in `cinebox`, the rest are libraries.
+
+<details>
+<summary><b>All crates</b></summary>
 
 | Crate | What it does |
 | --- | --- |
@@ -208,9 +185,12 @@ The repo is split into crates. The window and screens live in `cinebox`, the res
 | `cinebox-player` | libmpv over OpenGL; ExoPlayer on Android |
 | `cinebox-youtube` | YouTube InnerTube media URLs for the player |
 | `cinebox-skip` | Skip-segment data (TheIntroDB; extensible for other sources) |
+| `cinebox-plugins` | JavaScript plugins: install, run, update |
 | `cinebox-typograf` | Title typography (ru / en-US) |
 | `cinebox-android` | Android entry point; the Java side is in `android/` |
 | `cinebox-tmdb-proxy` | Self-hostable TMDB caching proxy, a separate binary ([setup](packaging/tmdb-proxy/README.md)) |
+
+</details>
 
 ## Contributing
 
