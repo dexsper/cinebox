@@ -1,4 +1,5 @@
-//! The rows of the popup: the torrents first, then every source with the state of its check.
+//! The rows of the popup: the torrents first, where the title may have them, then every source with the state of its
+//! check.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -35,6 +36,9 @@ pub(super) enum Preferred {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PopupView<'a> {
     pub checks: &'a [SourceCheck],
+
+    /// Whether there is a row for them.
+    pub has_torrents: bool,
 
     pub is_parser_ready: bool,
 
@@ -198,19 +202,21 @@ fn torrents_row(ui: &mut Ui, theme: &Theme, is_parser_ready: bool) -> Response {
 
 /// The row picked this frame.
 pub(super) fn rows(ui: &mut Ui, theme: &Theme, view: PopupView<'_>) -> Option<RowPick> {
-    let PopupView { checks, is_parser_ready, preferred } = view;
+    let PopupView { checks, has_torrents, is_parser_ready, preferred } = view;
     let mut pick = None;
 
     scroll::vertical(ui, "source-popup", |ui| {
         ui.spacing_mut().item_spacing.y = GAP;
 
-        let torrents = torrents_row(ui, theme, is_parser_ready);
-        if preferred == Some(Preferred::Torrents) {
-            focus::enter_popup(&torrents);
-        }
+        if has_torrents {
+            let torrents = torrents_row(ui, theme, is_parser_ready);
+            if preferred == Some(Preferred::Torrents) {
+                focus::enter_popup(&torrents);
+            }
 
-        if torrents.clicked() {
-            pick = Some(RowPick::Torrents);
+            if torrents.clicked() {
+                pick = Some(RowPick::Torrents);
+            }
         }
 
         let status_room = widest_status(ui, theme);

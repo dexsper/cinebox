@@ -1,9 +1,14 @@
 //! `examples/plugin`: that it installs and does what authors will copy from it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use cinebox_plugins::{Call, CallError, Language, OldData, PluginId, Registry, SettingValue, Target};
+use cinebox_plugins::{
+    Call, CallError, Card, CardId, CardShape, Language, OldData, Origin, PluginId, Poster, Registry, SectionContent,
+    SectionId, SectionPage, SectionRequest, SettingValue, SourceId, Target, Title, TitleKind,
+};
 use httpmock::MockServer;
 use serde_json::{Value, json};
 
@@ -11,6 +16,7 @@ use crate::support::{DataFolder, archive, serve};
 
 const EXAMPLE_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/plugin");
 const EXAMPLE_ID: &str = "com.example.test-videos";
+const BUNNY_POSTER: &str = "https://video.blender.org/lazy-static/thumbnails/bf1f3fb5-b119-4f9f-9930-8e20e892b898.jpg";
 
 const PLAYLIST: &str = "#EXTM3U\n\
                         #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=848x480,NAME=\"480\"\n\
@@ -48,6 +54,16 @@ impl Example {
 
     async fn set(&self, key: &str, value: impl Into<SettingValue>) {
         self.registry.set_setting(&self.plugin, key, value.into()).await.unwrap();
+    }
+
+    async fn page(&self, section: &str, page: u32) -> Result<SectionPage, CallError> {
+        let section = SectionId { plugin: self.plugin.clone(), section: section.to_owned() };
+
+        self.registry.load_section(&section, &SectionRequest { page, filter: BTreeMap::new() }).await
+    }
+
+    fn source(&self) -> SourceId {
+        SourceId { plugin: self.plugin.clone(), source: "videos".to_owned() }
     }
 
     /// The files of all releases of a title, as the app gets to them one step after another.
@@ -135,6 +151,68 @@ async fn films_are_cards_of_tmdb() {
 
     assert_eq!(films["items"][0], json!({ "title": "Big Buck Bunny", "tmdb": { "kind": "movie", "id": 10378 } }));
     assert_eq!(films["maxAge"], json!(86_400));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_can_show_its_cards() {
+    let example = Example::install("example-cards").await;
+
+    let SectionPage { content, max_age } = example.page("videos", 1).await.unwrap();
+
+    let SectionContent::Grid { cards, has_more } = content else { panic!("the videos are a grid") };
+    let bunny = Card {
+        id: CardId::Tmdb { kind: TitleKind::Movie, id: 10_378 },
+        title: Some("Big Buck Bunny".to_owned()),
+        poster: Poster::parse(BUNNY_POSTER),
+        shape: CardShape::Wide,
+        note: Some("2008".to_owned()),
+        play: None,
+        origin: Origin::default(),
+    };
+    assert_eq!((cards.len(), has_more, max_age), (4, true, None));
+    assert_eq!(cards[0], bunny);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_films_are_shown_for_a_day() {
+    let example = Example::install("example-age").await;
+
+    let films = example.page("films", 1).await.unwrap();
+
+    assert_eq!(films.max_age, Some(Duration::from_hours(24)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_live_channel_is_played_from_its_card() {
+    let example = Example::install("example-play").await;
+    let page = example.page("videos", 2).await.unwrap();
+    let SectionContent::Grid { cards, .. } = page.content else { panic!("the videos are a grid") };
+    let [series, channel] = &cards[..] else { panic!("the second page has two cards") };
+
+    let play = channel.play.as_ref().unwrap();
+    let stream = example.registry.stream(&example.source(), &play.file, None).await.unwrap();
+
+    assert_eq!(series.play, None);
+    assert_eq!((channel.id.clone(), play.source.as_str()), (CardId::Own("unified-streaming".to_owned()), "videos"));
+    assert!(stream.is_live);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_own_card_is_matched_by_the_id() {
+    let example = Example::install("example-own-id").await;
+    let title = Title {
+        id: Some("caminandes".to_owned()),
+        tmdb_id: None,
+        imdb_id: None,
+        title: "Caminandes".to_owned(),
+        original_title: None,
+        year: None,
+        seasons: None,
+    };
+
+    let found = example.registry.find_title(&example.source(), &title).await.unwrap().unwrap();
+
+    assert_eq!(found.data["id"], json!("caminandes"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

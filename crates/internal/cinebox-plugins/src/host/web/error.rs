@@ -3,9 +3,13 @@ use std::iter;
 
 use cinebox_net::GuardedError;
 
-/// Texts are shown to the author of the plugin. None holds a url, which may carry a token.
+use crate::MEBIBYTE;
+
+/// Why a request made for a plugin got no answer. Texts are shown to the author of the plugin. None holds a url, which
+/// may carry a token.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum FetchError {
+#[non_exhaustive]
+pub enum FetchError {
     #[error("{0} is not in the plugin's `hosts`")]
     NotAllowed(String),
 
@@ -27,8 +31,8 @@ pub(crate) enum FetchError {
     #[error("the server is too slow")]
     TimedOut,
 
-    #[error("the response is larger than 16 MB")]
-    TooBig,
+    #[error("the response is larger than {} MB", .0 / MEBIBYTE)]
+    TooBig(usize),
 
     /// Shown with its causes: `the request failed` alone does not help the author.
     #[error("{}", with_causes(.0))]

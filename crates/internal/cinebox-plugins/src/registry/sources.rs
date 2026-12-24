@@ -5,7 +5,6 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::Registry;
-use crate::manifest::PluginId;
 use crate::runtime::{Call, CallError, Target};
 use crate::source::{
     FoundTitle, Progress, Release, SourceFile, Stream, StreamReason, Title, read_files, read_match, read_releases,
@@ -57,10 +56,9 @@ impl Registry {
         }
 
         let answer = self.call(&source.plugin, &call).await?;
-        let record = self.inner.ledger.get(&source.plugin).ok_or(CallError::Unavailable)?;
-        let access = record.current.configuration(self.inner.language()).access;
+        let access = self.inner.access(&source.plugin).ok_or(CallError::Unavailable)?;
 
-        self.noted(&source.plugin, read_stream(&answer, |url| access.can_play(url)))
+        self.noted(&source.plugin, read_stream(answer, |url| access.can_play(url)))
     }
 
     /// Does nothing when the source does not ask for the progress.
@@ -82,11 +80,6 @@ impl Registry {
 
         Ok(())
     }
-
-    fn noted<T>(&self, plugin: &PluginId, answer: Result<T, CallError>) -> Result<T, CallError> {
-        // `Registry::call` remembers only errors of its own.
-        answer.inspect_err(|error| self.inner.remember_error(plugin, error))
-    }
 }
 
 #[cfg(test)]
@@ -94,7 +87,7 @@ mod tests {
     use cinebox_net::NetConfig;
 
     use super::*;
-    use crate::manifest::Language;
+    use crate::manifest::{Language, PluginId};
     use crate::registry::OldData;
     use crate::source::ProgressEvent;
     use crate::test_folder::TestFolder;
@@ -151,7 +144,8 @@ mod tests {
 
     fn title() -> Title {
         Title {
-            tmdb_id: 603,
+            id: None,
+            tmdb_id: Some(603),
             imdb_id: Some("tt0133093".to_owned()),
             title: "The Matrix".to_owned(),
             original_title: None,

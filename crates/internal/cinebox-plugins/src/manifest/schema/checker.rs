@@ -1,5 +1,6 @@
 //! Reads typed values out of a manifest and remembers everything that did not fit.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use semver::Version;
@@ -53,7 +54,7 @@ impl Checker {
             }
         }
 
-        Some(Object { node: node.clone(), fields })
+        Some(Object { node: node.clone() })
     }
 
     /// Values of an object whose keys the author chooses.
@@ -77,7 +78,7 @@ impl Checker {
     pub(super) fn list<'tree, T>(
         &mut self,
         node: &Node<'tree>,
-        read: impl Fn(&mut Self, &Node<'tree>) -> Option<T>,
+        mut read: impl FnMut(&mut Self, &Node<'tree>) -> Option<T>,
     ) -> Vec<T> {
         let Tree::List(items) = node.value else {
             self.report(node, ProblemKind::wrong("an array"));
@@ -87,6 +88,26 @@ impl Checker {
         let nodes = items.iter().enumerate().map(|(index, item)| node.child(&index.to_string(), item));
 
         nodes.filter_map(|item| read(self, &item)).collect()
+    }
+
+    /// As [`Self::list`], for items that the `id` tells apart.
+    pub(super) fn list_by_id<'tree, T>(
+        &mut self,
+        node: &Node<'tree>,
+        read: impl Fn(&mut Self, &Node<'tree>) -> Option<T>,
+    ) -> Vec<T> {
+        let mut known = HashSet::new();
+
+        self.list(node, |checker, item| {
+            let repeated = item.field("id").filter(|id| id.text().is_some_and(|text| !known.insert(text)));
+
+            if let Some(id) = repeated {
+                let reason = "another entry has the same `id`".to_owned();
+                checker.report(&id, ProblemKind::Invalid { reason });
+            }
+
+            read(checker, item)
+        })
     }
 
     pub(super) fn required<'tree>(&mut self, object: &Object<'tree>, name: &str) -> Option<Node<'tree>> {

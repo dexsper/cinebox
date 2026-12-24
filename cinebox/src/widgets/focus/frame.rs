@@ -28,6 +28,7 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
         vanished: vanished_stop(ctx, &last),
         screen: Some(screen),
         shelf_stops: last.shelf_stops.clone(),
+        page_stop: last.page_stop,
         parked: last.parked,
         pointer: last.pointer,
         is_placing,
@@ -84,6 +85,11 @@ pub(crate) fn end_frame(ctx: &Context, theme: &Theme) {
     let state = with_state(ctx, |state| state.clone());
     if let Some((shelf, stop)) = navigate::focused_shelf_stop(ctx, &state) {
         with_state(ctx, |live| live.remember_shelf_stop(shelf, stop));
+    }
+
+    let page_stop = navigate::focused_page_stop(ctx, &state);
+    if page_stop.is_some_and(|stop| state.page_stop != Some(stop)) {
+        with_state(ctx, |live| live.page_stop = page_stop);
     }
 
     ring::paint(ctx, theme, &state);

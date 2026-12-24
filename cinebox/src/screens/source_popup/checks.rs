@@ -8,7 +8,7 @@ use tracing::warn;
 
 use crate::i18n::errors::UserError;
 use crate::services::jobs::{self, JobError};
-use crate::services::plugins::SourceEntry;
+use crate::services::plugins::{Basis, Plugins, SourceEntry};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum CheckStatus {
@@ -32,19 +32,39 @@ impl CheckStatus {
 pub(super) struct SourceCheck {
     pub entry: SourceEntry,
     pub status: CheckStatus,
+    /// What `status` was made with.
+    pub basis: Basis,
     search: Bind<Option<FoundTitle>, JobError>,
 }
 
 impl SourceCheck {
-    /// Asks the source at once.
+    /// The source is asked with the first [`Self::follow`].
     #[must_use]
-    pub(super) fn new(registry: Arc<Registry>, entry: SourceEntry, title: Title) -> Self {
+    pub(super) fn new(entry: SourceEntry) -> Self {
         let mut search = Bind::new(true);
         search.set_abort(true);
-        let mut check = Self { entry, status: CheckStatus::Checking, search };
-        check.ask(registry, title);
 
-        check
+        Self { entry, status: CheckStatus::Checking, basis: Basis::default(), search }
+    }
+
+    /// Asks the source if it would say something else now. `false` when the user does not have it any more.
+    #[must_use]
+    pub(super) fn follow(&mut self, plugins: &Plugins, title: &Title) -> bool {
+        let found = plugins.registry().zip(plugins.source(&self.entry.id));
+
+        let Some((registry, entry)) = found else {
+            self.abort();
+            return false;
+        };
+
+        // Its texts may be those of other code or in another language.
+        self.entry = entry;
+
+        if self.basis.has_changed(plugins, &self.entry.id.plugin) {
+            self.ask(Arc::clone(registry), title.clone());
+        }
+
+        true
     }
 
     pub(super) fn ask(&mut self, registry: Arc<Registry>, title: Title) {
@@ -80,7 +100,8 @@ impl SourceCheck {
 #[cfg(test)]
 pub(super) fn test_found() -> FoundTitle {
     let title = Title {
-        tmdb_id: 603,
+        id: None,
+        tmdb_id: Some(603),
         imdb_id: None,
         title: String::from("The Matrix"),
         original_title: None,
@@ -98,7 +119,7 @@ pub(super) fn test_check(source: &str, status: CheckStatus) -> SourceCheck {
     let id = SourceId { plugin, source: source.to_owned() };
     let entry = SourceEntry { id, title: source.to_owned(), plugin_name: String::from("Films") };
 
-    SourceCheck { entry, status, search: Bind::new(true) }
+    SourceCheck { entry, status, basis: Basis::default(), search: Bind::new(true) }
 }
 
 #[cfg(test)]

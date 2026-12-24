@@ -1,14 +1,21 @@
-//! `plugins.sqlite`: what plugins keep for themselves, and what was watched from them.
+//! `plugins.sqlite`: what plugins keep for themselves, and what the user keeps of them: cards, their pictures and what
+//! was watched.
+
+mod cards;
+mod pictures;
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous};
 
 use crate::MEBIBYTE;
 use crate::manifest::PluginId;
 use crate::registry::{FileKey, Position, ReleaseKey};
+use cards::strip_cards;
+
+pub(crate) use pictures::{CachedPicture, PictureKey};
 
 const QUOTA_BYTES: usize = 5 * MEBIBYTE;
 const ENTRY_OVERHEAD_BYTES: usize = 64;
@@ -26,6 +33,10 @@ pub enum StoreError {
 
     #[error("the plugin has used its {} MB of storage", QUOTA_BYTES / MEBIBYTE)]
     Full,
+
+    /// It has a place in the lists and the history of the app itself.
+    #[error("the card is a title of TMDB and not of the plugin")]
+    TmdbCard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -39,6 +50,14 @@ pub struct SourceId {
 #[derive(Debug, Clone)]
 pub(crate) struct Store {
     pool: SqlitePool,
+
+    /// One connection for the pictures alone. A screen full of them takes its time, and nothing else has to stand in
+    /// that line.
+    pictures: SqlitePool,
+
+    /// One connection to read the history with, because the first page of the app shows it. The others may all be taken
+    /// by writes that wait for the disk.
+    history: SqlitePool,
 }
 
 impl Store {
@@ -52,21 +71,30 @@ impl Store {
             // Otherwise deleted text stays readable in the free space of the file.
             .pragma("secure_delete", "ON");
 
-        Self::connect(SqlitePoolOptions::new().max_connections(MAX_CONNECTIONS), options).await
+        // Whoever waits for a picture need not wait until it is safe from a power cut: it can be downloaded again.
+        let options_of_pictures = options.clone().synchronous(SqliteSynchronous::Normal);
+
+        let pool = SqlitePoolOptions::new().max_connections(MAX_CONNECTIONS).connect_with(options.clone()).await?;
+        let pictures = SqlitePoolOptions::new().max_connections(1).connect_lazy_with(options_of_pictures);
+        let history = SqlitePoolOptions::new().max_connections(1).connect_lazy_with(options);
+
+        Self { pool, pictures, history }.migrated().await
     }
 
     #[cfg(test)]
     pub(crate) async fn memory() -> Self {
         let options = SqliteConnectOptions::new().in_memory(true);
 
-        Self::connect(SqlitePoolOptions::new().max_connections(1), options).await.unwrap()
+        // Every connection has a memory of its own.
+        let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+
+        Self { pictures: pool.clone(), history: pool.clone(), pool }.migrated().await.unwrap()
     }
 
-    async fn connect(pool: SqlitePoolOptions, options: SqliteConnectOptions) -> Result<Self, StoreError> {
-        let pool = pool.connect_with(options).await?;
-        sqlx::migrate!("./migrations").run(&pool).await?;
+    async fn migrated(self) -> Result<Self, StoreError> {
+        sqlx::migrate!("./migrations").run(&self.pool).await?;
 
-        Ok(Self { pool })
+        Ok(self)
     }
 
     /// The JSON stored under `key`.
@@ -110,7 +138,8 @@ impl Store {
         Ok(query.bind(plugin.as_str()).fetch_all(&self.pool).await?)
     }
 
-    /// Erase everything about `plugin` but positions and playback prefs, from the files too.
+    /// Erase everything about `plugin` but what the user keeps, from the files too. The cards lose their `play` and the
+    /// links of their posters.
     pub(crate) async fn forget(&self, plugin: &PluginId) -> Result<(), StoreError> {
         let mut transaction = self.pool.begin().await?;
 
@@ -118,6 +147,7 @@ impl Store {
             sqlx::query(statement).bind(plugin.as_str()).execute(&mut *transaction).await?;
         }
 
+        strip_cards(&mut transaction, plugin).await?;
         transaction.commit().await?;
 
         // The log still holds the pages from before.
@@ -228,6 +258,8 @@ fn to_duration(seconds: f64) -> Duration {
 mod tests {
     use std::fs;
 
+    use sqlx::migrate::Migrator;
+
     use super::*;
     use crate::test_folder::TestFolder;
 
@@ -286,6 +318,32 @@ mod tests {
         pool.close().await;
 
         assert_eq!(value, "1");
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_the_cards_keeps_its_rows() {
+        let folder = TestFolder::new("older-database");
+        let path = folder.path().join("plugins.sqlite");
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        let older_migrations = sqlx::migrate!("./migrations").iter().take(2).cloned().collect();
+        Migrator::with_migrations(older_migrations).run(&pool).await.unwrap();
+        let older = Store { pictures: pool.clone(), history: pool.clone(), pool };
+        older.set(&id("a.a"), "key", "1").await.unwrap();
+        older.set_last_source("movie:1", &source("a.a", "web")).await.unwrap();
+        older.set_position(&file_key("s1e1"), POSITION).await.unwrap();
+        older.set_playback_prefs(&release_key("hd"), "{}").await.unwrap();
+        older.pool.close().await;
+
+        let store = Store::open(&path).await.unwrap();
+
+        assert_eq!(store.get(&id("a.a"), "key").await.unwrap().as_deref(), Some("1"));
+        assert_eq!(store.last_source("movie:1").await.unwrap(), Some(source("a.a", "web")));
+        assert_eq!(store.positions(&source("a.a", "web"), CARD).await.unwrap()["s1e1"], POSITION);
+        assert_eq!(store.playback_prefs(&release_key("hd")).await.unwrap().as_deref(), Some("{}"));
+        assert_eq!(store.listed_cards().await.unwrap(), []);
+        assert_eq!(store.watched_cards(1).await.unwrap(), []);
+        store.pool.close().await;
     }
 
     #[tokio::test]

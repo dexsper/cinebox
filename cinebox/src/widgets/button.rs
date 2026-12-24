@@ -3,8 +3,8 @@
 //! Never call [`egui::Button::fill`]: it freezes the background and kills hover.
 
 use egui::{
-    Atom, Color32, CursorIcon, FontId, Id, IntoAtoms, Response, RichText, Sense, Stroke, Ui, Vec2, WidgetInfo,
-    WidgetType, vec2,
+    Atom, AtomExt as _, Color32, CursorIcon, FontId, Id, IntoAtoms, Response, RichText, Sense, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType, vec2,
 };
 use egui_material_icons::MaterialIcon;
 
@@ -36,6 +36,8 @@ pub(crate) struct Opts {
     pub selected: bool,
     pub gap: f32,
     pub pad_y: f32,
+    /// [`glyph_label`] and what is made of it cut a longer label. For one that the app does not choose.
+    pub max_label_w: f32,
 }
 
 /// Fills of a button in each interaction state, and its outline.
@@ -50,12 +52,12 @@ struct Palette {
 impl Opts {
     #[must_use]
     pub(crate) fn primary(min_size: Vec2) -> Self {
-        Self { tone: Tone::Primary, min_size, selected: false, gap: 8.0, pad_y: PAD_Y }
+        Self { tone: Tone::Primary, min_size, selected: false, gap: 8.0, pad_y: PAD_Y, max_label_w: f32::INFINITY }
     }
 
     #[must_use]
     pub(crate) fn secondary(min_size: Vec2) -> Self {
-        Self { tone: Tone::Secondary, min_size, selected: false, gap: 6.0, pad_y: PAD_Y }
+        Self { tone: Tone::Secondary, gap: 6.0, ..Self::primary(min_size) }
     }
 
     #[must_use]
@@ -210,7 +212,8 @@ pub(crate) fn icon_label_response(ui: &mut Ui, theme: &Theme, icon: MaterialIcon
 /// [`icon_label_response`] with an icon styled by the caller, like a larger or tinted one.
 pub(crate) fn glyph_label(ui: &mut Ui, theme: &Theme, glyph: RichText, label: &str, opts: Opts) -> Response {
     let fg = foreground(theme, opts.tone);
-    let atoms = (Atom::grow(), glyph, text::plain(label, theme.text_body, fg), Atom::grow());
+    let shown = text::plain(label, theme.text_body, fg).atom_max_width(opts.max_label_w);
+    let atoms = (Atom::grow(), glyph, shown, Atom::grow());
 
     add_named(ui, theme, atoms, opts, Some(label))
 }

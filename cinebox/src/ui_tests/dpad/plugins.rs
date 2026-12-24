@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cinebox_core::Store;
-use egui::{Id, Key, Pos2};
+use egui::{Event, Id, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, vec2};
 use egui_kittest::kittest::Queryable;
 use rust_i18n::t;
 
@@ -92,8 +92,13 @@ pub(crate) fn place_of(tv: &Tv, label: &str) -> Option<Pos2> {
     tv.harness.query_all_by_label(label).last().map(|node| node.rect().center())
 }
 
-/// The stop with `label` in it: a row has no name of its own.
+/// The stop called `label`, or else the one with the label in it: a row has no name of its own.
 pub(crate) fn stop_at(tv: &Tv, label: &str) -> Option<Id> {
+    // The labels of the open side menu lie over the tiles of the page.
+    if let Some(called) = tv.stops().into_iter().rfind(|stop| stop.name == label) {
+        return Some(called.id);
+    }
+
     let place = place_of(tv, label)?;
     let stops = focus::placed(&tv.harness.ctx);
 
@@ -118,6 +123,40 @@ pub(crate) fn choose(tv: &mut Tv, label: &str) {
 
     tv.focus_on(stop);
     tv.press(Key::Enter);
+}
+
+/// Brings it into view.
+pub(crate) fn scroll_to(tv: &mut Tv, label: &str) {
+    wait_for(tv, label);
+    tv.harness.query_all_by_label(label).last().unwrap().scroll_to_me();
+    tv.settle();
+    tv.settle_fully();
+
+    // A shelf on a phone has only scrolled along itself.
+    let screen = tv.harness.ctx.content_rect();
+    let hidden = tv.harness.query_all_by_label(label).last().unwrap().rect().bottom() - screen.bottom();
+    if hidden <= 0.0 {
+        return;
+    }
+
+    tv.point_at(screen.center());
+    tv.harness.input_mut().events.push(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, -hidden),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    tv.settle();
+    tv.settle_fully();
+}
+
+/// A click or a touch. Scrolls to it first.
+pub(crate) fn tap(tv: &mut Tv, label: &str) {
+    scroll_to(tv, label);
+    // The side menu lies over the page for as long as a mouse is on it.
+    tv.point_at(tv.harness.ctx.content_rect().center());
+    tv.harness.query_all_by_label(label).last().unwrap().click();
+    tv.settle();
 }
 
 /// Presses the arrow until the D-pad is on `label`.

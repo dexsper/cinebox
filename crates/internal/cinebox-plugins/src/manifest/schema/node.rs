@@ -14,7 +14,6 @@ pub(super) struct Node<'tree> {
 #[derive(Debug)]
 pub(super) struct Object<'tree> {
     pub(super) node: Node<'tree>,
-    pub(super) fields: &'tree [(String, Tree)],
 }
 
 impl<'tree> Node<'tree> {
@@ -31,13 +30,19 @@ impl<'tree> Node<'tree> {
     pub(super) fn text(&self) -> Option<&'tree str> {
         if let Tree::Text(text) = self.value { Some(text) } else { None }
     }
+
+    /// `None` also when the value is no object.
+    pub(super) fn field(&self, name: &str) -> Option<Self> {
+        let Tree::Object(fields) = self.value else { return None };
+        let (_, value) = fields.iter().find(|(key, _)| key == name)?;
+
+        Some(self.child(name, value))
+    }
 }
 
 impl<'tree> Object<'tree> {
     pub(super) fn get(&self, name: &str) -> Option<Node<'tree>> {
-        let (_, value) = self.fields.iter().find(|(key, _)| key == name)?;
-
-        Some(self.node.child(name, value))
+        self.node.field(name)
     }
 
     /// The key this object is stored under.

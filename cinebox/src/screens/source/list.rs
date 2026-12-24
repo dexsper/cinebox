@@ -21,6 +21,10 @@ const CAPTION_SIZE: f32 = 14.0;
 pub(super) enum Releases {
     Loading,
     Ready(Vec<Release>),
+
+    /// The source does not have the title.
+    Missing,
+
     Failed(UserError),
 }
 
@@ -134,6 +138,7 @@ pub(super) fn release_list(ui: &mut Ui, theme: &Theme, view: ReleaseView<'_>) ->
     match releases {
         Releases::Loading => widgets::page_spinner(ui, theme),
         Releases::Failed(error) => outcome.error_choice = error_page(ui, theme, error),
+        Releases::Missing => widgets::empty_page(ui, theme, t!("sources.no_title").as_ref(), None),
         Releases::Ready(releases) if releases.is_empty() => {
             widgets::empty_page(ui, theme, t!("sources.no_releases").as_ref(), None);
         }

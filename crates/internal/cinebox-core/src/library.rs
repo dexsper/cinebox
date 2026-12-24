@@ -78,8 +78,13 @@ impl LibraryList {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryEntry {
     pub item: CatalogItem,
+
     pub section: Section,
+
     pub mark: LibraryMark,
+
+    /// When the mark last changed, in unix seconds.
+    pub updated_at: i64,
 }
 
 #[cfg(test)]

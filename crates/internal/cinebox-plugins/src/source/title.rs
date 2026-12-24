@@ -5,15 +5,21 @@ use std::fmt;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::Mistake;
+use crate::answer::Mistake;
 use crate::runtime::CallError;
 
-/// What the app knows about a film or a series.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What the app knows about a film, a series or a card of a plugin.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[expect(clippy::struct_field_names, reason = "the names a plugin gets")]
 pub struct Title {
-    pub tmdb_id: u32,
+    /// The one in [`crate::CardId::Own`]. Only for the plugin the card is from: to others it says nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+
+    /// `None` for a card TMDB does not know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<u32>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imdb_id: Option<String>,
@@ -44,10 +50,17 @@ pub struct FoundTitle {
     pub data: Value,
 }
 
+impl fmt::Debug for Title {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // What the user looks for is nobody's business, and the id may be an address with a token.
+        formatter.debug_struct("Title").finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for FoundTitle {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The data of a plugin may hold a token.
-        formatter.debug_struct("FoundTitle").field("title", &self.title).finish_non_exhaustive()
+        // As in `Title`, and the data of a plugin may hold a token too.
+        formatter.debug_struct("FoundTitle").finish_non_exhaustive()
     }
 }
 
@@ -71,7 +84,8 @@ mod tests {
 
     fn film() -> Title {
         Title {
-            tmdb_id: 603,
+            id: None,
+            tmdb_id: Some(603),
             imdb_id: None,
             title: "The Matrix".to_owned(),
             original_title: None,
@@ -88,9 +102,19 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_gets_its_own_card_with_the_id_it_gave() {
+        let card = Title { id: Some("news-24".to_owned()), tmdb_id: None, title: "News 24".to_owned(), ..film() };
+
+        let sent = serde_json::to_value(card).unwrap();
+
+        assert_eq!(sent, json!({ "id": "news-24", "title": "News 24" }));
+    }
+
+    #[test]
     fn a_plugin_gets_a_series_with_its_seasons() {
         let series = Title {
-            tmdb_id: 1_399,
+            id: None,
+            tmdb_id: Some(1_399),
             imdb_id: Some("tt0944947".to_owned()),
             title: "Игра престолов".to_owned(),
             original_title: Some("Game of Thrones".to_owned()),

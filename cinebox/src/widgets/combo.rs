@@ -1,7 +1,7 @@
 //! `ComboBox` chrome shared by settings and torrent filters.
 
 use egui::style::StyleModifier;
-use egui::{Color32, ComboBox, CursorIcon, Margin, RichText, TextStyle, Ui, vec2};
+use egui::{Color32, ComboBox, CursorIcon, Margin, Popup, Response, RichText, TextStyle, Ui, vec2};
 
 use super::button::{self, PAD_X, PAD_Y};
 
@@ -9,6 +9,7 @@ use crate::platform;
 use crate::theme::Theme;
 use crate::widgets::flyout;
 use crate::widgets::focus;
+use crate::widgets::scroll;
 
 pub(crate) const HEIGHT: f32 = button::CONTROL_H;
 /// The open list keeps this far from the screen's edges.
@@ -151,41 +152,73 @@ pub(crate) fn show_with<T: Copy + PartialEq>(
     value: &mut T,
     choices: Choices<'_, T, impl Fn(T) -> String>,
 ) -> bool {
-    show_sized(ui, theme, Closed { id, height: HEIGHT }, value, choices)
+    show_sized(ui, theme, Closed { id, height: HEIGHT }, value, choices).changed()
 }
 
-/// [`show_with`] for a closed box of another height, as beside tap-sized buttons.
+/// [`show_with`] for a closed box of another height, as beside tap-sized buttons. Returns the box, which has
+/// `changed` when another option was chosen.
 pub(crate) fn show_sized<T: Copy + PartialEq>(
     ui: &mut Ui,
     theme: &Theme,
     closed: Closed<'_>,
     value: &mut T,
     choices: Choices<'_, T, impl Fn(T) -> String>,
-) -> bool {
+) -> Response {
     let Closed { id, height } = closed;
     let Choices { options, label } = choices;
-    let mut changed = false;
     let width = ui.available_width();
     let selected = RichText::new(label(*value)).color(theme.label);
 
-    ui.scope(|ui| {
+    let shown = ui.scope(|ui| {
         apply_sized_visuals(ui, theme, height);
         let unstyled = ComboBox::from_id_salt(id).width(width).selected_text(selected);
         let combo = fit_popup(ui, theme, unstyled).show_ui(ui, |ui| {
-            focus::trap(ui);
-            let opening = focus::focused_layer(ui.ctx()) != Some(ui.layer_id());
-            for opt in options {
-                let current = *value == *opt;
-                let clicked = ui.selectable_value(value, *opt, label(*opt));
-                focus::track(&clicked);
-                if opening && current {
-                    focus::enter_popup(&clicked);
-                }
-                changed |= clicked.changed();
-            }
+            let ctx = ui.ctx().clone();
+
+            scroll::afloat(&ctx, || open_list(ui, value, options, &label))
         });
-        button::pointing(combo.response);
+        let mut response = button::pointing(combo.response);
+
+        if combo.inner == Some(true) {
+            response.mark_changed();
+        }
+
+        response
     });
+
+    shown.inner
+}
+
+/// For a box that scrolls with its page: once it is out of view, its open list closes instead of hanging over what has
+/// come into its place.
+pub(crate) fn close_out_of_view(ui: &Ui, closed: &Response) {
+    let popup = Popup::default_response_id(closed);
+    let ctx = ui.ctx();
+
+    if ui.is_rect_visible(closed.rect) || !Popup::is_id_open(ctx, popup) {
+        return;
+    }
+
+    Popup::close_id(ctx, popup);
+    ctx.request_repaint();
+}
+
+fn open_list<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[T], label: &impl Fn(T) -> String) -> bool {
+    let mut changed = false;
+    focus::trap(ui);
+    let opening = focus::focused_layer(ui.ctx()) != Some(ui.layer_id());
+
+    for opt in options {
+        let current = *value == *opt;
+        let clicked = ui.selectable_value(value, *opt, label(*opt));
+        focus::track(&clicked);
+
+        if opening && current {
+            focus::enter_popup(&clicked);
+        }
+
+        changed |= clicked.changed();
+    }
 
     changed
 }

@@ -3,6 +3,7 @@
 mod boot;
 mod device;
 pub(crate) mod nav;
+pub(crate) mod pages;
 pub(crate) mod routing;
 mod shell;
 mod tmdb;
@@ -12,24 +13,29 @@ use std::time::Duration;
 use crate::platform::{self, DeviceEvent, Host};
 use crate::screens::{
     CategoryScreen, DiscoverScreen, HomeScreen, LibraryScreen, MediaScreen, OnboardingScreen, PersonScreen,
-    PlayerScreen, SearchScreen, SectionScreen, SettingsScreen, SourceScreen, TorrentsScreen,
+    PlayerScreen, PluginPageScreen, PluginSectionScreen, SearchScreen, SectionScreen, SettingsScreen, SourceScreen,
+    TorrentsScreen,
 };
 use crate::services::Services;
 use crate::services::jobs;
+use crate::services::plugins::Watch;
 use crate::theme::Theme;
 use crate::widgets::search::SearchBar;
-use crate::widgets::{chrome, focus};
+use crate::widgets::{chrome, focus, menu};
 
 use nav::{Nav, Screen};
+use pages::Pages;
 use tmdb::TmdbView;
 
 pub(crate) struct App {
     nav: Nav,
+    pages: Pages,
     theme: Theme,
     services: Services,
     last_tmdb: TmdbView,
     home: HomeScreen,
     section: SectionScreen,
+    plugin_section: PluginSectionScreen,
     category: CategoryScreen,
     discover: DiscoverScreen,
     library: LibraryScreen,
@@ -40,8 +46,11 @@ pub(crate) struct App {
     media: MediaScreen,
     person: PersonScreen,
     torrents: TorrentsScreen,
+    plugin_page: PluginPageScreen,
     source: SourceScreen,
     player: PlayerScreen,
+    /// For the screens in `nav`.
+    plugin_watch: Watch,
     /// The window had focus last frame (see `pause_in_background`).
     foreground: bool,
     /// Taken from the device before the frame, acted on in `logic`.
@@ -82,6 +91,12 @@ impl App {
         self.nav.current()
     }
 
+    /// Does what a screen asks for, as at the end of a frame.
+    #[cfg(test)]
+    pub(crate) fn act(&mut self, action: nav::NavAction, ctx: &egui::Context) {
+        self.apply_nav(action, ctx.input(|input| input.time), ctx);
+    }
+
     /// Home reads its shelves again, as after a change of TMDB settings.
     #[cfg(test)]
     pub(crate) fn reload_home(&mut self) {
@@ -108,11 +123,13 @@ impl App {
 
         Self {
             nav: Nav::new(),
+            pages: Pages::default(),
             theme,
             services,
             last_tmdb,
             home: HomeScreen::default(),
             section: SectionScreen::default(),
+            plugin_section: PluginSectionScreen::default(),
             category: CategoryScreen::default(),
             discover: DiscoverScreen::default(),
             library: LibraryScreen::default(),
@@ -123,8 +140,10 @@ impl App {
             media: MediaScreen::default(),
             person: PersonScreen::default(),
             torrents: TorrentsScreen::default(),
+            plugin_page: PluginPageScreen::default(),
             source: SourceScreen::default(),
             player: PlayerScreen::default(),
+            plugin_watch: Watch::default(),
             foreground: true,
             device_events: Vec::new(),
             was_home: false,
@@ -149,12 +168,18 @@ impl App {
         let now = ctx.input(|input| input.time);
 
         self.services.plugins.poll(&self.services.settings);
-        self.leave_lost_source(now, ctx);
+        self.services.poll_kept_cards();
+
+        if self.services.plugins.refresh_sections() {
+            menu::list_plugins(ctx, self.services.plugins.sections(), &mut self.pages);
+        }
+
+        self.services.images.follow_plugins(&self.services.plugins);
+        self.leave_lost_screens(ctx);
 
         // An update stops the plugin, and on these pages the user may be waiting for one. A film needs the device.
         let screen = self.nav.current();
-        let is_plugin_used = matches!(screen, Screen::Media { .. } | Screen::Source { .. });
-        if self.settings_screen.is_open() || is_plugin_used || screen.is_player() {
+        if self.settings_screen.is_open() || screen.asks_plugins() || screen.is_player() {
             return;
         }
 
@@ -199,6 +224,7 @@ impl eframe::App for App {
         self.handle_device_events(ctx);
         let net = jobs::net_config(&self.services.settings);
         self.services.images.poll(ctx, &net, &self.services.settings.tmdb.proxy_url);
+        self.services.tmdb_cards.poll(ctx);
 
         // The answer comes second, because the refusal may be from the proxy used before.
         self.services.drop_refused_keyless();
@@ -238,9 +264,10 @@ impl eframe::App for App {
         }
 
         self.services.images.end_frame();
+        self.services.load_tmdb_cards(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.services.plugins.close();
+        self.services.close();
     }
 }

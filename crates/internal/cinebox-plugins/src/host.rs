@@ -23,6 +23,7 @@ use crate::manifest::PluginId;
 use crate::store::Store;
 use web::Web;
 
+pub(crate) use binary::to_hex;
 pub(crate) use bindings::{NativeModule, install};
 
 const MAX_LOG_BYTES: usize = 4 * 1_024;

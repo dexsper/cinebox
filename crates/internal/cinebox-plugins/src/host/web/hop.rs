@@ -1,7 +1,7 @@
 //! A request of a plugin, and what is left of it after each redirect.
 
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION};
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Method, Request, Response, StatusCode};
 use url::{Origin, Url};
 
 use super::FetchError;
@@ -59,6 +59,27 @@ impl Hop {
 
         let headers = parse_headers(headers)?;
         Ok(Self { url, method, headers, body, redirect, has_cookies, is_redirected: false })
+    }
+
+    /// A plain request of the app itself: nothing of a plugin goes with it.
+    pub(super) fn for_picture(url: Url) -> Self {
+        Self {
+            url,
+            method: Method::GET,
+            headers: HeaderMap::new(),
+            body: None,
+            redirect: RedirectMode::Follow,
+            has_cookies: false,
+            is_redirected: false,
+        }
+    }
+
+    pub(super) fn request(&self) -> Request {
+        let mut request = Request::new(self.method.clone(), self.url.clone());
+        *request.headers_mut() = self.headers.clone();
+        *request.body_mut() = self.body.clone().map(Into::into);
+
+        request
     }
 
     /// The request browsers send to `next`: without its body where they drop it, without secrets on another server.

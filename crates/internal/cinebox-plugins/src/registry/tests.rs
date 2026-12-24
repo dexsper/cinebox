@@ -247,6 +247,26 @@ async fn updates_without_new_hosts_need_nobody_and_keep_the_data() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_call_right_after_an_update_is_answered_by_the_new_version() {
+    let setup = Setup::with_plugin("right-after").await;
+    setup.run("return 1").await.unwrap();
+    setup.publish(Script { version: "1.1.0", head: "const build = 2;", ..Script::default() }).await;
+    setup.check().await.unwrap();
+
+    // The first step of an update. The old version is told to stop only with the next one.
+    let plugin = plugin();
+    let first_step = setup.registry.inner.ledger.change_record(&plugin, |record| {
+        let update = record.update.take().unwrap();
+        record.replace(update.hash, update.manifest);
+
+        Ok(())
+    });
+    first_step.await.unwrap();
+
+    assert_eq!(setup.run("return build").await, Ok(json!(2)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lower_version_is_not_installed_by_itself() {
     let setup = Setup::with_plugin("lower").await;
     setup.publish(Script { version: "0.9.0", ..Script::default() }).await;

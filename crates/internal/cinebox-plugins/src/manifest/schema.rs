@@ -19,6 +19,8 @@ use field::Field;
 use node::{Node, Object};
 use settings::read_setting;
 
+pub(crate) use sections::read_computed_filters;
+
 const ROOT_FIELDS: [Field; 7] = [
     Field::new("id"),
     Field::new("name"),
@@ -205,6 +207,26 @@ mod tests {
                 "`hosts.1` must be a host name",
                 "`settings.a.type` must be \"text\", \"secret\", \"url\", \"toggle\", \"select\" or \"action\"",
                 "`settings.c.type` is missing",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_the_id_tells_apart_must_have_different_ones() {
+        let fields = r#""settings":{"quality":{"type":"select","title":"Quality","options":OPTIONS}},
+            "extensions":{"sections":{"a":{"title":"A","load":FN,"filters":[
+                {"id":"g","title":"Genre","options":OPTIONS},{"id":"g","title":"Country","options":[]}
+            ]}}}"#;
+        let options = r#"[{"id":"1","title":"A"},{"id":"1","title":"B"}]"#;
+
+        let problems = with_fields(&fields.replace("OPTIONS", options)).unwrap_err();
+
+        assert_eq!(
+            messages(&problems),
+            [
+                "`settings.quality.options.1.id`: another entry has the same `id`",
+                "`extensions.sections.a.filters.0.options.1.id`: another entry has the same `id`",
+                "`extensions.sections.a.filters.1.id`: another entry has the same `id`",
             ]
         );
     }

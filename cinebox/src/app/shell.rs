@@ -126,12 +126,16 @@ impl App {
             }
             Screen::Home
             | Screen::Section { .. }
+            | Screen::PluginSection { .. }
             | Screen::Category { .. }
             | Screen::Discover { .. }
             | Screen::Library
             | Screen::Search
             | Screen::Person { .. }
-            | Screen::Player { .. } => None,
+            | Screen::Player { .. }
+            | Screen::PluginPage { .. }
+            | Screen::PluginSource { .. }
+            | Screen::PluginPlayer { .. } => None,
         };
 
         let Some(url) = url else {
@@ -151,9 +155,10 @@ fn content_margin(ctx: &Context, screen: Screen, theme: &Theme, with_rail: bool)
     let right = pad + edge.right;
 
     match screen {
-        Screen::Player { .. } => Margin::ZERO,
+        Screen::Player { .. } | Screen::PluginPlayer { .. } => Margin::ZERO,
         Screen::Home => Margin { left, right, top: 0, bottom: pad + edge.bottom },
         Screen::Section { .. }
+        | Screen::PluginSection { .. }
         | Screen::Category { .. }
         | Screen::Discover { .. }
         | Screen::Library
@@ -161,7 +166,9 @@ fn content_margin(ctx: &Context, screen: Screen, theme: &Theme, with_rail: bool)
         | Screen::Media { .. }
         | Screen::Person { .. }
         | Screen::Torrents { .. }
-        | Screen::Source { .. } => Margin { left, right, top: 0, bottom: edge.bottom },
+        | Screen::Source { .. }
+        | Screen::PluginPage { .. }
+        | Screen::PluginSource { .. } => Margin { left, right, top: 0, bottom: edge.bottom },
     }
 }
 
@@ -193,19 +200,28 @@ fn compact_inset(ctx: &Context, screen: Screen, compact: Compact, with_rail: boo
 
 fn screen_ui(app: &mut App, ui: &mut Ui, screen: Screen, theme: &Theme) -> Option<NavAction> {
     // Under the player the page stays as it was, open file list included.
-    let keeps_torrents = matches!(screen, Screen::Torrents { .. } | Screen::Player { .. });
+    let on_player = screen.is_player();
+    let keeps_torrents = on_player || matches!(screen, Screen::Torrents { .. });
     if !keeps_torrents {
         app.torrents.hide();
     }
 
-    let is_source_kept = matches!(screen, Screen::Source { .. } | Screen::Player { .. });
+    let is_source_kept = on_player || matches!(screen, Screen::Source { .. } | Screen::PluginSource { .. });
     if !is_source_kept {
         app.source.hide();
+    }
+
+    if !matches!(screen, Screen::PluginSection { .. }) {
+        app.plugin_section.hide();
     }
 
     match screen {
         Screen::Home => app.home.ui(ui, &mut app.services, theme),
         Screen::Section { section } => app.section.ui(ui, &mut app.services, theme, section),
+        Screen::PluginSection { page } => {
+            let section = app.pages.section(page)?;
+            app.plugin_section.ui(ui, &app.services, theme, section)
+        }
         Screen::Category { id } => app.category.ui(ui, &mut app.services, theme, id),
         Screen::Discover { section } => app.discover.ui(ui, &mut app.services, theme, section),
         Screen::Library => app.library.ui(ui, &app.services, theme),
@@ -219,7 +235,11 @@ fn screen_ui(app: &mut App, ui: &mut Ui, screen: Screen, theme: &Theme) -> Optio
             }
             nav
         }
-        Screen::Source { .. } => {
+        Screen::PluginPage { page } => {
+            let card = app.pages.card(page)?;
+            app.plugin_page.ui(ui, &mut app.services, theme, card)
+        }
+        Screen::Source { .. } | Screen::PluginSource { .. } => {
             let nav = app.source.ui(ui, &mut app.services, theme);
 
             if app.source.intro_animating(ui.input(|input| input.time)) {
@@ -228,7 +248,7 @@ fn screen_ui(app: &mut App, ui: &mut Ui, screen: Screen, theme: &Theme) -> Optio
 
             nav
         }
-        Screen::Player { .. } => app.player.ui(ui, &mut app.services, theme),
+        Screen::Player { .. } | Screen::PluginPlayer { .. } => app.player.ui(ui, &mut app.services, theme),
     }
 }
 

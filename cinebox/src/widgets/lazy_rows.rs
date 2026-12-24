@@ -26,9 +26,15 @@ impl LazyRows {
         self.spans.clear();
     }
 
-    /// `row` builds the row at a position. `keep` is built wherever it is:
-    /// egui drops focus from a widget that was not built in a frame.
-    pub(crate) fn show(&mut self, ui: &mut Ui, count: usize, keep: Option<usize>, mut row: impl FnMut(&mut Ui, usize)) {
+    /// `row` builds the row at a position. Those in `keep` are built wherever
+    /// they are: egui drops focus from a widget that was not built in a frame.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        count: usize,
+        keep: impl IntoIterator<Item = usize, IntoIter: Clone>,
+        mut row: impl FnMut(&mut Ui, usize),
+    ) {
         // Text wraps differently at another width.
         let width = ui.available_width();
 
@@ -42,11 +48,13 @@ impl LazyRows {
 
         let view = ui.clip_rect().y_range();
         let near = view.expand(view.span() * NEAR_SCREENS);
+        let keep = keep.into_iter();
         let mut skipped = 0.0;
 
         for index in 0..count {
             let top = ui.cursor().top() + skipped;
-            if let Some(span) = self.skips(index, top, near, keep) {
+            let is_kept = keep.clone().any(|kept| kept == index);
+            if let Some(span) = self.skips(index, top, near).filter(|_| !is_kept) {
                 skipped += span;
                 continue;
             }
@@ -62,13 +70,9 @@ impl LazyRows {
         ui.add_space(skipped);
     }
 
-    /// The space row `index` takes when it is left unbuilt this frame.
-    fn skips(&self, index: usize, top: f32, near: Rangef, keep: Option<usize>) -> Option<f32> {
+    /// The space row `index` takes when it is far enough from the view to be left unbuilt this frame.
+    fn skips(&self, index: usize, top: f32, near: Rangef) -> Option<f32> {
         let span = self.spans[index]?;
-        if keep == Some(index) {
-            return None;
-        }
-
         let rows = Rangef::new(top, top + span);
         if rows.intersects(near) {
             return None;

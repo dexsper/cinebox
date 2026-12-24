@@ -1,13 +1,16 @@
 //! The title beside or above a list of its releases.
 
-use cinebox_core::{MediaDetails, MediaKind, Section, TmdbId};
+use cinebox_core::MediaDetails;
 use egui::{Rect, Ui, Vec2, pos2};
 
 use crate::platform::Compact;
-use crate::screens::media;
+use crate::screens::hero;
+use crate::screens::play::WatchCard;
 use crate::services::Services;
 use crate::theme::Theme;
-use crate::widgets::{heading, intro, poster, rating, scroll, text};
+use crate::title::PluginCard;
+use crate::widgets::poster::{self, OwnPicture};
+use crate::widgets::{heading, intro, rating, scroll, text};
 
 /// Between the title's pane and the list.
 const PANE_GAP: f32 = 12.0;
@@ -38,6 +41,22 @@ pub(crate) struct Panes {
     pub list: Rect,
 }
 
+impl Panes {
+    /// Where the list goes once the title is `shown`: on an upright phone right under it, since a wide picture with
+    /// short names takes less room than a poster.
+    #[must_use]
+    pub(crate) fn list_after(self, shown: Rect, compact: Option<Compact>) -> Rect {
+        match compact {
+            None | Some(Compact::Short) => self.list,
+            Some(Compact::Narrow) => {
+                let title_bottom = shown.bottom().min(self.movie.bottom());
+
+                self.list.with_min_y(title_bottom + PANE_GAP)
+            }
+        }
+    }
+}
+
 /// Poster and text sizes of the title on this page.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HeadSizes {
@@ -48,35 +67,26 @@ pub(crate) struct HeadSizes {
 
 #[derive(Debug, Clone)]
 pub(crate) struct MovieBits {
-    pub title: String,
+    /// The title as it is marked and played, with its name and poster.
+    pub card: WatchCard,
 
     pub overview: Option<String>,
 
-    pub year: Option<u16>,
-
-    pub vote: Option<f32>,
-
     pub certification: Option<String>,
-
-    pub poster_path: Option<String>,
 
     pub backdrop_path: Option<String>,
 
     pub number_of_seasons: Option<u32>,
 
-    pub section: Section,
-
     /// Precomputed "year, country | country" line for the left pane.
     pub head_line: String,
 
-    /// Precomputed ", "-joined genres line; empty when there are none.
-    pub genres_line: String,
+    /// Under the title where there is room: its genres, or what a plugin notes of its card. May be empty.
+    pub note_line: String,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TitlePane<'a> {
-    pub kind: MediaKind,
-    pub id: TmdbId,
     pub movie: &'a MovieBits,
 }
 
@@ -85,23 +95,38 @@ impl MovieBits {
         let genres: Vec<&str> = details.genres.iter().take(3).map(String::as_str).collect();
 
         Self {
-            title: details.title.clone(),
+            card: WatchCard::from_details(details),
             overview: details.overview.clone(),
-            year: details.year,
-            vote: details.vote,
             certification: details.certification.clone(),
-            poster_path: details.poster_path.clone(),
             backdrop_path: details.backdrop_path.clone(),
             number_of_seasons: details.number_of_seasons,
-            section: cinebox_tmdb::classify(details.kind, &details.genre_ids, details.original_language.as_deref()),
             head_line: head_line(details.year, &details.countries),
-            genres_line: genres.join(", "),
+            note_line: genres.join(", "),
+        }
+    }
+
+    pub(crate) fn from_card(card: &PluginCard) -> Self {
+        Self {
+            card: WatchCard::Plugin(Box::new(card.clone())),
+            overview: None,
+            certification: None,
+            backdrop_path: None,
+            number_of_seasons: None,
+            head_line: String::new(),
+            note_line: card.note.clone().unwrap_or_default(),
+        }
+    }
+
+    fn vote(&self) -> Option<f32> {
+        match &self.card {
+            WatchCard::Tmdb { item, .. } => item.vote,
+            WatchCard::Plugin(_) => None,
         }
     }
 }
 
 impl TitlePane<'_> {
-    pub(crate) fn show(&self, ui: &mut Ui, look: Look<'_>, page: Page) {
+    pub(crate) fn show(self, ui: &mut Ui, look: Look<'_>, page: Page) {
         let poster = poster_size(look.theme, page);
 
         match page.compact {
@@ -112,7 +137,7 @@ impl TitlePane<'_> {
     }
 
     /// The title's pane beside the list on the TV and the desktop.
-    fn left_pane(&self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
+    fn left_pane(self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
         let theme = look.theme;
         let overview_size = theme.text_small * 1.5;
 
@@ -130,17 +155,17 @@ impl TitlePane<'_> {
                     rating::row(
                         ui,
                         theme,
-                        self.movie.vote,
+                        self.movie.vote(),
                         None, // MovieBits doesn't carry TMDB status
                         self.movie.certification.as_deref(),
                     );
 
-                    if self.movie.genres_line.is_empty() {
+                    if self.movie.note_line.is_empty() {
                         return;
                     }
 
                     ui.add_space(6.0);
-                    ui.label(text::note(theme, &self.movie.genres_line));
+                    ui.label(text::note(theme, &self.movie.note_line));
                 });
             });
 
@@ -154,7 +179,7 @@ impl TitlePane<'_> {
     }
 
     /// On a phone on its side: a column as wide as the poster, the names under it.
-    fn short_column(&self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
+    fn short_column(self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
         let theme = look.theme;
         let sizes = head_sizes(theme, Some(Compact::Short));
 
@@ -163,17 +188,28 @@ impl TitlePane<'_> {
             ui.add_space(8.0);
             self.movie_names(ui, theme, sizes);
 
-            if self.movie.genres_line.is_empty() {
+            if self.movie.note_line.is_empty() {
                 return;
             }
 
             ui.add_space(4.0);
-            ui.label(text::note(theme, &self.movie.genres_line));
+            ui.label(text::note(theme, &self.movie.note_line));
         });
     }
 
-    /// On an upright phone: a small poster with the names beside it, above the list.
-    fn narrow_head(&self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
+    /// On an upright phone, above the list. Not taller than a poster, so that the list keeps its room.
+    fn narrow_head(self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
+        match &self.movie.card {
+            WatchCard::Tmdb { .. } => self.narrow_row(ui, look, poster),
+            // A plugin names its cards at any length.
+            WatchCard::Plugin(_) => {
+                scroll::vertical_capped(ui, "torrent-movie", poster.y, |ui| self.narrow_row(ui, look, poster));
+            }
+        }
+    }
+
+    /// A small poster with the names beside it.
+    fn narrow_row(self, ui: &mut Ui, look: Look<'_>, poster: Vec2) {
         let theme = look.theme;
         let sizes = head_sizes(theme, Some(Compact::Narrow));
 
@@ -189,20 +225,24 @@ impl TitlePane<'_> {
         });
     }
 
-    fn movie_poster(&self, ui: &mut Ui, look: Look<'_>, size: Vec2) {
+    /// `size` is that of a poster. A picture of another shape is as wide, so that the names beside it keep their room.
+    fn movie_poster(self, ui: &mut Ui, look: Look<'_>, size: Vec2) {
         let Look { svc, theme } = look;
-        let marks = svc.tile_marks(self.kind, self.id);
+        let card = &self.movie.card;
+        let shape = card.shape();
+        let shaped = poster::size_in_shape(size, shape);
+        let size = shaped * (size.x / shaped.x);
+        let title = card.id();
+        let picture = OwnPicture { title, poster: card.poster(), shape, size, marks: svc.tile_marks(title) };
 
-        poster::marked_image(ui, theme, size, marks, || {
-            svc.images.poster_path(self.movie.poster_path.as_deref(), svc.settings.tmdb.poster_size)
-        });
+        poster::marked_image(ui, theme, svc.posters(), picture);
     }
 
     /// The head line over the title, at the sizes the media page's hero grows from.
-    fn movie_names(&self, ui: &mut Ui, theme: &Theme, sizes: HeadSizes) {
+    fn movie_names(self, ui: &mut Ui, theme: &Theme, sizes: HeadSizes) {
         let names = heading::Names {
             head: &self.movie.head_line,
-            title: &self.movie.title,
+            title: self.movie.card.title(),
             head_size: sizes.head,
             title_size: sizes.title,
             gap: heading::NAMES_GAP,
@@ -243,7 +283,7 @@ pub(crate) fn head_sizes(theme: &Theme, compact: Option<Compact>) -> HeadSizes {
 /// The poster shrinks from the media page's hero as the page opens.
 fn poster_size(theme: &Theme, page: Page) -> Vec2 {
     let t = page.t;
-    let from = media::hero_poster(theme, page.compact, page.full.height());
+    let from = hero::hero_poster(theme, page.compact, page.full.height());
     let to = head_sizes(theme, page.compact).poster;
 
     Vec2::new(intro::lerp(from.x, to.x, t), intro::lerp(from.y, to.y, t))
@@ -269,4 +309,28 @@ pub(crate) fn panes(theme: &Theme, page: Page) -> Panes {
     let list = Rect::from_min_max(pos2(movie.right() + PANE_GAP, top), full.right_bottom());
 
     Panes { movie, list }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::vec2;
+
+    use super::*;
+
+    #[test]
+    fn the_list_of_an_upright_phone_begins_under_the_title_and_never_below_a_poster() {
+        let theme = Theme::dark();
+        let compact = Some(Compact::Narrow);
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(390.0, 800.0));
+        let panes = panes(&theme, Page { full, compact, t: 1.0 });
+        let list_under = |height| {
+            let shown = panes.movie.with_max_y(panes.movie.top() + height);
+
+            panes.list_after(shown, compact)
+        };
+
+        assert_eq!(list_under(54.0).top(), panes.movie.top() + 54.0 + PANE_GAP);
+        assert_eq!(list_under(NARROW_POSTER.y), panes.list);
+        assert_eq!(list_under(400.0), panes.list);
+    }
 }

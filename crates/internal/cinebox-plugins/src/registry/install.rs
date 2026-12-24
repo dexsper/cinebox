@@ -1,8 +1,10 @@
 //! Installing what the user agreed to, and removing it.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use super::look::{Candidate, Code, Relation};
+use super::origin::Origin;
 use super::records::{Record, Release};
 use super::settings::Settings;
 use super::{Inner, Registry, RegistryError};
@@ -22,7 +24,11 @@ impl Inner {
     async fn erase(&self, plugin: &PluginId) -> Result<(), RegistryError> {
         // Off first, so nobody starts the plugin again while its data goes away.
         match self.turn_off(plugin).await {
-            Ok(()) | Err(RegistryError::NotInstalled(_)) => {}
+            // What the app still has of the plugin belongs to no installation from now on.
+            Ok(()) => {
+                self.ended_installations.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(RegistryError::NotInstalled(_)) => {}
             Err(error) => return Err(error),
         }
 
@@ -41,10 +47,14 @@ impl Inner {
         folder.write(&plugin, &hash, bundle).await.map_err(RegistryError::Code)?;
 
         let is_data_kept = relation.can_keep_data() && old_data == OldData::Keep;
+        let is_same_code = self.ledger.get(&plugin).is_some_and(|before| before.current.hash == hash);
+        let is_only_restarted = is_data_kept && is_same_code;
 
         if !is_data_kept {
             self.erase(&plugin).await?;
         }
+
+        let origin = Origin(self.ended_installations.load(Ordering::SeqCst));
 
         let installed = self.ledger.change(|records| {
             if let Some(record) = records.get_mut(&plugin).filter(|_| is_data_kept) {
@@ -53,7 +63,8 @@ impl Inner {
                 return Ok(());
             }
 
-            let record = Record::new(source, Release::new(hash, manifest, Settings::default()));
+            let current = Release::new(hash, manifest, Settings::default());
+            let record = Record { origin, ..Record::new(source, current) };
             records.insert(plugin.clone(), Arc::new(record));
 
             Ok(())
@@ -62,6 +73,12 @@ impl Inner {
         installed.await?;
         self.living.close(&plugin).await;
         self.forget_error(&plugin);
+
+        // The record says the same as before, and nobody would see in it that the plugin starts anew.
+        if is_only_restarted {
+            self.actions.note(&plugin);
+        }
+
         self.clean(&folder).await;
 
         Ok(())
@@ -101,7 +118,9 @@ impl Registry {
         self.finish(|inner| inner.install(candidate, old_data)).await
     }
 
-    /// Stop `plugin` and erase its code, storage, settings and secrets.
+    /// Stop `plugin` and erase its code, storage, settings and secrets. What the user keeps stays: its cards in the lists
+    /// and in the history, without their `play` and the addresses of their posters, the posters themselves, and where
+    /// each file was left.
     ///
     /// After an error the plugin may be turned off already. Removing it once more goes on from there.
     pub async fn remove(&self, plugin: &PluginId) -> Result<(), RegistryError> {

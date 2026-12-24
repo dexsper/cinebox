@@ -367,6 +367,21 @@ pub async fn fetch_media(
     details::fetch_media(api, kind, id, language, net).await
 }
 
+/// Title, year, rating and poster of one movie or show: a far smaller answer than that of [`fetch_media`].
+///
+/// # Errors
+///
+/// HTTP failures, or unexpected JSON. [`Error::Http`] with 404 when TMDB has no such title.
+pub async fn fetch_catalog_item(
+    api: &Api,
+    kind: cinebox_core::MediaKind,
+    id: cinebox_core::TmdbId,
+    language: Option<&str>,
+    net: &NetConfig,
+) -> Result<cinebox_core::CatalogItem, Error> {
+    details::fetch_catalog_item(api, kind, id, language, net).await
+}
+
 /// Person bio + combined credits.
 ///
 /// # Errors

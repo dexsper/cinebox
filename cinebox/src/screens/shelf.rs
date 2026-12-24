@@ -1,37 +1,67 @@
-//! Horizontal poster shelf with a clickable heading, shared by Home and section hubs.
+//! Rows of tiles that scroll sideways, under a heading that opens the whole list or only names the row.
 
 use cinebox_core::{CatalogItem, HomeRowId, LibraryList, ListStatus};
+use cinebox_plugins::CardShape;
 use cinebox_tmdb::ShelfId;
-use egui::{Align2, FontId, RichText, Sense, Ui, WidgetInfo, WidgetType, vec2};
+use egui::{Align2, AsIdSalt, FontId, RichText, Sense, Ui, WidgetInfo, WidgetType, vec2};
 use egui_material_icons::icons::ICON_CHEVRON_RIGHT;
 use rust_i18n::t;
 
+use super::tile::{self, Tiled};
 use crate::app::nav::NavAction;
 use crate::services::Services;
 use crate::theme::Theme;
+use crate::title::TitleCard;
 use crate::widgets::button::pointing;
+use crate::widgets::heading;
+use crate::widgets::lazy_grid::{FocusedCell, LazyGrid, Refocus};
 use crate::widgets::poster::{self, TileLook};
 use crate::widgets::scroll;
 use crate::widgets::text;
 
 const HEADING_ICON_GAP: f32 = 4.0;
 
+/// All tiles are built, however far past the view, and all are posters.
+const POSTERS: RowStyle = RowStyle { shape: CardShape::Poster, margin: f32::INFINITY, refocus: None };
+
+/// A titled, horizontally scrolled row of cards.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CardRow<'a, T, S> {
+    pub title: &'a str,
+    pub salt: S,
+    pub items: &'a [T],
+}
+
+/// What came of a frame of a row.
+#[derive(Debug)]
+pub(super) struct RowFrame<'a, T> {
+    /// The tile pressed this frame.
+    pub pressed: Option<&'a T>,
+
+    /// `None` also for a row that builds all its tiles.
+    pub focused: Option<FocusedCell>,
+}
+
 /// A row of posters under a heading.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Shelf<'a> {
+pub(crate) struct Shelf<'a, T = CatalogItem> {
     pub id: ShelfId,
-    pub items: &'a [CatalogItem],
+    pub items: &'a [T],
     /// Why the row could not be loaded, shown next to whatever items it still has.
     pub error: Option<&'a str>,
 }
 
-pub(crate) fn shelf(ui: &mut Ui, shelf: &Shelf<'_>, svc: &Services, theme: &Theme) -> Option<NavAction> {
+pub(crate) fn shelf<T>(ui: &mut Ui, shelf: &Shelf<'_, T>, svc: &Services, theme: &Theme) -> Option<NavAction>
+where
+    T: Tiled + Clone,
+    TitleCard: From<T>,
+{
     let &Shelf { id, items, error } = shelf;
     let heading_top = ui.cursor().top();
     ui.add_space(12.0);
 
     let is_heading_clicked = shelf_heading(ui, crate::i18n::shelf_title(id).as_ref(), theme);
-    let heading_action = is_heading_clicked.then(|| open_shelf(id, items));
+    let heading_action = is_heading_clicked.then(|| open_shelf(id, cards_of(items)));
 
     if let Some(error) = error {
         let text = RichText::new(t!("catalog.shelf_failed")).size(theme.text_small);
@@ -46,39 +76,116 @@ pub(crate) fn shelf(ui: &mut Ui, shelf: &Shelf<'_>, svc: &Services, theme: &Them
         return heading_action;
     }
 
-    let tile_action = tile_row(ui, shelf, heading_top, svc, theme);
-    heading_action.or(tile_action)
+    let salt = ("shelf", id.as_key());
+    let row = TileRow { salt, heading_top, items, style: POSTERS };
+    let pressed = tile_row(ui, row, svc, theme).pressed;
+
+    heading_action.or(pressed.map(Tiled::open))
 }
 
-fn tile_row(ui: &mut Ui, shelf: &Shelf<'_>, heading_top: f32, svc: &Services, theme: &Theme) -> Option<NavAction> {
-    let &Shelf { id, items, .. } = shelf;
-    let fit = poster::shelf_fit(ui.ctx(), theme, ui.available_width());
-    let posters = svc.posters();
-    let mut action = None;
+/// A shelf of posters whose heading opens nothing. Shows nothing when it is empty; `Some` for the tile pressed this
+/// frame.
+pub(crate) fn titled_shelf<'a, T: Tiled>(
+    ui: &mut Ui,
+    row: &CardRow<'a, T, impl AsIdSalt + Copy>,
+    svc: &Services,
+    theme: &Theme,
+) -> Option<&'a T> {
+    row_under_title(ui, row, POSTERS, svc, theme).pressed
+}
 
-    scroll::headed(ui, ("shelf", id.as_key()), heading_top, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = fit.gap;
+/// A shelf in the section of a plugin: as [`titled_shelf`], but in the shape of its first tile, and it builds only the
+/// tiles near the view, for there may be many shelves with a lot on each.
+pub(super) fn section_shelf<'a, T: Tiled>(
+    ui: &mut Ui,
+    row: &CardRow<'a, T, impl AsIdSalt + Copy>,
+    refocus: Option<Refocus>,
+    svc: &Services,
+    theme: &Theme,
+) -> RowFrame<'a, T> {
+    let shape = tile::shape_of(row.items);
 
-            for item in items {
-                let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale: fit.scale };
-                if let Some(nav) = poster::catalog_tile(ui, theme, item, posters, look) {
-                    action = Some(nav);
-                }
+    row_under_title(ui, row, RowStyle { shape, margin: poster::LOAD_MARGIN, refocus }, svc, theme)
+}
+
+fn row_under_title<'a, T: Tiled>(
+    ui: &mut Ui,
+    row: &CardRow<'a, T, impl AsIdSalt + Copy>,
+    style: RowStyle,
+    svc: &Services,
+    theme: &Theme,
+) -> RowFrame<'a, T> {
+    let &CardRow { title, salt, items } = row;
+    if items.is_empty() {
+        return RowFrame { pressed: None, focused: None };
+    }
+
+    let heading_top = ui.cursor().top();
+    heading::section(ui, theme, title);
+
+    tile_row(ui, TileRow { salt, heading_top, items, style }, svc, theme)
+}
+
+/// The tiles of a shelf whose heading, already shown, began at `heading_top`.
+struct TileRow<'a, T, S> {
+    salt: S,
+    heading_top: f32,
+    items: &'a [T],
+    style: RowStyle,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RowStyle {
+    /// Of every tile.
+    shape: CardShape,
+    /// As in [`LazyGrid`].
+    margin: f32,
+    /// As in [`LazyGrid`].
+    refocus: Option<Refocus>,
+}
+
+fn tile_row<'a, T: Tiled>(
+    ui: &mut Ui,
+    row: TileRow<'a, T, impl AsIdSalt>,
+    svc: &Services,
+    theme: &Theme,
+) -> RowFrame<'a, T> {
+    let TileRow { salt, heading_top, items, style } = row;
+    let RowStyle { shape, margin, refocus } = style;
+    // On a phone the tiles shrink to show that the row scrolls.
+    let fit = poster::shelf_fit(ui.ctx(), theme, shape, ui.available_width());
+    let look = TileLook { posters: svc.posters(), shape, scale: fit.scale };
+    let cell = poster::tile_size(ui, theme, look);
+    let tiles = LazyGrid { count: items.len(), cell, gap: vec2(fit.gap, 0.0), margin, refocus };
+    let mut pressed = None;
+    let mut focused = None;
+
+    scroll::headed(ui, salt, heading_top, |ui| {
+        focused = tiles.in_a_row(ui, |ui, index| {
+            let item = &items[index];
+            if tile::show(ui, svc, theme, item, look) {
+                pressed = Some(item);
             }
         });
     });
 
-    action
+    RowFrame { pressed, focused }
+}
+
+fn cards_of<T: Clone>(items: &[T]) -> Vec<TitleCard>
+where
+    TitleCard: From<T>,
+{
+    items.iter().cloned().map(TitleCard::from).collect()
 }
 
 /// List shelves open the library tab rather than a copy of it.
-fn open_shelf(id: ShelfId, items: &[CatalogItem]) -> NavAction {
+fn open_shelf(id: ShelfId, items: impl Into<Vec<TitleCard>>) -> NavAction {
     if let Some(status) = list_status(id) {
         return NavAction::OpenLibrary { list: LibraryList::Status(status) };
     }
 
-    NavAction::OpenCategory { id, items: items.to_vec() }
+    NavAction::OpenCategory { id, items: items.into() }
 }
 
 fn list_status(id: ShelfId) -> Option<ListStatus> {

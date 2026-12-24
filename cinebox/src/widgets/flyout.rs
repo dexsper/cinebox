@@ -113,7 +113,7 @@ pub(crate) fn frame(theme: &Theme, margin: i8) -> Frame {
 
 /// Where a popup may sit: the screen with a margin, and on a phone also clear
 /// of the system bars, the cutout and the keyboard.
-fn bounds(ctx: &egui::Context) -> Rect {
+pub(crate) fn bounds(ctx: &egui::Context) -> Rect {
     let screen = ctx.content_rect();
     if platform::compact(ctx).is_none() {
         return screen.shrink(SCREEN_GAP);

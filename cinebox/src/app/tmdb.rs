@@ -107,6 +107,7 @@ impl App {
         let next = TmdbView::from_settings(&self.services.settings);
         if next.language != self.last_tmdb.language {
             crate::i18n::apply(next.language);
+            self.services.tmdb_cards.forget();
         }
 
         let change = self.last_tmdb.change_from(&next);
@@ -120,6 +121,7 @@ impl App {
             TmdbChange::Catalog => {
                 self.forget_live_tmdb();
                 self.services.images.clear();
+                self.services.tmdb_cards.forget();
             }
             TmdbChange::Language => self.forget_live_tmdb(),
             TmdbChange::PosterSize => self.gc_poster_images(),

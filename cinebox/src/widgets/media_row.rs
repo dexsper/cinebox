@@ -5,7 +5,8 @@ use egui::{CornerRadius, Frame, Id, Response, Sense, Ui, Vec2, vec2};
 
 use crate::services::images::ImageSlot;
 use crate::theme::Theme;
-use crate::widgets::{button, poster};
+use crate::widgets::button;
+use crate::widgets::poster::{self, Fit};
 
 /// Room between the row's edge and its still and text.
 pub(crate) const MARGIN: f32 = 12.0;
@@ -26,7 +27,7 @@ pub(crate) fn show<'a>(
     let mut prepared = Frame::new().corner_radius(theme.rounding(theme.radius_card)).inner_margin(MARGIN).begin(ui);
     prepared.content_ui.horizontal(|row| {
         row.spacing_mut().item_spacing.x = GAP;
-        poster::rounded_image(row, look.still, theme, still);
+        poster::fitted_image(row, theme, look.still, look.fit, still);
 
         row.vertical(|column| {
             column.set_min_width(column.available_width());
@@ -48,6 +49,7 @@ pub(crate) fn show<'a>(
 pub(crate) struct Look {
     pub id: Id,
     pub still: Vec2,
+    pub fit: Fit,
     pub is_selected: bool,
 }
 

@@ -11,11 +11,12 @@ use tracing::warn;
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{self, Compact};
-use crate::screens::play::{PlayRequest, PlaySource, WatchCard};
+use crate::screens::play::{PlayOrigin, PlayRequest, PlaySource, WatchCard};
 use crate::services::Services;
 use crate::services::jobs::{self, JobError};
 use crate::theme::Theme;
 use crate::widgets::page_state::{ErrorChoice, error_page};
+use crate::widgets::poster::Fit;
 use crate::widgets::text;
 use crate::widgets::{self, dialog, focus, media_row, scroll};
 
@@ -224,7 +225,7 @@ impl TrailersModal {
             return;
         };
 
-        let title = if self.pending_title.is_empty() { card.title.clone() } else { self.pending_title.clone() };
+        let title = if self.pending_title.is_empty() { card.title().to_owned() } else { self.pending_title.clone() };
 
         self.pending_play = Some(PlayRequest {
             card,
@@ -235,6 +236,7 @@ impl TrailersModal {
                 audio_url: play.audio_url,
                 http_header_fields: play.http_header_fields,
             },
+            origin: PlayOrigin::Page,
         });
 
         // Still open under the player, so Back returns to the list.
@@ -275,7 +277,7 @@ fn trailer_list(ui: &mut egui::Ui, list: &TrailerList<'_>, svc: &Services, theme
 
         for (index, trailer) in items.iter().enumerate() {
             let row_id = ui.id().with(("media-trailer", index));
-            let look = media_row::Look { id: row_id, still: cover, is_selected: false };
+            let look = media_row::Look { id: row_id, still: cover, fit: Fit::Stretch, is_selected: false };
             let still = || {
                 let backdrop = || svc.images.slot(backdrop_url.as_deref());
 
@@ -323,24 +325,22 @@ const COVER_ASPECT: f32 = 16.0 / 9.0;
 
 #[cfg(test)]
 mod tests {
+    use cinebox_core::{CatalogItem, MediaKind, Section, TmdbId};
+
     use super::*;
 
     #[test]
     fn open_ignores_empty_list() {
         let mut modal = TrailersModal::default();
-        modal.open(
-            WatchCard {
-                kind: cinebox_core::MediaKind::Movie,
-                id: cinebox_core::TmdbId::new(1),
-                section: cinebox_core::Section::Movies,
-                title: String::from("Movie"),
-                poster_path: None,
-                year: None,
-                vote: None,
-            },
-            None,
-            Vec::new(),
-        );
+        let item = CatalogItem {
+            id: TmdbId::new(1),
+            kind: MediaKind::Movie,
+            title: String::from("Movie"),
+            year: None,
+            vote: None,
+            poster_path: None,
+        };
+        modal.open(WatchCard::Tmdb { item, section: Section::Movies }, None, Vec::new());
 
         assert!(!modal.open);
     }

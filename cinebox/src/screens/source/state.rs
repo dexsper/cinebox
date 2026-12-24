@@ -2,19 +2,19 @@
 
 use std::sync::Arc;
 
-use cinebox_core::MediaDetails;
-use cinebox_plugins::{Release, SourceFile, SourceId};
+use cinebox_plugins::{Release, SourceFile, SourceId, Title};
 use rust_i18n::t;
 
 use super::list::{ReleaseView, Releases};
-use crate::app::nav::MediaRef;
 use crate::i18n::errors::UserError;
 use crate::screens::files::{FileList, FilesPane};
-use crate::screens::play::{PlayRequest, PlaySource, PluginPlay, WatchCard};
+use crate::screens::play::{PlayOrigin, PlayRequest, PlaySource, PluginPlay};
 use crate::screens::source_popup::PickedSource;
+use crate::screens::source_title::SourceTitle;
 use crate::screens::title_pane::{MovieBits, TitlePane};
-use crate::services::jobs::{self, OpenTarget, ReleaseFiles};
-use crate::services::plugins::SourceEntry;
+use crate::services::jobs::ReleaseFiles;
+use crate::services::plugins::Plugins;
+use crate::title::{TitleRef, card_key};
 use crate::widgets::lazy_rows::LazyRows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,9 @@ enum ListStep {
 #[derive(Debug)]
 pub(super) struct SourceState {
     pub picked: PickedSource,
+
+    /// What the source is asked for when it was not yet.
+    pub title: Title,
 
     pub releases: Releases,
 
@@ -39,11 +42,9 @@ pub(super) struct SourceState {
     /// One per row of `files`, in the same order.
     handles: Arc<[SourceFile]>,
 
-    card: WatchCard,
-
     movie: MovieBits,
 
-    runtime_minutes: Option<u32>,
+    pub runtime_minutes: Option<u32>,
 
     list_step: ListStep,
 }
@@ -57,29 +58,31 @@ impl ListStep {
 
 impl SourceState {
     #[must_use]
-    pub(super) fn new(details: &MediaDetails, picked: PickedSource) -> Self {
+    pub(super) fn new(title: SourceTitle<'_>, picked: PickedSource) -> Self {
         Self {
             picked,
+            title: title.wanted(),
             releases: Releases::Loading,
             release_rows: LazyRows::default(),
             opened: None,
             files: FilesPane::Closed,
             handles: Arc::default(),
-            card: WatchCard::from_details(details),
-            movie: MovieBits::from_details(details),
-            runtime_minutes: details.runtime_minutes,
+            movie: title.bits(),
+            runtime_minutes: title.runtime_minutes(),
             list_step: ListStep::Ahead,
         }
     }
 
     /// The page is opened again for the same title and source.
-    pub(super) fn reopen(&mut self, details: &MediaDetails, picked: PickedSource) {
-        self.picked = picked;
-        self.card = WatchCard::from_details(details);
-        self.movie = MovieBits::from_details(details);
-        self.runtime_minutes = details.runtime_minutes;
+    pub(super) fn reopen(&mut self, title: SourceTitle<'_>, picked: PickedSource) {
+        // What is here is as old as it was, however new the choice is.
+        let basis = std::mem::take(&mut self.picked.basis);
+        self.picked = PickedSource { basis, ..picked };
+        self.title = title.wanted();
+        self.movie = title.bits();
+        self.runtime_minutes = title.runtime_minutes();
 
-        if matches!(self.releases, Releases::Failed(_)) {
+        if matches!(self.releases, Releases::Failed(_) | Releases::Missing) {
             self.releases = Releases::Loading;
         }
 
@@ -88,12 +91,24 @@ impl SourceState {
         }
     }
 
-    /// Takes the texts of this source from `entries`.
-    pub(super) fn rename(&mut self, entries: Vec<SourceEntry>) {
-        let renamed = entries.into_iter().find(|entry| entry.id == self.picked.entry.id);
-        if let Some(entry) = renamed {
-            self.picked.entry = entry;
+    /// Whether the plugin would say something else now. Then nothing it said can be used, and it is asked for the title
+    /// anew.
+    #[must_use]
+    pub(super) fn follow(&mut self, plugins: &Plugins) -> bool {
+        let PickedSource { entry, found, basis } = &mut self.picked;
+
+        if !basis.has_changed(plugins, &entry.id.plugin) {
+            return false;
         }
+
+        *found = None;
+
+        // The texts too are those of other code or in another language.
+        if let Some(renamed) = plugins.source(&entry.id) {
+            *entry = renamed;
+        }
+
+        true
     }
 
     #[must_use]
@@ -102,23 +117,18 @@ impl SourceState {
     }
 
     #[must_use]
-    pub(super) fn is_for(&self, media: MediaRef) -> bool {
-        self.card.kind == media.kind && self.card.id == media.id
+    pub(super) fn id(&self) -> TitleRef<'_> {
+        self.movie.card.id()
     }
 
     #[must_use]
     pub(super) fn card_key(&self) -> String {
-        jobs::card_key(self.card.kind, self.card.id)
-    }
-
-    #[must_use]
-    pub(super) fn target(&self) -> OpenTarget {
-        OpenTarget { kind: self.card.kind, id: self.card.id, runtime_minutes: self.runtime_minutes }
+        card_key(self.id())
     }
 
     #[must_use]
     pub(super) fn title_pane(&self) -> TitlePane<'_> {
-        TitlePane { kind: self.card.kind, id: self.card.id, movie: &self.movie }
+        TitlePane { movie: &self.movie }
     }
 
     pub(super) fn show_releases(&mut self, releases: Vec<Release>) {
@@ -134,16 +144,14 @@ impl SourceState {
     }
 
     pub(super) fn file_list(&mut self) -> FileList<'_> {
-        let poster_path = self.movie.poster_path.as_deref();
-
-        FileList { kind: self.card.kind, poster_path, files: &mut self.files, has_sizes: false }
+        FileList { card: &self.movie.card, files: &mut self.files, has_sizes: false }
     }
 
     #[must_use]
     pub(super) fn release(&self, index: usize) -> Option<&Release> {
         match &self.releases {
             Releases::Ready(releases) => releases.get(index),
-            Releases::Loading | Releases::Failed(_) => None,
+            Releases::Loading | Releases::Missing | Releases::Failed(_) => None,
         }
     }
 
@@ -151,7 +159,7 @@ impl SourceState {
     pub(super) fn has_single_release(&self) -> bool {
         match &self.releases {
             Releases::Ready(releases) => releases.len() == 1,
-            Releases::Loading | Releases::Failed(_) => false,
+            Releases::Loading | Releases::Missing | Releases::Failed(_) => false,
         }
     }
 
@@ -207,10 +215,11 @@ impl SourceState {
         };
 
         Some(PlayRequest {
-            card: self.card.clone(),
+            card: self.movie.card.clone(),
             title: file.title.clone(),
             backdrop_path: self.movie.backdrop_path.clone(),
             source: PlaySource::Plugin(Box::new(play)),
+            origin: PlayOrigin::Page,
         })
     }
 

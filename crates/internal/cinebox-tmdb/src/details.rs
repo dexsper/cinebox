@@ -3,7 +3,7 @@
 use cinebox_core::{CatalogItem, MediaDetails, MediaKind, PersonDetails, TmdbId};
 use cinebox_net::NetConfig;
 
-use crate::catalog_map::catalog_items_from;
+use crate::catalog_map::{CatalogListItem, catalog_items_from};
 use crate::details_dto::{CollectionBody, MediaBody, PersonBody};
 use crate::details_map::{MAX_ROW, media_from_body, person_from_body};
 use crate::{Api, Error, send_json};
@@ -12,6 +12,20 @@ const DETAILS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 const MEDIA_APPENDS: &str = "credits,videos,recommendations,similar,release_dates,content_ratings,\
                              alternative_titles,external_ids";
 
+fn title_path(kind: MediaKind, id: TmdbId) -> Result<String, Error> {
+    match kind {
+        MediaKind::Movie => Ok(format!("movie/{}", id.get())),
+        MediaKind::Tv => Ok(format!("tv/{}", id.get())),
+        MediaKind::Person => Err(Error::UnsupportedKind),
+    }
+}
+
+fn language_query(language: Option<&str>) -> Option<(&'static str, &str)> {
+    let language = language.filter(|language| !language.is_empty())?;
+
+    Some(("language", language))
+}
+
 pub(crate) async fn fetch_media(
     api: &Api,
     kind: MediaKind,
@@ -19,22 +33,11 @@ pub(crate) async fn fetch_media(
     language: Option<&str>,
     net: &NetConfig,
 ) -> Result<MediaDetails, Error> {
-    let method = match kind {
-        MediaKind::Movie => "movie",
-        MediaKind::Tv => "tv",
-        MediaKind::Person => return Err(Error::UnsupportedKind),
-    };
-
-    let url = api.url(&format!("{method}/{}", id.get()));
+    let url = api.url(&title_path(kind, id)?);
     let body: MediaBody = send_json(net, |client| {
-        let builder = api.get(client, &url).timeout(DETAILS_TIMEOUT);
-        let mut request = builder.query(&[("append_to_response", MEDIA_APPENDS)]);
+        let request = api.get(client, &url).timeout(DETAILS_TIMEOUT);
 
-        if let Some(language) = language.filter(|s| !s.is_empty()) {
-            request = request.query(&[("language", language)]);
-        }
-
-        request
+        request.query(&[("append_to_response", MEDIA_APPENDS)]).query(language_query(language).as_slice())
     })
     .await?;
 
@@ -51,6 +54,24 @@ pub(crate) async fn fetch_media(
     Ok(details)
 }
 
+pub(crate) async fn fetch_catalog_item(
+    api: &Api,
+    kind: MediaKind,
+    id: TmdbId,
+    language: Option<&str>,
+    net: &NetConfig,
+) -> Result<CatalogItem, Error> {
+    let url = api.url(&title_path(kind, id)?);
+    let body: CatalogListItem = send_json(net, |client| {
+        let request = api.get(client, &url).timeout(DETAILS_TIMEOUT);
+
+        request.query(language_query(language).as_slice())
+    })
+    .await?;
+
+    catalog_items_from([body], Some(kind), 1).pop().ok_or(Error::IncompletePayload)
+}
+
 pub(crate) async fn fetch_person(
     api: &Api,
     id: TmdbId,
@@ -59,14 +80,9 @@ pub(crate) async fn fetch_person(
 ) -> Result<PersonDetails, Error> {
     let url = api.url(&format!("person/{}", id.get()));
     let body: PersonBody = send_json(net, |client| {
-        let builder = api.get(client, &url).timeout(DETAILS_TIMEOUT);
-        let mut request = builder.query(&[("append_to_response", "combined_credits")]);
+        let request = api.get(client, &url).timeout(DETAILS_TIMEOUT);
 
-        if let Some(language) = language.filter(|s| !s.is_empty()) {
-            request = request.query(&[("language", language)]);
-        }
-
-        request
+        request.query(&[("append_to_response", "combined_credits")]).query(language_query(language).as_slice())
     })
     .await?;
 
@@ -81,13 +97,9 @@ async fn fetch_collection(
 ) -> Result<Vec<CatalogItem>, Error> {
     let url = api.url(&format!("collection/{id}"));
     let body: CollectionBody = send_json(net, |client| {
-        let mut request = api.get(client, &url).timeout(DETAILS_TIMEOUT);
+        let request = api.get(client, &url).timeout(DETAILS_TIMEOUT);
 
-        if let Some(language) = language.filter(|s| !s.is_empty()) {
-            request = request.query(&[("language", language)]);
-        }
-
-        request
+        request.query(language_query(language).as_slice())
     })
     .await?;
 

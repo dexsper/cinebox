@@ -3,34 +3,49 @@
 pub(crate) mod discovery;
 pub(crate) mod images;
 pub(crate) mod jobs;
+mod kept_cards;
+pub(crate) mod last_sources;
 pub(crate) mod library;
 pub(crate) mod plugins;
+mod save_queue;
 pub(crate) mod settings_input;
+pub(crate) mod tmdb_cards;
 pub(crate) mod toasts;
+pub(crate) mod watch_saves;
 pub(crate) mod youtube;
 
 use std::collections::HashSet;
 use std::convert::Infallible;
+use std::error::Error;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
-use cinebox_core::{
-    LibraryMark, ListStatus, MediaKind, Settings, SettingsStore, Store, StoreError, TmdbId, allowed_image_sizes,
-};
+use cinebox_core::{LibraryMark, ListStatus, Settings, SettingsStore, Store, StoreError, allowed_image_sizes};
 use cinebox_player::{Features, Player};
 use cinebox_tmdb::ProxyInfo;
+use egui::Context;
 use egui_async::Bind;
 use rust_i18n::t;
+use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 
 use crate::platform::FilePick;
 use crate::screens::play::WatchCard;
 use crate::services::images::ImageCache;
+use crate::services::kept_cards::{KeptCards, StoredCards};
+use crate::services::last_sources::LastSources;
 use crate::services::library::Library;
 use crate::services::plugins::Plugins;
 use crate::services::settings_input::adopt_proxy_info;
+use crate::services::tmdb_cards::TmdbCards;
 use crate::services::toasts::Toasts;
+use crate::services::watch_saves::{WatchSaves, WatchWrite};
+use crate::title::{PluginCard, TitleId, TitleKey, TitleRef};
 use crate::widgets::poster::{Posters, TileMarks};
+
+/// How long the end of the app waits for what is not on the disk yet.
+const EXIT_PATIENCE: Duration = Duration::from_secs(3);
 
 pub(crate) struct Services {
     pub settings: Settings,
@@ -39,15 +54,20 @@ pub(crate) struct Services {
     pub load_error: Option<String>,
     pub save_error: Option<String>,
     pub images: ImageCache,
+    pub tmdb_cards: TmdbCards,
     pub toasts: Toasts,
     pub player: Option<Arc<dyn Player>>,
     pub library: Library,
     /// One for the app, so that the TV player it loads serves every trailer.
     pub youtube: Arc<cinebox_youtube::Resolver>,
     pub plugins: Plugins,
+    pub last_sources: LastSources,
+    /// Whoever reads where a title was left waits for it first. The history is read together with what is still in here.
+    pub watch_saves: WatchSaves,
+    kept_cards: KeptCards,
     /// How the file dialog ended, until the page that opened it takes this.
     pub picked_file: Option<FilePick>,
-    watched: HashSet<(MediaKind, TmdbId)>,
+    watched: HashSet<TitleId>,
     home_needs_refresh: bool,
     keyless_refusal: jobs::KeylessRefusal,
     proxy_answer: Bind<Option<ProxyInfo>, Infallible>,
@@ -62,9 +82,11 @@ impl Services {
         let upgraded = mark_existing_setup_onboarded(&mut settings);
         let db = open_app_db(&settings);
         let images = ImageCache::with_db(db.clone());
+        let tmdb_cards = TmdbCards::with_db(db.clone());
         let plugins = Plugins::system(&settings);
         let watched_keys = db.as_ref().and_then(|db| db_block_on(db.watched_keys()).ok());
-        let watched = watched_keys.unwrap_or_default().into_iter().collect();
+        let watched_keys = watched_keys.unwrap_or_default();
+        let watched = watched_keys.into_iter().map(|(kind, id)| TitleId::Tmdb { kind, id }).collect();
 
         let library = db
             .as_ref()
@@ -79,11 +101,15 @@ impl Services {
             load_error,
             save_error: None,
             images,
+            tmdb_cards,
             toasts: Toasts::default(),
             player,
             library,
             youtube: youtube::resolver(),
             plugins,
+            last_sources: LastSources::default(),
+            watch_saves: WatchSaves::default(),
+            kept_cards: KeptCards::default(),
             picked_file: None,
             watched,
             home_needs_refresh: false,
@@ -109,12 +135,16 @@ impl Services {
             db: Some(db.clone()),
             load_error: None,
             save_error: None,
-            images: ImageCache::with_db(Some(db)),
+            images: ImageCache::with_db(Some(Arc::clone(&db))),
+            tmdb_cards: TmdbCards::with_db(Some(db)),
             toasts: Toasts::default(),
             player: None,
             library: Library::default(),
             youtube: Arc::new(cinebox_youtube::Resolver::new("http://127.0.0.1:9", None)),
             plugins: Plugins::new(None),
+            last_sources: LastSources::default(),
+            watch_saves: WatchSaves::default(),
+            kept_cards: KeptCards::default(),
             picked_file: None,
             watched: HashSet::new(),
             home_needs_refresh: false,
@@ -146,55 +176,144 @@ impl Services {
     }
 
     #[must_use]
-    pub(crate) fn is_watched(&self, kind: MediaKind, id: TmdbId) -> bool {
-        self.watched.contains(&(kind, id))
+    pub(crate) fn is_watched<'a>(&self, title: impl Into<TitleRef<'a>>) -> bool {
+        let title = title.into();
+
+        self.watched.contains(&title as &dyn TitleKey)
     }
 
-    pub(crate) fn mark_watched(&mut self, kind: MediaKind, id: TmdbId) {
-        self.watched.insert((kind, id));
+    pub(crate) fn mark_watched(&mut self, title: impl Into<TitleId>) {
+        self.watched.insert(title.into());
         self.home_needs_refresh = true;
     }
 
-    #[must_use]
-    pub(crate) fn library_mark(&self, kind: MediaKind, id: TmdbId) -> LibraryMark {
-        self.library.mark(kind, id)
+    /// Does not wait for the disk, and Home shows it at once: see [`WatchSaves::push`].
+    pub(crate) fn save_watched(&mut self, writes: impl IntoIterator<Item = WatchWrite>) -> Option<JoinHandle<()>> {
+        let saving = self.watch_saves.push(writes, self.db.as_ref(), self.plugins.registry());
+        self.home_needs_refresh |= saving.is_some();
+
+        saving
     }
 
     #[must_use]
-    pub(crate) fn tile_marks(&self, kind: MediaKind, id: TmdbId) -> TileMarks {
-        TileMarks { watched: self.is_watched(kind, id), library: self.library_mark(kind, id) }
+    pub(crate) fn library_mark<'a>(&self, title: impl Into<TitleRef<'a>>) -> LibraryMark {
+        self.library.mark(title)
     }
 
-    /// Catalog tile posters at the size the settings ask for.
+    #[must_use]
+    pub(crate) fn tile_marks<'a>(&self, title: impl Into<TitleRef<'a>>) -> TileMarks {
+        let title = title.into();
+
+        TileMarks { watched: self.is_watched(title), library: self.library_mark(title) }
+    }
+
+    /// Tile posters at the size the settings ask for.
     #[must_use]
     pub(crate) fn posters(&self) -> Posters<'_> {
         Posters { images: &self.images, size: self.settings.tmdb.poster_size }
     }
 
     pub(crate) fn set_list_status(&mut self, card: &WatchCard, status: Option<ListStatus>) {
-        let item = card.item();
-        self.library.set_status(&item, card.section, status);
-        if let Some(db) = &self.db {
-            warn_library_write(db_block_on(db.set_library_status(&item, card.section, status)));
+        self.library.set_status(card, status);
+
+        match card {
+            WatchCard::Tmdb { item, section } => self.write_library(|db| db.set_library_status(item, *section, status)),
+            WatchCard::Plugin(card) => self.save_card_mark(card),
         }
     }
 
     pub(crate) fn set_liked(&mut self, card: &WatchCard, liked: bool) {
-        let item = card.item();
-        self.library.set_liked(&item, card.section, liked);
-        if let Some(db) = &self.db {
-            warn_library_write(db_block_on(db.set_library_liked(&item, card.section, liked)));
+        self.library.set_liked(card, liked);
+
+        match card {
+            WatchCard::Tmdb { item, section } => self.write_library(|db| db.set_library_liked(item, *section, liked)),
+            WatchCard::Plugin(card) => self.save_card_mark(card),
         }
     }
 
     pub(crate) fn mark_watching_if_unset(&mut self, card: &WatchCard) {
-        let item = card.item();
-        if !self.library.mark_watching_if_unset(&item, card.section) {
+        if !self.library.mark_watching_if_unset(card) {
             return;
         }
 
-        if let Some(db) = &self.db {
-            warn_library_write(db_block_on(db.mark_watching_if_unset(&item, card.section)));
+        match card {
+            WatchCard::Tmdb { item, section } => self.write_library(|db| db.mark_watching_if_unset(item, *section)),
+            WatchCard::Plugin(card) => self.save_card_mark(card),
+        }
+    }
+
+    fn write_library<'a, F>(&'a self, write: impl FnOnce(&'a Store) -> F)
+    where
+        F: Future<Output = Result<(), StoreError>>,
+    {
+        let Some(db) = self.db.as_deref() else { return };
+
+        if let Err(error) = db_block_on(write(db)) {
+            warn!(%error, "failed to save library entry");
+        }
+    }
+
+    fn save_card_mark(&mut self, card: &PluginCard) {
+        // Until the marks on the disk are known, the library keeps the change to put it on top of them.
+        let Some(mark) = self.library.settled_mark(card) else {
+            self.kept_cards.retry();
+            return;
+        };
+
+        if let Some(registry) = self.plugins.registry() {
+            self.kept_cards.save_mark(registry, card.clone(), mark);
+        }
+    }
+
+    /// Once a frame, after the plugins: takes in the marks and the history of their cards when the disk gives them.
+    pub(crate) fn poll_kept_cards(&mut self) {
+        if let Some(stored) = self.kept_cards.poll(self.plugins.registry()) {
+            self.add_stored_cards(stored);
+        }
+    }
+
+    fn add_stored_cards(&mut self, stored: StoredCards) {
+        let StoredCards { marked, watched } = stored;
+        self.watched.extend(watched);
+
+        for card in self.library.add_cards(marked) {
+            self.save_card_mark(&card);
+        }
+    }
+
+    /// Before the app exits: what the user has just watched or done with cards of plugins gets to the disk, and the
+    /// plugins stop.
+    pub(crate) fn close(&mut self) {
+        let saving = async { tokio::time::timeout(EXIT_PATIENCE, self.finish_saving()).await };
+
+        if db_block_on(saving).is_err() {
+            warn!("the disk is too slow, the last changes may be lost");
+        }
+
+        self.plugins.close();
+    }
+
+    async fn finish_saving(&mut self) {
+        self.settle_card_marks().await;
+        self.kept_cards.finish().await;
+        self.last_sources.finish().await;
+        self.watch_saves.finish().await;
+    }
+
+    // Early changes wait for the marks on the disk, and there is no frame any more to take those in.
+    async fn settle_card_marks(&mut self) {
+        if !self.library.has_unsettled_changes() {
+            return;
+        }
+
+        let Some(registry) = self.plugins.registry() else { return };
+
+        match kept_cards::read(registry).await {
+            Ok(stored) => self.add_stored_cards(stored),
+            Err(error) => {
+                let error: &dyn Error = &error;
+                warn!(error, "failed to read the marks of plugin cards, the changes of them are lost");
+            }
         }
     }
 
@@ -211,6 +330,9 @@ impl Services {
     }
 
     pub(crate) fn clear_tmdb_cache(&mut self) {
+        // Before the database, which an answer on its way would be written to again.
+        self.tmdb_cards.forget();
+
         if let Some(db) = &self.db {
             if let Err(error) = db_block_on(db.clear_tmdb()) {
                 error!(%error, "failed to clear tmdb cache");
@@ -239,6 +361,11 @@ impl Services {
     #[must_use]
     pub(crate) fn tmdb_ctx(&self) -> jobs::TmdbCtx {
         jobs::TmdbCtx::new(&self.settings, &self.keyless_refusal)
+    }
+
+    /// Once a frame, after the screens: see [`TmdbCards::end_frame`].
+    pub(crate) fn load_tmdb_cards(&mut self, ctx: &Context) {
+        self.tmdb_cards.end_frame(ctx, &self.settings, &self.keyless_refusal);
     }
 
     /// Asks the server at the TMDB proxy address whether it is a Cinebox proxy and needs a key.
@@ -314,7 +441,7 @@ impl Services {
         };
 
         for card in &outcome.started {
-            self.watched.insert((card.kind, card.id));
+            self.watched.insert(TitleId::from(card.id()));
             self.mark_watching_if_unset(card);
         }
 
@@ -346,12 +473,6 @@ fn open_app_db(settings: &Settings) -> Option<Arc<Store>> {
             error!(%error, "app database unavailable");
             None
         }
-    }
-}
-
-fn warn_library_write(result: Result<(), StoreError>) {
-    if let Err(error) = result {
-        warn!(%error, "failed to save library entry");
     }
 }
 
@@ -389,9 +510,10 @@ fn open_settings_store() -> (Option<SettingsStore>, Settings, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-    use cinebox_core::SecretString;
+    use cinebox_core::{CatalogItem, MediaKind, SecretString, Section, TmdbId};
 
     use super::*;
+    use crate::title::{plugin_card, plugin_title};
 
     #[test]
     fn configured_install_skips_the_wizard() {
@@ -412,6 +534,70 @@ mod tests {
 
         assert!(svc.torr_sync.is_idle());
         assert_eq!(svc.torr_sync_at, None);
+
+        Ok(())
+    }
+
+    fn matrix() -> TitleId {
+        TitleId::Tmdb { kind: MediaKind::Movie, id: TmdbId::new(603) }
+    }
+
+    fn matrix_card() -> WatchCard {
+        let item = CatalogItem {
+            id: TmdbId::new(603),
+            kind: MediaKind::Movie,
+            title: String::from("The Matrix"),
+            year: Some(1999),
+            vote: None,
+            poster_path: None,
+        };
+
+        WatchCard::Tmdb { item, section: Section::Movies }
+    }
+
+    fn card(item: &str) -> WatchCard {
+        WatchCard::Plugin(Box::new(plugin_card(item)))
+    }
+
+    #[test]
+    fn a_card_of_a_plugin_has_the_marks_of_a_tile() -> Result<(), StoreError> {
+        let db = Arc::new(db_block_on(Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+        svc.mark_watched(plugin_title("ch-101"));
+        svc.set_liked(&card("ch-101"), true);
+
+        let marks = svc.tile_marks(&plugin_title("ch-101"));
+
+        assert!(marks.watched);
+        assert!(marks.library.liked);
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_watched_title_leaves_a_card_with_the_same_id_unwatched() -> Result<(), StoreError> {
+        let db = Arc::new(db_block_on(Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+
+        svc.mark_watched(matrix());
+
+        assert!(svc.is_watched(&matrix()));
+        assert!(!svc.is_watched(&plugin_title("603")));
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_goes_to_the_database_and_a_card_of_a_plugin_does_not() -> Result<(), StoreError> {
+        let db = Arc::new(db_block_on(Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+
+        svc.set_list_status(&matrix_card(), Some(ListStatus::Planned));
+        svc.set_list_status(&card("ch-101"), Some(ListStatus::Planned));
+
+        let entries = db_block_on(db.library_entries())?;
+        let ids: Vec<TmdbId> = entries.iter().map(|entry| entry.item.id).collect();
+        assert_eq!(ids, vec![TmdbId::new(603)]);
 
         Ok(())
     }

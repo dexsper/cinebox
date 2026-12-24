@@ -7,7 +7,7 @@
 
 use egui::{Context, FocusDirection, Id, Rangef, Rect, Vec2, vec2};
 
-use super::{Candidate, Group, Hold, State};
+use super::{Candidate, Group, Hold, Reach, State};
 
 impl State {
     fn areas_of(&self, id: Id) -> &[Id] {
@@ -15,11 +15,21 @@ impl State {
         candidate.map_or(&[], |candidate| &candidate.areas)
     }
 
-    /// Where the D-pad sees `id`, which [`super::rest_at`] may set apart from
+    /// Where the D-pad sees `id`, which [`super::beside_page`] may set apart from
     /// where it is drawn (`drawn`).
     fn rect_of(&self, id: Id, drawn: Rect) -> Rect {
         let candidate = self.candidates.iter().find(|candidate| candidate.id == id);
         candidate.map_or(drawn, |candidate| candidate.rect)
+    }
+
+    /// Of a row of the menu beside the page.
+    fn reach_of(&self, id: Id) -> Option<Reach> {
+        self.candidates.iter().find(|candidate| candidate.id == id)?.reach
+    }
+
+    /// Not in the title bar nor in the menu beside the page.
+    fn is_on_page(&self, candidate: &Candidate) -> bool {
+        self.content.is_some_and(|content| content.intersects(candidate.rect))
     }
 
     fn group_mates(&self, id: Id) -> &[Id] {
@@ -173,6 +183,14 @@ pub(super) fn focused_shelf_stop(ctx: &Context, state: &State) -> Option<(Id, Id
     Some((shelf, focused))
 }
 
+/// The focused stop, if it is on the page beside the menu.
+pub(super) fn focused_page_stop(ctx: &Context, state: &State) -> Option<Id> {
+    let focused = ctx.memory(egui::Memory::focused)?;
+    let stop = state.candidates.iter().find(|candidate| candidate.id == focused)?;
+
+    state.is_on_page(stop).then_some(focused)
+}
+
 fn move_to(ctx: &Context, target: Id, press: &ArrowPress) {
     ctx.memory_mut(|mem| mem.request_focus(target));
     let sound = UiSound::Navigate { direction: press.direction, repeat: press.repeat };
@@ -184,6 +202,11 @@ fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: D
     let areas = state.areas_of(focused);
     let mates = state.group_mates(focused);
     let from = from.translate(scroll::glide_left(ctx, areas));
+
+    if let Some(reach) = state.reach_of(focused).filter(|_| direction == Direction::Right) {
+        return enter_page(ctx, state, from, reach);
+    }
+
     let shown = state.candidates.iter().filter(|target| is_shown(ctx, target, areas));
     let settled = shown.map(|target| settle(ctx, target)).collect::<Vec<_>>();
     let leaves_in_line = leaves_only_in_line(&settled, mates, areas, direction);
@@ -209,6 +232,46 @@ fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: D
     }
 
     nearest_group_beside(ctx, from, direction, &settled, &state.groups)
+}
+
+/// Right from a row of the menu beside the page, whether the menu scrolls or
+/// not. See [`super::beside_page`].
+fn enter_page(ctx: &Context, state: &State, from: Rect, reach: Reach) -> Option<Id> {
+    let shown = state.candidates.iter().filter(|target| is_shown(ctx, target, &[]));
+    let settled = shown.map(|target| settle(ctx, target)).collect::<Vec<_>>();
+    let is_open = |stop: &&Candidate| ctx.memory(|mem| mem.allows_interaction(stop.layer));
+    let on_page = settled.iter().filter(|stop| state.is_on_page(stop)).filter(is_open).collect::<Vec<_>>();
+
+    let Some(first) = on_page.first() else {
+        // Nothing to enter yet. The title bar is within the cone, but not level with any row.
+        return nearest_within(ctx, from, reach, settled.iter());
+    };
+
+    let last = state.page_stop.filter(|last| on_page.iter().any(|stop| stop.id == *last));
+
+    nearest_within(ctx, from, reach, on_page.iter().copied()).or(last).or(Some(first.id))
+}
+
+fn nearest_within<'a>(
+    ctx: &Context,
+    from: Rect,
+    reach: Reach,
+    candidates: impl Iterator<Item = &'a Candidate>,
+) -> Option<Id> {
+    match reach {
+        Reach::Cone => nearest(ctx, from, Direction::Right, candidates),
+        Reach::Level => first_level(from, candidates),
+    }
+}
+
+/// The start of the row to the right that `from` is level with.
+fn first_level<'a>(from: Rect, candidates: impl Iterator<Item = &'a Candidate>) -> Option<Id> {
+    let beside = candidates.filter(|stop| stop.rect.left() >= from.right());
+    let level = beside.filter(|stop| in_line(from, stop.rect, Direction::Right));
+    let places = level.map(|stop| (span_offset(stop.rect.y_range(), from.y_range()).abs(), stop.rect.left(), stop.id));
+    let first = places.min_by(|one, other| one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1)));
+
+    first.map(|(_, _, id)| id)
 }
 
 /// While a page glides to its top, what is on it counts where it will be:

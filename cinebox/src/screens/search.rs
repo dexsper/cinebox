@@ -1,12 +1,13 @@
 //! Name-search results: tabbed poster grid with TMDB page loads on scroll.
 
-use cinebox_core::UiLanguage;
+use cinebox_core::{CatalogItem, UiLanguage};
 use cinebox_tmdb::SearchKind;
 use egui::Ui;
 use rust_i18n::t;
 
 use super::gate;
-use super::paged::{self, PagedGrid};
+use super::paged::{self, GridStyle, PagedGrid};
+use super::tile::Tiled;
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::services::{Services, jobs};
@@ -49,7 +50,7 @@ impl SearchTab {
 pub(crate) struct SearchScreen {
     query: String,
     tab: SearchTab,
-    tabs: [PagedGrid; 3],
+    tabs: [PagedGrid<CatalogItem>; 3],
     lang: Option<UiLanguage>,
     is_scroll_reset: bool,
 }
@@ -143,7 +144,8 @@ impl SearchScreen {
         let mut action = None;
 
         scroll::page(ui, ("search-page", tab as u8), is_scroll_reset, |ui| {
-            action = paged::tile_grid(ui, svc, theme, &grid.items);
+            let pressed = paged::tile_grid(ui, svc, theme, &grid.items, GridStyle::default());
+            action = pressed.map(Tiled::open);
             is_near_end = paged::is_end_in_view(ui);
 
             if is_loading {
@@ -200,11 +202,11 @@ impl SearchScreen {
         }
     }
 
-    fn current(&self) -> &PagedGrid {
+    fn current(&self) -> &PagedGrid<CatalogItem> {
         &self.tabs[self.tab.index()]
     }
 
-    fn current_mut(&mut self) -> &mut PagedGrid {
+    fn current_mut(&mut self) -> &mut PagedGrid<CatalogItem> {
         &mut self.tabs[self.tab.index()]
     }
 }

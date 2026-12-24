@@ -1,27 +1,30 @@
 //! Full-shelf grid: items already on the shelf, then extra TMDB pages on scroll.
 
-use cinebox_core::{CatalogItem, UiLanguage};
+use cinebox_core::UiLanguage;
+use cinebox_plugins::CardShape;
 use cinebox_tmdb::ShelfId;
 use egui::Ui;
 
 use super::gate;
 use crate::app::nav::NavAction;
-use crate::screens::paged::{GridView, PagedGrid, Source};
+use crate::screens::paged::{GridPage, GridView, PagedGrid, Source};
 use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
+use crate::title::TitleCard;
 use crate::widgets::heading;
 
 #[derive(Default)]
 pub(crate) struct CategoryScreen {
     id: Option<ShelfId>,
-    grid: PagedGrid,
+    /// Only a local shelf has cards of plugins.
+    grid: PagedGrid<TitleCard>,
     lang: Option<UiLanguage>,
     is_scroll_reset: bool,
 }
 
 impl CategoryScreen {
-    pub(crate) fn seed(&mut self, id: ShelfId, items: Vec<CatalogItem>) {
+    pub(crate) fn seed(&mut self, id: ShelfId, items: Vec<TitleCard>) {
         let source = if id.is_remote() { Source::Remote } else { Source::Local };
 
         self.id = Some(id);
@@ -51,12 +54,17 @@ impl CategoryScreen {
         };
 
         let is_scroll_reset = std::mem::take(&mut self.is_scroll_reset);
-        let view = GridView { scroll_salt: ("category-page", id.as_key()), is_scroll_reset, header };
+        let scroll_salt = ("category-page", id.as_key());
+        let view = GridView { scroll_salt, is_scroll_reset, header, shape: CardShape::Poster, is_renewing: false };
         let out = self.grid.ui(ui, svc, theme, view);
 
         if out.is_page_wanted {
             let tmdb = svc.tmdb_ctx();
-            self.grid.request(move |page| jobs::load_catalog_page(tmdb, id, page));
+            self.grid.request(move |page| async move {
+                let page = jobs::load_catalog_page(tmdb, id, page).await?;
+
+                Ok(GridPage::from(page).map(TitleCard::Tmdb))
+            });
         }
 
         out.action

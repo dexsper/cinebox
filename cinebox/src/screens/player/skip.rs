@@ -63,8 +63,16 @@ pub(super) struct Playhead {
     pub is_paused: bool,
 }
 
+/// What the segments were looked up for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    NotYet,
+    /// `None` for a title that TMDB does not know, which has only its chapter marks.
+    For(Option<SkipTarget>),
+}
+
 pub(super) struct SkipState {
-    requested_for: Option<SkipTarget>,
+    lookup: Lookup,
     /// From the file's own chapter marks; preferred over `segments` per kind.
     chapter_segments: Option<MediaSegments>,
     pub segments: Bind<Option<MediaSegments>, JobError>,
@@ -77,7 +85,7 @@ pub(super) struct SkipState {
 impl Default for SkipState {
     fn default() -> Self {
         Self {
-            requested_for: None,
+            lookup: Lookup::NotYet,
             chapter_segments: None,
             segments: Bind::new(true),
             choices: Bind::new(true),
@@ -90,7 +98,7 @@ impl Default for SkipState {
 
 impl SkipState {
     pub(super) fn reset(&mut self) {
-        self.requested_for = None;
+        self.lookup = Lookup::NotYet;
         self.chapter_segments = None;
         self.segments.abort();
         self.segments.clear();
@@ -102,8 +110,14 @@ impl SkipState {
     }
 
     /// Called every frame of playback. The time to seek to, in seconds, when an
-    /// auto-skip fires this frame.
-    pub(super) fn tick(&mut self, now: f64, playhead: Playhead, target: SkipTarget, svc: &Services) -> Option<f64> {
+    /// auto-skip fires this frame. Without a `target` only the file itself can say what to skip.
+    pub(super) fn tick(
+        &mut self,
+        now: f64,
+        playhead: Playhead,
+        target: Option<SkipTarget>,
+        svc: &Services,
+    ) -> Option<f64> {
         self.maybe_start_fetch(playhead.duration_secs, target, svc);
         self.poll_results();
 
@@ -115,21 +129,25 @@ impl SkipState {
         self.tick_countdown(now, playhead.duration_secs)
     }
 
-    fn maybe_start_fetch(&mut self, duration_secs: f64, target: SkipTarget, svc: &Services) {
+    fn maybe_start_fetch(&mut self, duration_secs: f64, target: Option<SkipTarget>, svc: &Services) {
         if duration_secs <= 0.0 {
             return;
         }
 
-        if self.requested_for == Some(target) {
+        let lookup = Lookup::For(target);
+
+        if self.lookup == lookup {
             return;
         }
 
-        self.requested_for = Some(target);
+        self.lookup = lookup;
         let duration_ms = secs_to_ms(duration_secs);
 
         self.chapter_segments = svc.player.as_deref().and_then(|player| read_chapter_segments(player, duration_ms));
 
-        self.request_segments(duration_ms, target, &svc.settings, svc.db.as_ref());
+        if let Some(target) = target {
+            self.request_segments(duration_ms, target, &svc.settings, svc.db.as_ref());
+        }
     }
 
     fn request_segments(&mut self, duration_ms: u64, target: SkipTarget, settings: &Settings, db: Option<&Arc<Store>>) {
@@ -352,4 +370,28 @@ fn chapter_mark(chapter: &Chapter) -> ChapterMark<'_> {
     let title = chapter.title.as_deref().unwrap_or_default();
 
     ChapterMark { start_ms, title }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::db_block_on;
+
+    const PLAYHEAD: Playhead = Playhead { time_secs: 30.0, duration_secs: 2_400.0, is_paused: false };
+
+    #[test]
+    fn chapter_marks_count_for_a_title_that_tmdb_does_not_know() {
+        let db = Arc::new(db_block_on(Store::memory()).unwrap());
+        let svc = Services::test_with_db(db);
+        let marks = [ChapterMark { start_ms: 0, title: "Intro" }, ChapterMark { start_ms: 90_000, title: "Part 1" }];
+        let mut state = SkipState::default();
+        state.tick(0.0, PLAYHEAD, None, &svc);
+        // The player of the tests has no file to read them from.
+        state.chapter_segments = segments_from_chapters(&marks, 2_400_000);
+
+        state.tick(0.1, PLAYHEAD, None, &svc);
+
+        assert_eq!(state.on_skip(PLAYHEAD.duration_secs), Some((90.0, SegmentType::Intro)));
+        assert!(state.segments.is_idle(), "nobody is asked about a title without an id");
+    }
 }

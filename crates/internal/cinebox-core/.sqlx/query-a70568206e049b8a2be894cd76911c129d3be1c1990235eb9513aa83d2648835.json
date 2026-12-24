@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT kind, id, status, liked, section, title, poster_path, year, vote\n            FROM library\n            ORDER BY updated_at DESC, rowid DESC\n            ",
+  "query": "\n            SELECT kind, id, status, liked, section, title, poster_path, year, vote, updated_at\n            FROM library\n            ORDER BY updated_at DESC, rowid DESC\n            ",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,17 @@
             "name": "vote"
           }
         }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "library",
+            "name": "updated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -115,8 +126,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "4ea8c5699924687b7ea5a5e1fe2bd891272b249ac7aaa2b69e2fb297733aee04"
+  "hash": "a70568206e049b8a2be894cd76911c129d3be1c1990235eb9513aa83d2648835"
 }

@@ -108,9 +108,13 @@ sources:
   found: "Найдено"
   not_found: "Не найдено"
   set_up_parser: "Настройте парсер"
+  no_title: "В этом источнике не найдено"
   no_releases: "В этом источнике нет вариантов"
   no_files: "В этом варианте нет файлов"
   plugin_settings: "Настройки плагина"
+card:
+  not_installed: "Плагин этой карточки не установлен"
+  no_sources: "В плагине нет источников для просмотра"
 player:
   preloading: "Буферизация…"
   preparing: "Получение ссылки…"

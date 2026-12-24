@@ -20,11 +20,11 @@ use crate::catalog::{HomeCatalog, HomeRow, HomeRowId};
 use crate::paths;
 
 pub use types::{
-    CONFIG_TTL, CacheHit, CacheKey, DETAILS_TTL, HOME_FAST_TTL, HOME_SLOW_TTL, KIND_CONFIG, KIND_HOME, KIND_MEDIA,
-    KIND_PERSON, KIND_SEASON, KIND_SKIP, MAX_AGE, RECENT_RELEASE_LIMIT, RECENT_ROW_LIMIT, SEARCH_HISTORY_LIMIT,
-    SEASON_TTL, SKIP_SEGMENTS_TTL, ServerMatch, TorrentPlaybackPrefs, WatchHistoryEntry, WatchKey, allowed_image_sizes,
-    home_ttl, image_size_key, language_key, media_cache_id, media_kind_from_key, media_kind_key, media_ttl,
-    person_cache_id, season_cache_id,
+    CONFIG_TTL, CacheHit, CacheKey, DETAILS_TTL, HOME_FAST_TTL, HOME_SLOW_TTL, KIND_CARD, KIND_CONFIG, KIND_HOME,
+    KIND_MEDIA, KIND_PERSON, KIND_SEASON, KIND_SKIP, MAX_AGE, RECENT_RELEASE_LIMIT, RECENT_ROW_LIMIT,
+    SEARCH_HISTORY_LIMIT, SEASON_TTL, SKIP_SEGMENTS_TTL, ServerMatch, TorrentPlaybackPrefs, WatchHistoryEntry,
+    WatchKey, WatchedTitle, allowed_image_sizes, card_ttl, home_ttl, image_size_key, language_key, media_cache_id,
+    media_kind_from_key, media_kind_key, media_ttl, person_cache_id, season_cache_id, unix_now,
 };
 
 /// Failures opening or talking to the local database.
@@ -243,7 +243,6 @@ mod tests {
     use crate::ids::{MediaKind, TmdbId};
     use crate::section::Section;
     use crate::settings::{PosterSize, VideoScale};
-    use types::unix_now;
 
     fn sample_item(path: &str) -> CatalogItem {
         CatalogItem {
@@ -569,6 +568,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_watched_title_has_the_time_it_was_watched() -> Result<(), StoreError> {
+        let store = Store::memory().await?;
+        store.import_watch_history(&history_entry(1, "Watched there"), "aa", 200).await?;
+
+        let watched = store.watched_titles(10, None).await?;
+
+        assert_eq!(watched[0].item.id, TmdbId::new(1));
+        assert_eq!(watched[0].updated_at, 200);
+
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn an_unstarted_import_keeps_the_local_position_and_badge() -> Result<(), StoreError> {
         let store = Store::memory().await?;
         store.upsert_watch_history(&history_entry(1, "Started"), None).await?;
@@ -581,6 +593,47 @@ mod tests {
         let keys = store.watched_keys().await?;
         assert_eq!(store.recently_watched(10, None).await?.len(), 2);
         assert_eq!(keys, vec![(MediaKind::Movie, TmdbId::new(1))]);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_title_noted_without_a_position_keeps_all_but_its_time() -> Result<(), StoreError> {
+        let store = Store::memory().await?;
+        let episode = WatchHistoryEntry {
+            kind: MediaKind::Tv,
+            season: Some(1),
+            episode: Some(2),
+            episode_title: Some(String::from("The Kingsroad")),
+            ..history_entry(1, "Show")
+        };
+        store.upsert_watch_history(&episode, None).await?;
+        sqlx::query("UPDATE watch_history SET updated_at = 100").execute(&store.pool).await?;
+
+        let live = WatchHistoryEntry { season: Some(3), episode: Some(4), title: String::from("Live"), ..episode };
+        store.note_watched(&live).await?;
+
+        let columns = "SELECT title, season, episode, episode_title, time, duration FROM watch_history";
+        let kept: (String, u32, u32, String, f64, f64) = sqlx::query_as(columns).fetch_one(&store.pool).await?;
+        let watched = store.watched_titles(10, None).await?;
+        assert_eq!(kept, (String::from("Show"), 1, 2, String::from("The Kingsroad"), 12.0, 7200.0));
+        assert!(watched[0].updated_at > 100);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_title_noted_without_a_position_is_on_top_and_has_no_badge() -> Result<(), StoreError> {
+        let store = Store::memory().await?;
+        store.note_watched(&history_entry(1, "Channel")).await?;
+        store.upsert_watch_history(&history_entry(2, "Film"), None).await?;
+
+        // All in the same second, most of the time.
+        store.note_watched(&history_entry(1, "Channel")).await?;
+
+        let ids: Vec<TmdbId> = store.recently_watched(10, None).await?.iter().map(|item| item.id).collect();
+        assert_eq!(ids, [TmdbId::new(1), TmdbId::new(2)]);
+        assert_eq!(store.watched_keys().await?, [(MediaKind::Movie, TmdbId::new(2))]);
 
         Ok(())
     }

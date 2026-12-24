@@ -3,37 +3,44 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cinebox_core::{MediaKind, Store, TorrentPlaybackPrefs, WatchHistoryEntry, WatchKey};
-use cinebox_plugins::{FileKey, Position, Progress, ProgressEvent, Registry, ReleaseKey};
+use cinebox_core::{MediaKind, TorrentPlaybackPrefs, WatchHistoryEntry, WatchKey};
+use cinebox_plugins::{Position, Progress, ProgressEvent, ReleaseKey};
+use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
-use crate::app::nav::MediaRef;
-use crate::screens::play::PluginPlay;
-use crate::services::Services;
-use crate::services::jobs;
+use crate::screens::play::{PluginPlay, WatchCard};
+use crate::services::watch_saves::{PluginWrite, TitleWrite, WatchWrite};
+use crate::services::{Services, jobs};
 
 use super::plugin_events::PluginEvents;
 use super::{PlayerPhase, PlayerScreen, PlayerState};
 
-/// Where a file of a plugin was left, on its way to the disk.
-struct PositionWrite {
-    place: Option<PlaceWrite>,
+/// How often the progress is saved while a video plays.
+const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
-    /// `None` for an episode without numbers, which the history cannot tell from the others.
-    history: Option<HistoryWrite>,
+/// The last time that the progress was saved.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SavedProgress {
+    at: Instant,
+
+    /// `false` for a video that had no [`Place`] yet, or never has one.
+    has_place: bool,
 }
 
-enum PlaceWrite {
-    /// In the timeline that torrents share.
-    Shared { db: Arc<Store>, key: WatchKey, time: f64, duration: f64 },
-
-    /// Apart from it, for a file that only its plugin can name.
-    Own { registry: Arc<Registry>, key: FileKey, position: Position },
+/// Where a video can be gone on from, in seconds.
+#[derive(Debug, Clone, Copy, Default)]
+struct Place {
+    time: f64,
+    duration: f64,
 }
 
-struct HistoryWrite {
-    db: Arc<Store>,
-    entry: WatchHistoryEntry,
+impl Place {
+    /// `None` for a live stream. Also for a video of unknown length, which would wipe the place stored before.
+    fn of(state: &PlayerState) -> Option<Self> {
+        let has_place = !state.is_live() && state.duration > 0.0;
+
+        has_place.then_some(Self { time: state.time, duration: state.duration })
+    }
 }
 
 // Zero for a negative or non-finite number.
@@ -60,92 +67,64 @@ fn save_plugin_prefs(svc: &Services, key: ReleaseKey, prefs: TorrentPlaybackPref
     });
 }
 
-impl PlaceWrite {
-    fn new(svc: &Services, state: &PlayerState, shared: Option<WatchKey>) -> Option<Self> {
-        let Some(key) = shared else { return Self::own(svc, state) };
+/// The key torrents save the same video under. `None` for one that only its plugin can name.
+fn shared_key(state: &PlayerState) -> Option<WatchKey> {
+    let title = state.card.id().tmdb()?;
+    let files = state.files();
 
-        Some(Self::Shared { db: svc.db.clone()?, key, time: state.time, duration: state.duration })
-    }
-
-    fn own(svc: &Services, state: &PlayerState) -> Option<Self> {
-        let registry = Arc::clone(svc.plugins.registry()?);
-        let key = state.source.plugin()?.file_key()?;
-        let position = Position { time: to_duration(state.time), duration: to_duration(state.duration) };
-
-        Some(Self::Own { registry, key, position })
-    }
-
-    async fn run(self) {
-        match self {
-            Self::Shared { db, key, time, duration } => {
-                if let Err(error) = db.upsert_watch_timeline(key, time, duration).await {
-                    warn!(%error, "failed to save watch timeline");
-                }
-            }
-            Self::Own { registry, key, position } => {
-                if let Err(error) = registry.set_position(&key, position).await {
-                    warn!(%error, "failed to save the position of a plugin's file");
-                }
-            }
-        }
-    }
+    jobs::shared_key(title, files.get(state.file_index())?, files.len())
 }
 
-impl HistoryWrite {
-    fn new(svc: &Services, state: &PlayerState) -> Option<Self> {
-        let db = svc.db.clone()?;
-        let file = state.files().get(state.file_index())?;
-        let is_film = state.card.kind == MediaKind::Movie;
-        let entry = WatchHistoryEntry {
-            kind: state.card.kind,
-            id: state.card.id,
-            section: state.card.section,
-            title: state.card.title.clone(),
-            poster_path: state.card.poster_path.clone(),
-            year: state.card.year,
-            vote: state.card.vote,
-            // A film is looked up without numbers, even when the plugin gave some.
-            season: file.season.filter(|_| !is_film),
-            episode: file.episode.filter(|_| !is_film),
-            episode_title: Some(file.title.clone()),
-            time: state.time,
-            duration: state.duration,
-        };
+fn place_write(state: &PlayerState, place: Place) -> Option<WatchWrite> {
+    let Place { time, duration } = place;
 
-        Some(Self { db, entry })
+    if let Some(key) = shared_key(state) {
+        return Some(WatchWrite::Title(TitleWrite::Place { key, time, duration }));
     }
 
-    async fn run(self) {
-        if let Err(error) = self.db.upsert_watch_history(&self.entry, None).await {
-            warn!(%error, "failed to save watch history");
-        }
-    }
+    let key = state.source.plugin()?.file_key()?;
+    let position = Position { time: to_duration(time), duration: to_duration(duration) };
+
+    Some(WatchWrite::Plugin(PluginWrite::Place { key, position }))
 }
 
-impl PositionWrite {
-    fn new(svc: &Services, state: &PlayerState) -> Option<Self> {
-        let files = state.files();
-        let file = files.get(state.file_index())?;
-        let title = MediaRef { kind: state.card.kind, id: state.card.id };
-        let shared = jobs::shared_key(title, file, files.len());
+/// `None` for an episode without numbers, which the history cannot tell from the others.
+fn history_write(state: &PlayerState, place: Option<Place>) -> Option<WatchWrite> {
+    let (item, section) = match &state.card {
+        WatchCard::Tmdb { item, section } => (item, *section),
+        // `cinebox.sqlite` never gets a card that only its plugin knows.
+        WatchCard::Plugin(card) => return Some(WatchWrite::Plugin(PluginWrite::History(card.as_ref().clone()))),
+    };
 
-        let is_listed = shared.is_some() || title.kind == MediaKind::Movie;
-        let history = if is_listed { HistoryWrite::new(svc, state) } else { None };
-        let place = PlaceWrite::new(svc, state, shared);
-        let has_work = place.is_some() || history.is_some();
-
-        has_work.then_some(Self { place, history })
+    let is_film = item.kind == MediaKind::Movie;
+    if !is_film && shared_key(state).is_none() {
+        return None;
     }
 
-    async fn run(self) {
-        if let Some(place) = self.place {
-            place.run().await;
-        }
+    let file = state.files().get(state.file_index())?;
+    let Place { time, duration } = place.unwrap_or_default();
+    let entry = WatchHistoryEntry {
+        kind: item.kind,
+        id: item.id,
+        section,
+        title: item.title.clone(),
+        poster_path: item.poster_path.clone(),
+        year: item.year,
+        vote: item.vote,
+        // A film is looked up without numbers, even when the plugin gave some.
+        season: file.season.filter(|_| !is_film),
+        episode: file.episode.filter(|_| !is_film),
+        episode_title: Some(file.title.clone()),
+        time,
+        duration,
+    };
 
-        if let Some(history) = self.history {
-            history.run().await;
-        }
-    }
+    let write = match place {
+        Some(_) => TitleWrite::History { entry, hash: None },
+        None => TitleWrite::HistoryWithoutPlace(entry),
+    };
+
+    Some(WatchWrite::Title(write))
 }
 
 impl PlayerScreen {
@@ -179,19 +158,28 @@ impl PlayerScreen {
         });
     }
 
-    /// Persists progress off the UI thread; the returned handle is only
-    /// awaited by tests.
-    pub(super) fn save_progress(&mut self, svc: &mut Services, force: bool) -> Option<tokio::task::JoinHandle<()>> {
-        if !force {
-            let recent = self.progress_saved_at.is_some_and(|at| at.elapsed() < Duration::from_secs(10));
+    fn is_progress_fresh(&self) -> bool {
+        let Some(last) = self.last_progress else { return false };
 
-            if recent {
-                return None;
-            }
+        let is_recent = last.at.elapsed() < SAVE_INTERVAL;
+        if last.has_place {
+            return is_recent;
+        }
+
+        // The length may come after the first picture, and the place is not to wait for the next time then.
+        let has_place = matches!(&self.phase, Some(PlayerPhase::Playing(state)) if Place::of(state).is_some());
+
+        is_recent && !has_place
+    }
+
+    /// Does not wait for the disk: the handle ends once the progress is there.
+    pub(super) fn save_progress(&mut self, svc: &mut Services, force: bool) -> Option<JoinHandle<()>> {
+        if !force && self.is_progress_fresh() {
+            return None;
         }
 
         if self.plugin_play().is_some() {
-            return self.save_plugin_progress(svc);
+            return self.save_plugin_progress(svc, force);
         }
 
         let (entry, hash, time, duration, card, file_id) = {
@@ -216,16 +204,17 @@ impl PlayerScreen {
             let hash = state.torrent_hash()?.to_owned();
             let time = state.time;
             let duration = state.duration;
-            let kind = state.card.kind;
-            let id = state.card.id;
+            // Only titles of TMDB have torrents.
+            let WatchCard::Tmdb { item, section } = &state.card else { return None };
+
             let entry = WatchHistoryEntry {
-                kind,
-                id,
-                section: state.card.section,
-                title: state.card.title.clone(),
-                poster_path: state.card.poster_path.clone(),
-                year: state.card.year,
-                vote: state.card.vote,
+                kind: item.kind,
+                id: item.id,
+                section: *section,
+                title: item.title.clone(),
+                poster_path: item.poster_path.clone(),
+                year: item.year,
+                vote: item.vote,
                 season,
                 episode,
                 episode_title: Some(episode_title),
@@ -238,37 +227,19 @@ impl PlayerScreen {
             (entry, hash, time, duration, state.card.clone(), file_id)
         };
 
-        let key = WatchKey { kind: card.kind, id: card.id, season: entry.season, episode: entry.episode };
+        let key = WatchKey { kind: entry.kind, id: entry.id, season: entry.season, episode: entry.episode };
         let track = svc.settings.torrserver.is_tracking_position();
 
-        let db_job = svc.db.clone().map(|db| {
-            let history_hash = hash.clone();
+        let place = TitleWrite::Place { key, time, duration };
+        let history = TitleWrite::History { entry, hash: Some(hash.clone()) };
+        // What goes to `/viewed` below is this device's own, so the sync must not take it back in.
+        let sent = track.then(|| TitleWrite::SentPlace { hash: hash.clone(), file_id, time });
+        let writes = [Some(place), Some(history), sent].into_iter().flatten();
+        let db_job = svc.save_watched(writes.map(WatchWrite::Title));
 
-            egui_async::bind::ASYNC_RUNTIME.spawn(async move {
-                let timeline = db.upsert_watch_timeline(key, time, duration);
-
-                if let Err(error) = timeline.await {
-                    warn!(%error, "failed to save watch timeline");
-                }
-
-                if let Err(error) = db.upsert_watch_history(&entry, Some(&history_hash)).await {
-                    warn!(%error, "failed to save watch history");
-                }
-
-                // What goes to `/viewed` below is this device's own, so the sync must not take it back in.
-                if !track {
-                    return;
-                }
-
-                if let Err(error) = db.put_viewed_seen(&history_hash, file_id, time).await {
-                    warn!(%error, "failed to record the sent server position");
-                }
-            })
-        });
-
-        svc.mark_watched(key.kind, key.id);
+        svc.mark_watched(card.id());
         svc.mark_watching_if_unset(&card);
-        self.progress_saved_at = Some(Instant::now());
+        self.last_progress = Some(SavedProgress { at: Instant::now(), has_place: true });
 
         if !track {
             return db_job;
@@ -312,36 +283,64 @@ impl PlayerScreen {
         }
     }
 
-    fn save_plugin_progress(&mut self, svc: &mut Services) -> Option<tokio::task::JoinHandle<()>> {
+    /// Any video that has played gets into the history. One with a place to go on from also has the place saved, and is
+    /// being watched from then on.
+    fn save_plugin_progress(&mut self, svc: &mut Services, force: bool) -> Option<JoinHandle<()>> {
+        // The lists keep the section that a title came with, so a guess waits for the details as long as it can.
+        let is_card_known = force || self.details.is_none();
+
         let Some(PlayerPhase::Playing(state)) = &mut self.phase else { return None };
 
-        // A live stream has no place to keep, and one without a duration would wipe the stored one.
-        if state.error.is_some() || state.source.is_live() || state.duration <= 0.0 {
+        let place = Place::of(state);
+        let has_played = place.is_some() || state.has_run;
+
+        if state.error.is_some() || !has_played {
             return None;
+        }
+
+        let place_write = place.and_then(|place| place_write(state, place));
+        let writes = [place_write, history_write(state, place)];
+        let db_job = svc.save_watched(writes.into_iter().flatten());
+
+        // After a restart a title of TMDB without a place has no badge either, see `Store::watched_keys`.
+        if place.is_some() || matches!(state.card, WatchCard::Plugin(_)) {
+            svc.mark_watched(state.card.id());
+        }
+
+        self.last_progress = Some(SavedProgress { at: Instant::now(), has_place: place.is_some() });
+
+        if place.is_none() {
+            return db_job;
         }
 
         state.source.set_current_timecode(state.time);
 
-        let write = PositionWrite::new(svc, state);
-        svc.mark_watched(state.card.kind, state.card.id);
-        svc.mark_watching_if_unset(&state.card);
-        self.progress_saved_at = Some(Instant::now());
+        if is_card_known {
+            svc.mark_watching_if_unset(&state.card);
+        }
+
         self.tell_plugin(svc, ProgressEvent::Position);
 
-        Some(egui_async::bind::ASYNC_RUNTIME.spawn(write?.run()))
+        db_job
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use cinebox_core::WatchKey;
 
     use super::super::preparing::tests::{plugin_spec, stream};
     use super::super::tests::{spec, youtube_spec};
     use super::super::{LoadSpec, PlayerPhase, PlayerScreen, PlayerState};
+    use crate::app::nav::MediaRef;
+    use crate::screens::play::WatchCard;
+    use crate::services::plugins::tests::TestPlugin;
+    use crate::services::watch_saves::{PluginWrite, WatchSaves, WatchWrite};
     use crate::services::{Services, db_block_on};
+    use crate::title::{TitleId, plugin_card, plugin_title};
 
     #[test]
     fn save_progress_upserts_by_media_id() -> Result<(), cinebox_core::StoreError> {
@@ -373,7 +372,7 @@ mod tests {
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].id, id);
         assert_eq!(recent[0].title, "Show");
-        assert!(svc.is_watched(kind, id));
+        assert!(svc.is_watched(&TitleId::Tmdb { kind, id }));
 
         Ok(())
     }
@@ -452,7 +451,8 @@ mod tests {
         let job = screen.save_progress(&mut svc, true).unwrap();
         db_block_on(job).unwrap();
 
-        let key = WatchKey { kind: episode.card.kind, id: episode.card.id, season: Some(1), episode: Some(2) };
+        let MediaRef { kind, id } = episode.card.id().tmdb().unwrap();
+        let key = WatchKey { kind, id, season: Some(1), episode: Some(2) };
         let timeline = db_block_on(db.get_watch_timeline(key))?;
         assert_eq!(timeline, Some((42.0, 2400.0)));
 
@@ -483,16 +483,13 @@ mod tests {
 
         screen.save_progress(&mut svc, true);
 
-        assert!(svc.is_watched(episode.card.kind, episode.card.id));
+        assert!(svc.is_watched(episode.card.id()));
 
         Ok(())
     }
 
     fn film_in_parts() -> LoadSpec {
-        let mut film = plugin_spec();
-        film.card.kind = cinebox_core::MediaKind::Movie;
-
-        film
+        LoadSpec { card: youtube_spec().card, ..plugin_spec() }
     }
 
     #[test]
@@ -508,7 +505,8 @@ mod tests {
         let job = screen.save_progress(&mut svc, true).unwrap();
         db_block_on(job).unwrap();
 
-        let key = WatchKey { kind: film.card.kind, id: film.card.id, season: None, episode: None };
+        let MediaRef { kind, id } = film.card.id().tmdb().unwrap();
+        let key = WatchKey { kind, id, season: None, episode: None };
         let timeline = db_block_on(db.get_watch_timeline(key))?;
         assert_eq!(timeline, Some((42.0, 2400.0)));
 
@@ -525,7 +523,8 @@ mod tests {
         let job = screen.save_progress(&mut svc, true).unwrap();
         db_block_on(job).unwrap();
 
-        let key = WatchKey { kind: film.card.kind, id: film.card.id, season: None, episode: None };
+        let MediaRef { kind, id } = film.card.id().tmdb().unwrap();
+        let key = WatchKey { kind, id, season: None, episode: None };
         assert_eq!(db_block_on(db.get_watch_timeline(key))?, None);
         assert_eq!(db_block_on(db.recently_watched(10, None))?.len(), 1);
 
@@ -544,6 +543,39 @@ mod tests {
         assert!(job.is_none());
         let recent = db_block_on(db.recently_watched(10, None))?;
         assert_eq!(recent, Vec::new());
+
+        Ok(())
+    }
+
+    fn plugin_card_spec() -> LoadSpec {
+        LoadSpec { card: WatchCard::Plugin(Box::new(plugin_card("ch-101"))), ..plugin_spec() }
+    }
+
+    #[test]
+    fn a_card_of_a_plugin_stays_out_of_the_shared_history() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        let mut screen = playing(&plugin_card_spec());
+
+        let job = screen.save_progress(&mut svc, true);
+
+        // Without open plugins there is nowhere else to write.
+        assert!(job.is_none());
+        assert_eq!(db_block_on(db.recently_watched(10, None))?, Vec::new());
+        assert_eq!(db_block_on(db.library_entries())?, Vec::new());
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_card_of_a_plugin_is_marked_watched() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+        let mut screen = playing(&plugin_card_spec());
+
+        screen.save_progress(&mut svc, true);
+
+        assert!(svc.is_watched(&plugin_title("ch-101")));
 
         Ok(())
     }
@@ -588,7 +620,211 @@ mod tests {
         let job = screen.save_progress(&mut svc, true);
 
         assert!(job.is_none());
-        assert!(!svc.is_watched(live.card.kind, live.card.id));
+        assert!(!svc.is_watched(live.card.id()));
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_watched_card_of_a_plugin_is_kept_by_the_plugins() -> Result<(), cinebox_core::StoreError> {
+        let mut installed = TestPlugin::new("watched-card");
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        std::mem::swap(&mut svc.plugins, &mut installed.plugins);
+        let mut screen = playing(&plugin_card_spec());
+
+        let job = screen.save_progress(&mut svc, true).unwrap();
+        db_block_on(job).unwrap();
+
+        let registry = Arc::clone(svc.plugins.registry().unwrap());
+        std::mem::swap(&mut svc.plugins, &mut installed.plugins);
+        let watched = db_block_on(registry.watched_cards(10)).unwrap();
+        let cards: Vec<_> = watched.into_iter().map(|watched| watched.card).collect();
+        assert_eq!(cards, vec![plugin_card("ch-101").to_card()]);
+        assert_eq!(db_block_on(db.recently_watched(10, None))?, Vec::new());
+
+        Ok(())
+    }
+
+    #[test]
+    fn the_history_of_a_title_is_on_the_disk_when_the_app_exits() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        let mut screen = playing(&spec(1, 3));
+        screen.save_progress(&mut svc, true);
+
+        svc.close();
+
+        assert_eq!(db_block_on(db.recently_watched(10, None))?.len(), 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn the_history_of_a_card_is_on_the_disk_when_the_app_exits() -> Result<(), cinebox_core::StoreError> {
+        let mut installed = TestPlugin::new("watched-at-exit");
+        let registry = Arc::clone(installed.registry());
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+        std::mem::swap(&mut svc.plugins, &mut installed.plugins);
+        // One alone could be there in time by chance.
+        for number in 0..20 {
+            let card = WatchCard::Plugin(Box::new(plugin_card(&number.to_string())));
+            let mut screen = playing(&LoadSpec { card, ..plugin_spec() });
+            screen.save_progress(&mut svc, true);
+        }
+
+        svc.close();
+
+        let watched = db_block_on(registry.watched_cards(100)).unwrap();
+        std::mem::swap(&mut svc.plugins, &mut installed.plugins);
+        assert_eq!(watched.len(), 20);
+
+        Ok(())
+    }
+
+    fn film_in_one_file() -> LoadSpec {
+        let mut film = film_in_parts();
+        let play = film.source.plugin_mut().unwrap();
+        play.files.truncate(1);
+        play.file_index = 0;
+
+        film
+    }
+
+    fn live(spec: LoadSpec) -> PlayerScreen {
+        let mut live = spec;
+        let play = live.source.plugin_mut().unwrap();
+        play.stream = Some(cinebox_plugins::Stream { is_live: true, ..stream() });
+
+        playing(&live)
+    }
+
+    fn run(screen: &mut PlayerScreen) -> &mut PlayerState {
+        let Some(PlayerPhase::Playing(state)) = &mut screen.phase else { panic!("nothing plays") };
+        state.has_run = true;
+
+        state
+    }
+
+    #[test]
+    fn a_live_stream_that_ran_is_in_the_history_and_has_no_place() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        let mut screen = live(film_in_one_file());
+        run(&mut screen);
+
+        let job = screen.save_progress(&mut svc, true).unwrap();
+        db_block_on(job).unwrap();
+
+        let title = TitleId::from(youtube_spec().card.id());
+        let MediaRef { kind, id } = youtube_spec().card.id().tmdb().unwrap();
+        let key = WatchKey { kind, id, season: None, episode: None };
+        assert_eq!(db_block_on(db.recently_watched(10, None))?.len(), 1);
+        assert_eq!(db_block_on(db.get_watch_timeline(key))?, None);
+        assert!(!svc.is_watched(&title));
+        assert_eq!(svc.library_mark(&title).status, None);
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_live_stream_that_failed_saves_nothing() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+        let mut screen = live(film_in_one_file());
+        run(&mut screen).error = Some(String::from("broken"));
+
+        let job = screen.save_progress(&mut svc, true);
+
+        assert!(job.is_none());
+        assert!(!svc.is_watched(youtube_spec().card.id()));
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_place_is_saved_as_soon_as_the_length_is_known() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+        let mut screen = playing(&plugin_spec());
+        run(&mut screen).duration = 0.0;
+        let without_length = screen.save_progress(&mut svc, false);
+        let too_soon = screen.save_progress(&mut svc, false);
+
+        run(&mut screen).duration = 2400.0;
+        let with_length = screen.save_progress(&mut svc, false);
+        let again = screen.save_progress(&mut svc, false);
+
+        assert!(without_length.is_some());
+        assert!(too_soon.is_none());
+        assert!(with_length.is_some());
+        assert!(again.is_none());
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_film_watched_before_keeps_its_badge_after_a_live_stream_of_it() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        let film = playing(&film_in_one_file()).save_progress(&mut svc, true).unwrap();
+        db_block_on(film).unwrap();
+        let before = db_block_on(db.watched_keys())?;
+        assert_eq!(before.len(), 1);
+        let mut channel = live(film_in_one_file());
+        run(&mut channel);
+
+        db_block_on(channel.save_progress(&mut svc, true).unwrap()).unwrap();
+
+        assert_eq!(db_block_on(db.watched_keys())?, before);
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_film_watched_before_keeps_its_badge_after_a_video_without_a_length() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        let film = playing(&film_in_one_file()).save_progress(&mut svc, true).unwrap();
+        db_block_on(film).unwrap();
+        let mut endless = playing(&film_in_one_file());
+        run(&mut endless).duration = 0.0;
+
+        db_block_on(endless.save_progress(&mut svc, true).unwrap()).unwrap();
+
+        assert_eq!(db_block_on(db.watched_keys())?.len(), 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_title_watched_live_has_no_badge_now_or_after_a_restart() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(Arc::clone(&db));
+        let mut channel = live(film_in_one_file());
+        run(&mut channel);
+
+        db_block_on(channel.save_progress(&mut svc, true).unwrap()).unwrap();
+
+        assert!(!svc.is_watched(youtube_spec().card.id()));
+        assert_eq!(db_block_on(db.watched_keys())?, []);
+        assert_eq!(db_block_on(db.recently_watched(10, None))?.len(), 1);
+        assert!(svc.take_home_refresh(), "Home shows it");
+
+        Ok(())
+    }
+
+    #[test]
+    fn the_progress_of_a_torrent_does_not_wait_for_the_plugins() -> Result<(), cinebox_core::StoreError> {
+        let db = Arc::new(db_block_on(cinebox_core::Store::memory())?);
+        let mut svc = Services::test_with_db(db);
+        svc.watch_saves = WatchSaves::stuck_at(WatchWrite::Plugin(PluginWrite::History(plugin_card("news"))));
+
+        let saved = playing(&spec(1, 3)).save_progress(&mut svc, true).unwrap();
+        let end = db_block_on(async { tokio::time::timeout(Duration::from_secs(2), saved).await });
+
+        assert!(end.is_ok(), "the tags on the page of the torrents wait for this");
 
         Ok(())
     }

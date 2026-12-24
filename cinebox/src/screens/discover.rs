@@ -1,6 +1,7 @@
 //! Discover: a TMDB `discover` grid scoped to one section, with genre, decade, rating, and sort filters.
 
-use cinebox_core::{MediaKind, Section, UiLanguage};
+use cinebox_core::{CatalogItem, MediaKind, Section, UiLanguage};
+use cinebox_plugins::CardShape;
 use cinebox_tmdb::{Date, DiscoverQuery, DiscoverSort, genres_for};
 use egui::{Align, Layout, RichText, Ui, vec2};
 use egui_material_icons::icons::{ICON_CLOSE, ICON_FILTER_LIST};
@@ -107,7 +108,7 @@ impl DiscoverFilters {
 pub(crate) struct DiscoverScreen {
     section: Option<Section>,
     filters: DiscoverFilters,
-    grid: PagedGrid,
+    grid: PagedGrid<CatalogItem>,
     drawer: Overlay,
     lang: Option<UiLanguage>,
     is_scroll_reset: bool,
@@ -163,6 +164,8 @@ impl DiscoverScreen {
             scroll_salt: ("discover-page", section.as_key()),
             is_scroll_reset: std::mem::take(&mut self.is_scroll_reset),
             header: |header_ui: &mut Ui| header(header_ui, section, filters, drawer, theme),
+            shape: CardShape::Poster,
+            is_renewing: false,
         };
 
         let out = self.grid.ui(ui, svc, theme, view);

@@ -8,7 +8,7 @@ use cinebox_core::{
     language_key, media_cache_id,
 };
 use cinebox_player::{Error, Features, Media, Player, Snapshot, Track, VideoDecoder, VideoOutput};
-use cinebox_plugins::OldData;
+use cinebox_plugins::{OldData, PluginId, SourceId};
 use egui::{Key, Shape};
 use egui_kittest::kittest::Queryable;
 use rust_i18n::t;
@@ -20,6 +20,7 @@ use super::tv::{DUNE, dune};
 use crate::app::nav::Screen;
 use crate::services::plugins::{Addition, Change, Plugins, change, look_at};
 use crate::services::{Services, db_block_on};
+use crate::title::card_key;
 use crate::widgets::focus;
 
 const CARD: Screen = Screen::Media { kind: DUNE.kind, id: DUNE.id };
@@ -162,8 +163,11 @@ export default definePlugin({
 const MOST_BUILT_ROWS: usize = 40;
 
 #[derive(Default)]
-struct FakePlayer {
+pub(super) struct FakePlayer {
     links: Mutex<Vec<String>>,
+    places: Mutex<Vec<f64>>,
+    speed: Mutex<f64>,
+    snapshot: Mutex<Snapshot>,
 }
 
 struct Cinema {
@@ -173,8 +177,22 @@ struct Cinema {
 }
 
 impl FakePlayer {
-    fn links(&self) -> Vec<String> {
+    pub(super) fn links(&self) -> Vec<String> {
         self.links.lock().unwrap().clone()
+    }
+
+    /// The seconds that each of [`Self::links`] was to start at.
+    pub(super) fn places(&self) -> Vec<f64> {
+        self.places.lock().unwrap().clone()
+    }
+
+    pub(super) fn speed(&self) -> f64 {
+        *self.speed.lock().unwrap()
+    }
+
+    /// The video has come to `time`, in seconds.
+    pub(super) fn run_to(&self, time: f64, duration: f64) {
+        *self.snapshot.lock().unwrap() = Snapshot { time, duration, ..Snapshot::default() };
     }
 }
 
@@ -191,6 +209,7 @@ impl Player for FakePlayer {
 
     fn load(&self, media: &Media<'_>) -> Result<(), Error> {
         self.links.lock().unwrap().push(media.url.to_owned());
+        self.places.lock().unwrap().push(media.start_seconds);
 
         Ok(())
     }
@@ -213,7 +232,9 @@ impl Player for FakePlayer {
         Ok(())
     }
 
-    fn set_speed(&self, _speed: f64) -> Result<(), Error> {
+    fn set_speed(&self, speed: f64) -> Result<(), Error> {
+        *self.speed.lock().unwrap() = speed;
+
         Ok(())
     }
 
@@ -246,7 +267,7 @@ impl Player for FakePlayer {
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot::default()
+        self.snapshot.lock().unwrap().clone()
     }
 
     fn video_decoder(&self) -> Option<VideoDecoder> {
@@ -260,22 +281,33 @@ impl Cinema {
     }
 
     fn with_plugin(name: &str, code: &str) -> Self {
-        let folder = Folder::new(name);
-        let player = Arc::new(FakePlayer::default());
-        let shared_player = Arc::clone(&player);
-        let mut services = services();
-        services.plugins = Plugins::new(Some(folder.0.clone()));
-        services.player = Some(shared_player);
-
-        let mut tv = Tv::new(services);
-        install_plugin(&mut tv, code);
+        let (mut tv, player, folder) = start(name, code, services(), Tv::new);
         choose(&mut tv, "Dune");
 
         Self { tv, player, _folder: folder }
     }
 }
 
-fn services() -> Services {
+/// The app on Home of `device`, with a plugin in the folder. The folder is removed when it is dropped.
+pub(super) fn start(
+    name: &str,
+    code: &str,
+    mut services: Services,
+    device: impl FnOnce(Services) -> Tv,
+) -> (Tv, Arc<FakePlayer>, Folder) {
+    let folder = Folder::new(name);
+    let player = Arc::new(FakePlayer::default());
+    let shared_player = Arc::clone(&player);
+    services.plugins = Plugins::new(Some(folder.0.clone()));
+    services.player = Some(shared_player);
+
+    let mut tv = device(services);
+    install_plugin(&mut tv, code);
+
+    (tv, player, folder)
+}
+
+pub(super) fn services() -> Services {
     let db = db_block_on(Store::memory()).unwrap();
     let language = language_key(Some(UiLanguage::English.tmdb_code()));
     let title = String::from("Dune");
@@ -298,7 +330,7 @@ fn services() -> Services {
     services
 }
 
-fn wait_until(tv: &mut Tv, what: &str, is_done: impl Fn(&mut Tv) -> bool) {
+pub(super) fn wait_until(tv: &mut Tv, what: &str, is_done: impl Fn(&mut Tv) -> bool) {
     let started_at = Instant::now();
 
     while !is_done(tv) {
@@ -308,7 +340,7 @@ fn wait_until(tv: &mut Tv, what: &str, is_done: impl Fn(&mut Tv) -> bool) {
     }
 }
 
-fn install_plugin(tv: &mut Tv, code: &str) {
+pub(super) fn install_plugin(tv: &mut Tv, code: &str) {
     let services = tv.app().services_mut();
     services.plugins.open(&services.settings);
     wait_until(tv, "the plugins", |tv| tv.app().services_mut().plugins.registry().is_some());
@@ -327,7 +359,7 @@ fn open_popup(tv: &mut Tv) {
 }
 
 // Text that is only painted: a screen reader, and so the harness, does not see it.
-fn is_painted(tv: &Tv, text: &str) -> bool {
+pub(super) fn is_painted(tv: &Tv, text: &str) -> bool {
     let mut shapes = tv.harness.output().shapes.iter().map(|clipped| &clipped.shape);
 
     shapes.any(|shape| matches!(shape, Shape::Text(painted) if painted.galley.text() == text))
@@ -489,6 +521,35 @@ fn torrents_are_remembered_after_a_source() {
 }
 
 #[test]
+fn a_source_is_remembered_as_soon_as_it_is_opened() {
+    let mut cinema = Cinema::open("sources-remembered");
+    let tv = &mut cinema.tv;
+    open_source(tv);
+    tv.back();
+
+    open_popup(tv);
+    wait_until(tv, "the source to be found", |tv| is_painted(tv, &t!("sources.found")));
+    tv.settle();
+
+    assert_eq!(tv.focused(), stop_at(tv, "Example HD"));
+}
+
+#[test]
+fn a_source_chosen_in_an_earlier_run_gets_the_focus() {
+    let mut cinema = Cinema::open("sources-earlier");
+    let tv = &mut cinema.tv;
+    let source = SourceId { plugin: PluginId::parse("com.example.cinema").unwrap(), source: String::from("hd") };
+    let registry = Arc::clone(tv.app().services_mut().plugins.registry().unwrap());
+    db_block_on(registry.set_last_source(&card_key(DUNE), &source)).unwrap();
+
+    open_popup(tv);
+    wait_until(tv, "the source to be found", |tv| is_painted(tv, &t!("sources.found")));
+    tv.settle();
+
+    assert_eq!(tv.focused(), stop_at(tv, "Example HD"));
+}
+
+#[test]
 fn a_long_list_builds_only_the_rows_near_the_view() {
     let mut cinema = Cinema::with_plugin("sources-long", LONG_PLUGIN);
     let tv = &mut cinema.tv;
@@ -531,6 +592,38 @@ fn another_language_loads_the_page_again() {
     crate::i18n::apply(UiLanguage::English);
 
     assert_eq!(place_of(tv, "Part 1"), None);
+}
+
+fn turn_off(tv: &mut Tv) {
+    let registry = Arc::clone(tv.app().services_mut().plugins.registry().unwrap());
+    let plugin = PluginId::parse("com.example.cinema").unwrap();
+    db_block_on(change(registry, Change::TurnOff(plugin))).unwrap();
+    tv.settle();
+}
+
+#[test]
+fn turning_the_plugin_off_leaves_the_releases_for_the_title() {
+    let mut cinema = Cinema::open("sources-lost");
+    let tv = &mut cinema.tv;
+    open_source(tv);
+
+    turn_off(tv);
+    wait_for(tv, &t!("media.watch"));
+
+    assert_eq!(tv.app().screen(), CARD);
+    assert_eq!(tv.focused(), stop_at(tv, &t!("media.watch")));
+}
+
+#[test]
+fn turning_the_plugin_off_closes_the_popup_over_the_title() {
+    let mut cinema = Cinema::open("sources-popup-lost");
+    let tv = &mut cinema.tv;
+    open_popup(tv);
+
+    turn_off(tv);
+
+    assert_eq!(place_of(tv, &t!("sources.title")), None);
+    assert_eq!(tv.app().screen(), CARD);
 }
 
 #[test]

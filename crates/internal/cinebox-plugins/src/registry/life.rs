@@ -4,12 +4,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
+use super::origin::Edition;
 use super::settings::Configuration;
 use crate::host::Host;
 use crate::host::web::Web;
 use crate::runtime::{Call, CallError, Runner, StopReason};
 
 pub(super) struct Life {
+    edition: Edition,
+
     runner: Runner,
 
     host: Arc<Host>,
@@ -28,10 +31,15 @@ pub(super) struct World {
 }
 
 impl Life {
-    pub(super) fn new(runner: Runner, world: World) -> Self {
+    pub(super) fn new(edition: Edition, runner: Runner, world: World) -> Self {
         let World { host, web, told } = world;
 
-        Self { runner, host, web, told: Mutex::new(told) }
+        Self { edition, runner, host, web, told: Mutex::new(told) }
+    }
+
+    /// Of what the plugin answers. Another version may have taken its place in the records already.
+    pub(super) fn edition(&self) -> &Edition {
+        &self.edition
     }
 
     pub(super) async fn call(&self, call: &Call) -> Result<Value, CallError> {

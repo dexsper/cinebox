@@ -9,8 +9,13 @@
 //!
 //! `DPAD_MAPS=update cargo test -p cinebox dpad` rewrites the maps.
 
+mod cards;
 mod changes;
 mod home;
+mod lost;
+mod menu;
+mod mixed;
+mod paths;
 pub(super) mod plugins;
 mod walks;
 
@@ -189,14 +194,25 @@ impl Tv {
     }
 
     fn with_device(services: Services, device: Arc<dyn Device>) -> Self {
-        let fonts = FontFiles::embedded();
+        let host = Host { profile: Profile::tv(), device, player: None, fonts: FontFiles::embedded() };
+
+        Self::on_host(services, host, SCREEN)
+    }
+
+    /// The app on another screen, such as a phone.
+    pub(super) fn on(services: Services, profile: Profile, size: Vec2) -> Self {
+        let host = Host { profile, device: Arc::new(QuietTv), player: None, fonts: FontFiles::embedded() };
+
+        Self::on_host(services, host, size)
+    }
+
+    fn on_host(services: Services, host: Host, size: Vec2) -> Self {
         let locale = crate::i18n::lock_locale();
-        let host = Host { profile: Profile::tv(), device, player: None, fonts };
 
         let mut boot = Some((host, services));
         let running = Running { app: None, frame: eframe::Frame::_new_kittest() };
 
-        let builder = Harness::builder().with_size(SCREEN);
+        let builder = Harness::builder().with_size(size);
         let harness = builder.build_ui_state(
             move |ui, running: &mut Running| {
                 // Fonts the app installs only paint from the next frame on.
@@ -248,7 +264,7 @@ impl Tv {
         }
     }
 
-    fn press(&mut self, key: Key) {
+    pub(super) fn press(&mut self, key: Key) {
         for pressed in [true, false] {
             self.key_event(key, pressed, false);
         }
@@ -305,6 +321,26 @@ impl Tv {
 
     pub(super) fn focused(&self) -> Option<Id> {
         self.harness.ctx.memory(egui::Memory::focused)
+    }
+
+    /// What a screen reader calls the stop with the focus. Empty without one.
+    pub(super) fn focused_name(&self) -> String {
+        self.focused().map(|id| self.name_of(id)).unwrap_or_default()
+    }
+
+    /// Presses the arrow until the D-pad is where it has to be. That may still have to load.
+    pub(super) fn press_until(&mut self, arrow: Key, what: &str, is_there: impl Fn(&Self) -> bool) {
+        let started_at = Instant::now();
+
+        while !is_there(self) {
+            let is_in_time = started_at.elapsed() < plugins::PATIENCE;
+            assert!(is_in_time, "the D-pad does not reach {what}, but {}", self.focused_name());
+            self.press(arrow);
+        }
+    }
+
+    pub(super) fn press_to(&mut self, arrow: Key, name: &str) {
+        self.press_until(arrow, name, |tv| tv.focused_name() == name);
     }
 
     fn focus_on(&mut self, id: Id) {
@@ -423,7 +459,7 @@ impl Tv {
 
     /// What is wrong with the focus now, if anything: it is gone, on something
     /// this frame did not build, or not wholly in view.
-    fn focus_problem(&self) -> Option<String> {
+    pub(super) fn focus_problem(&self) -> Option<String> {
         let ctx = &self.harness.ctx;
         let Some(focused) = self.focused() else { return Some(String::from("nothing has the focus")) };
 
@@ -449,7 +485,7 @@ impl Tv {
         None
     }
 
-    fn name_of(&self, id: Id) -> String {
+    pub(super) fn name_of(&self, id: Id) -> String {
         let stops = self.stops();
         let stop = stops.into_iter().find(|stop| stop.id == id);
 

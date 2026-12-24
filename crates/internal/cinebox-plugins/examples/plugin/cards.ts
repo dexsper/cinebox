@@ -2,7 +2,7 @@ import { tmdb } from "cinebox";
 import { VIDEOS } from "./catalog";
 import { loadOwnVideos } from "./own-list";
 import { describeLastStop } from "./progress";
-import type { Video, VideoKind } from "./types";
+import type { Video, VideoFile, VideoKind } from "./types";
 
 const PAGE_SIZE = 4;
 const DAY_SECONDS = 24 * 60 * 60;
@@ -26,13 +26,31 @@ interface SearchOptions {
   readonly page: number;
 }
 
+/** The form of a card. The app takes `poster` when there is none. */
+export type CardShape = "poster" | "wide" | "square";
+
+/** What a card plays. A plugin with several sources names one of them in `source`. */
+export interface CardPlay {
+  source?: string;
+  file: VideoFile;
+}
+
 /** A tile of a section or of the search. One made with `tmdb` opens the page of the app. */
 export interface Card {
+  /** No other card of the answer has the same. `match` gets it back as `title.id`. */
   id?: string;
+
   title: string;
+
   note?: string;
+
+  /** The app shows it only from the hosts of the plugin, from its `url` settings and from TMDB. */
   poster?: string;
-  shape?: string;
+
+  shape?: CardShape;
+
+  /** With it the card opens the player at once instead of a page. */
+  play?: CardPlay;
 }
 
 /** What a section or a search tab shows at a time. */
@@ -45,9 +63,18 @@ export interface CardPage {
   maxAge?: number;
 }
 
-async function cardOf({ id, title, note, poster, tmdbId }: Video): Promise<Card> {
+function playOf({ kind, releases }: Video): CardPlay | undefined {
+  const file = releases.at(0)?.files.at(0);
+
+  // Of a live channel there is nothing to choose.
+  return kind === "live" && file !== undefined ? { file } : undefined;
+}
+
+async function cardOf(video: Video): Promise<Card> {
+  const { id, title, note, poster, tmdbId } = video;
   const lastStop = await describeLastStop(id);
-  const card = { id, title, note: lastStop ?? note, poster, shape: "wide" };
+  const play = playOf(video);
+  const card: Card = { id, title, note: lastStop ?? note, poster, shape: "wide", play };
 
   return tmdbId === undefined ? card : tmdb.movie(tmdbId, card);
 }

@@ -62,7 +62,7 @@ impl From<&JobError> for UserError {
             JobError::Skip(_) => Self::new(t!("error.skip")),
             JobError::Store(_) | JobError::PluginStore(_) => Self::new(t!("error.store")),
             JobError::Plugins(error) => plugins::registry(error),
-            JobError::PluginCall(error) => plugins::call(error),
+            JobError::PluginCall(error) => return Self::from(error),
         };
 
         user.detail = Some(error_chain(error));
@@ -78,7 +78,10 @@ impl From<&StopReason> for UserError {
 
 impl From<&CallError> for UserError {
     fn from(error: &CallError) -> Self {
-        Self { detail: Some(error_chain(error)), ..plugins::call(error) }
+        // Nothing went wrong when a plugin asks for a login, and the hint already is what it said.
+        let is_failure = !matches!(error, CallError::NeedsLogin(_));
+
+        Self { detail: is_failure.then(|| error_chain(error)), ..plugins::call(error) }
     }
 }
 
@@ -175,7 +178,7 @@ fn http_status(service: &str, code: u16) -> UserError {
 
 /// `Display` of the error and every `source`, skipping parts already printed
 /// (some errors fold their cause into their own message).
-fn error_chain(error: &dyn std::error::Error) -> String {
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     let mut out = error.to_string();
     let mut cause = error.source();
 
@@ -221,6 +224,27 @@ mod tests {
 
         assert_eq!(user.fix, None);
         assert!(user.hint.is_some());
+    }
+
+    #[test]
+    fn a_plugin_that_needs_a_login_says_so_once() {
+        let _guard = crate::i18n::lock_locale();
+        let error = JobError::PluginCall(CallError::NeedsLogin("No token".to_owned()));
+
+        let user = UserError::from(&error);
+
+        assert_eq!(user.title, t!("error.plugin_needs_login"));
+        assert_eq!(user.hint.as_deref(), Some("No token"));
+        assert_eq!(user.detail, None);
+    }
+
+    #[test]
+    fn a_mistake_of_a_plugin_is_in_the_small_print() {
+        let error = JobError::PluginCall(CallError::WrongAnswer { what: "section", reason: "no items".to_owned() });
+
+        let user = UserError::from(&error);
+
+        assert_eq!(user.detail.as_deref(), Some("the plugin gave a wrong section: no items"));
     }
 
     #[test]

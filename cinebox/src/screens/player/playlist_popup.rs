@@ -8,6 +8,7 @@ use crate::screens::torrents::{TorrentFileRow, season_episode_line};
 use crate::services::Services;
 use crate::theme::Theme;
 use crate::widgets::lazy_rows::LazyRows;
+use crate::widgets::poster::Fit;
 use crate::widgets::text;
 use crate::widgets::{focus, media_row, scroll};
 
@@ -89,7 +90,7 @@ fn file_row(ui: &mut Ui, theme: &Theme, svc: &Services, file: &TorrentFileRow, l
     let id = file_row_id(ui, file);
     let still = || svc.images.slot(file.still_url.as_deref());
 
-    let row = media_row::Look { id, still: look.still, is_selected: look.is_current };
+    let row = media_row::Look { id, still: look.still, fit: Fit::Stretch, is_selected: look.is_current };
     let response = media_row::show(ui, theme, row, still, |ui| {
         ui.label(text::plain(&file.title, theme.text_section, theme.title));
 

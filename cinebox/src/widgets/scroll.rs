@@ -110,6 +110,17 @@ impl Coast {
         self.vel = Vec2::ZERO;
     }
 
+    fn begin_at(&mut self, start: Start) {
+        match start {
+            Start::Kept => {}
+            Start::Top => {
+                self.offset = Vec2::ZERO;
+                self.stop();
+            }
+            Start::Shifted(down) => self.offset.y = (self.offset.y + down).max(0.0),
+        }
+    }
+
     fn moving(&self) -> bool {
         self.vel.x.abs().max(self.vel.y.abs()) >= MIN_SPEED
     }
@@ -163,13 +174,26 @@ fn source(drag: DragScroll) -> ScrollSource {
     ScrollSource { scroll_bar: true, drag, mouse_wheel: false }
 }
 
+/// Where a page is in this frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) enum Start {
+    /// Where it was in the last one.
+    #[default]
+    Kept,
+
+    /// At the top (new title, re-entry).
+    Top,
+
+    /// So far below where it was in the last one, because its content has moved down by that much.
+    Shifted(f32),
+}
+
 #[derive(Debug, Clone, Copy)]
 struct AreaOptions {
     enabled: Vec2b,
     auto_shrink: Vec2b,
     max_height: Option<f32>,
-    /// This frame starts at the top.
-    is_reset: bool,
+    start: Start,
     /// A shelf's heading: the page brings it into view along with the shelf's focused widget.
     heading_top: Option<f32>,
 }
@@ -180,7 +204,7 @@ impl AreaOptions {
             enabled: Vec2b { x: false, y: true },
             auto_shrink: Vec2b::FALSE,
             max_height: None,
-            is_reset: false,
+            start: Start::Kept,
             heading_top: None,
         }
     }
@@ -190,7 +214,7 @@ impl AreaOptions {
             enabled: Vec2b { x: true, y: false },
             auto_shrink: Vec2b { x: false, y: true },
             max_height: None,
-            is_reset: false,
+            start: Start::Kept,
             heading_top,
         }
     }
@@ -203,7 +227,14 @@ pub(crate) fn vertical(ui: &mut Ui, id: impl AsIdSalt, add: impl FnOnce(&mut Ui)
 
 /// Like [`vertical`], but with `is_reset` this frame starts at the top (new title, re-entry).
 pub(crate) fn page(ui: &mut Ui, id: impl AsIdSalt, is_reset: bool, add: impl FnOnce(&mut Ui)) {
-    show(ui, id, AreaOptions { is_reset, ..AreaOptions::vertical() }, add);
+    let start = if is_reset { Start::Top } else { Start::Kept };
+
+    page_at(ui, id, start, add);
+}
+
+/// Like [`vertical`], but this frame may start elsewhere than the last one ended.
+pub(crate) fn page_at(ui: &mut Ui, id: impl AsIdSalt, start: Start, add: impl FnOnce(&mut Ui)) {
+    show(ui, id, AreaOptions { start, ..AreaOptions::vertical() }, add);
 }
 
 /// Like [`vertical`], but capped: grows with content up to `max_height` (popups).
@@ -274,6 +305,30 @@ fn inside_area<R>(ctx: &Context, area: Id, build: impl FnOnce() -> R) -> R {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<Id>>(key).push(area));
     let result = build();
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<Id>>(key).pop());
+
+    result
+}
+
+/// Builds a popup, which floats over the areas it is opened from: it is in none of them, and what is scrolled into
+/// view inside it moves none of them.
+pub(crate) fn afloat<R>(ctx: &Context, build: impl FnOnce() -> R) -> R {
+    let [building, revealed] = [Id::new(BUILDING), Id::new(REVEALED)];
+    let (areas, last_revealed) = ctx.data_mut(|d| {
+        let areas = std::mem::take(d.get_temp_mut_or_default::<Vec<Id>>(building));
+
+        (areas, d.get_temp::<(u64, Rect)>(revealed))
+    });
+
+    let result = build();
+
+    ctx.data_mut(|d| {
+        d.insert_temp(building, areas);
+        d.remove::<(u64, Rect)>(revealed);
+
+        if let Some(last_revealed) = last_revealed {
+            d.insert_temp(revealed, last_revealed);
+        }
+    });
 
     result
 }
@@ -401,15 +456,12 @@ pub(crate) fn headed(ui: &mut Ui, id: impl AsIdSalt, heading_top: f32, add: impl
 }
 
 fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce(&mut Ui)) {
-    let AreaOptions { enabled, auto_shrink, max_height, is_reset, heading_top } = options;
+    let AreaOptions { enabled, auto_shrink, max_height, start, heading_top } = options;
     let coast_id = ui.id().with(("coast", &salt));
     let mut coast: Coast = ui.ctx().data(|d| d.get_temp(coast_id)).unwrap_or_default();
     let last_offset = coast.offset;
 
-    if is_reset {
-        coast.offset = Vec2::ZERO;
-        coast.stop();
-    }
+    coast.begin_at(start);
 
     let glide_top = ui.ctx().data_mut(|d| d.remove_temp::<bool>(coast_id.with(GLIDE_TOP)));
     let glide_top = glide_top.unwrap_or(false);
@@ -445,12 +497,13 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
         area = area.max_height(height);
     }
 
-    let [forced_x, forced_y] = forced_offsets(is_reset, coasting, coast.offset);
-    if let Some(x) = forced_x.filter(|_| enabled[0]) {
-        area = area.horizontal_scroll_offset(x);
+    // Otherwise it is left to egui.
+    let is_forced = coasting || start != Start::Kept;
+    if is_forced && enabled[0] {
+        area = area.horizontal_scroll_offset(coast.offset.x);
     }
-    if let Some(y) = forced_y.filter(|_| enabled[1]) {
-        area = area.vertical_scroll_offset(y);
+    if is_forced && enabled[1] {
+        area = area.vertical_scroll_offset(coast.offset.y);
     }
 
     let revealed_outside = revealed_this_pass(ui.ctx()).is_some();
@@ -544,19 +597,6 @@ fn glides_on(coast: &Coast, revealed_inside: bool) -> bool {
     }
 
     coast.shown_y > EDGE_EPS
-}
-
-/// What this frame sets the offset to, per axis; `None` leaves it to egui.
-fn forced_offsets(is_reset: bool, coasting: bool, offset: Vec2) -> [Option<f32>; 2] {
-    if is_reset {
-        return [Some(0.0), Some(0.0)];
-    }
-
-    if coasting {
-        return [Some(offset.x), Some(offset.y)];
-    }
-
-    [None, None]
 }
 
 /// Animated like egui's own reveals. Called after the content, so no area

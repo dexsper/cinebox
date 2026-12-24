@@ -2,10 +2,11 @@
 
 use std::fmt;
 
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use super::{Field, Mistake, read_list, read_object, refuse_repeated};
+use crate::answer::{Field, Mistake, read_list, read_object, refuse_repeated};
 use crate::runtime::CallError;
 
 const MAX_RELEASES: usize = 500;
@@ -62,15 +63,30 @@ struct FileAnswer {
 
 impl fmt::Debug for Release {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The answer of a plugin may hold a token.
-        formatter.debug_struct("Release").field("id", &self.id).field("title", &self.title).finish_non_exhaustive()
+        // The title may say what the user watches, and the answer of a plugin, the id too, may hold a token.
+        let mut shown = formatter.debug_struct("Release");
+        shown.field("voice", &self.voice).field("quality", &self.quality).finish_non_exhaustive()
     }
 }
 
 impl fmt::Debug for SourceFile {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The answer of a plugin may hold a token.
-        formatter.debug_struct("SourceFile").field("id", &self.id).field("title", &self.title).finish_non_exhaustive()
+        // As in `Release`.
+        let mut shown = formatter.debug_struct("SourceFile");
+        shown.field("season", &self.season).field("episode", &self.episode).finish_non_exhaustive()
+    }
+}
+
+/// Writes what the plugin gave: the other fields are read out of it again.
+impl Serialize for SourceFile {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.answer.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SourceFile {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_file(Value::deserialize(deserializer)?).map_err(D::Error::custom)
     }
 }
 
@@ -97,7 +113,7 @@ pub(crate) fn read_releases(answer: Value) -> Result<Vec<Release>, CallError> {
     read_release_list(answer).map_err(|mistake| mistake.into_error("list of releases"))
 }
 
-fn read_file(answer: Value) -> Result<SourceFile, Mistake> {
+pub(crate) fn read_file(answer: Value) -> Result<SourceFile, Mistake> {
     let fields: FileAnswer = read_object(&answer)?;
 
     Ok(SourceFile {

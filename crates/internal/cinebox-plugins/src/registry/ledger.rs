@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use serde::de::IgnoredAny;
@@ -80,8 +81,17 @@ pub(super) struct Ledger {
     // Held while a change is made and written, so changes follow one another.
     file: Arc<Mutex<RecordsFile>>,
 
+    memory: Arc<Memory>,
+}
+
+/// The records in memory.
+#[derive(Debug)]
+struct Memory {
     // Replaced whole, so a poisoned lock still holds valid records.
-    records: Arc<RwLock<Arc<Records>>>,
+    records: RwLock<Arc<Records>>,
+
+    /// How many times they were replaced.
+    revision: AtomicU64,
 }
 
 impl RecordsFile {
@@ -92,6 +102,15 @@ impl RecordsFile {
         self.is_behind = false;
 
         Ok(())
+    }
+}
+
+impl Memory {
+    fn replace(&self, next: Arc<Records>) {
+        *self.records.write().unwrap_or_else(PoisonError::into_inner) = next;
+
+        // Last: whoever sees the new number sees the new records too.
+        self.revision.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -109,15 +128,22 @@ impl Ledger {
             tracing::warn!(%error, "cannot remove what an interrupted write of the records left");
         }
 
+        let records = RwLock::new(Arc::new(records.unwrap_or_default()));
+
         Ok(Self {
             file: Arc::new(Mutex::new(RecordsFile { path, is_behind: false })),
-            records: Arc::new(RwLock::new(Arc::new(records.unwrap_or_default()))),
+            memory: Arc::new(Memory { records, revision: AtomicU64::default() }),
         })
     }
 
     /// The records as they are now. Later changes do not show in it.
     pub(super) fn snapshot(&self) -> Arc<Records> {
-        Arc::clone(&self.records.read().unwrap_or_else(PoisonError::into_inner))
+        Arc::clone(&self.memory.records.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Another number after every change of the records. Takes no lock.
+    pub(super) fn revision(&self) -> u64 {
+        self.memory.revision.load(Ordering::SeqCst)
     }
 
     /// The records with every change that has begun already.
@@ -148,13 +174,13 @@ impl Ledger {
         let outcome = edit(&mut next)?;
 
         let path = file.path.clone();
-        let records = Arc::clone(&self.records);
+        let memory = Arc::clone(&self.memory);
 
         // Both steps are in the job, because it ends even when the caller is gone: the file never gets ahead of the
         // memory.
         let written = disk::off_thread(move || {
             file.write(&next)?;
-            *records.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
+            memory.replace(Arc::new(next));
 
             Ok(())
         });
@@ -185,7 +211,7 @@ impl Ledger {
         let mut next = Records::clone(&self.snapshot());
         let outcome = edit(&mut next);
         let next = Arc::new(next);
-        *self.records.write().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&next);
+        self.memory.replace(Arc::clone(&next));
 
         write_behind(file, next).await;
 
@@ -360,6 +386,23 @@ mod tests {
 
         assert!(matches!(unwritten.await, Err(RegistryError::Records(RecordsError::Write { .. }))));
         assert_eq!(*ledger.snapshot(), *before);
+    }
+
+    #[tokio::test]
+    async fn only_a_change_gives_a_new_revision() {
+        let folder = Folder::new("revision");
+        let ledger = folder.open_with(&full().to_string()).await.unwrap();
+        let opened = ledger.revision();
+
+        ledger.change(|_| Err::<(), _>(RegistryError::NotInstalled(plugin()))).await.unwrap_err();
+        let refused = ledger.revision();
+        ledger.change_record(&plugin(), |_| Ok(())).await.unwrap();
+        let changed = ledger.revision();
+        ledger.note_record(&plugin(), |record| record.is_on = true).await.unwrap();
+
+        assert_eq!(refused, opened);
+        assert_ne!(changed, refused);
+        assert_ne!(ledger.revision(), changed);
     }
 
     /// The ledger with a plugin that was turned on while nothing could be written.

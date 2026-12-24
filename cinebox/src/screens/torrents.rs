@@ -4,7 +4,7 @@ mod list;
 mod state;
 
 pub(crate) use crate::screens::files::{FilesPane, ReadyFiles, TorrentFileRow, season_episode_line};
-pub(crate) use crate::screens::title_pane::{MovieBits, head_sizes};
+pub(crate) use crate::screens::title_pane::MovieBits;
 pub(crate) use list::{
     LIST_APPEARS_AT, LIST_BOTTOM_PAD, NARROW_ROW_MARGIN, RING_INSET, hit_ring, name_galley, ring_inset,
 };
@@ -26,7 +26,7 @@ use crate::app::nav::{MediaRef, NavAction, SettingsPage};
 use crate::i18n::errors::UserError;
 use crate::platform;
 use crate::screens::files::{FilesOutcome, files_modal, files_panel};
-use crate::screens::play::PlaySource;
+use crate::screens::play::{PlayOrigin, PlaySource};
 use crate::screens::player::Played;
 use crate::screens::title_pane::{Look, Page, TitlePane, panes};
 use crate::services::Services;
@@ -238,7 +238,7 @@ impl TorrentsScreen {
             return;
         };
 
-        let title = TitlePane { kind: state.kind, id: state.id, movie: &state.movie };
+        let title = TitlePane { movie: &state.movie };
         title.show(ui, look, page);
     }
 
@@ -388,12 +388,12 @@ impl TorrentsScreen {
             MediaKind::Tv => "tv",
             MediaKind::Movie | MediaKind::Person => "movie",
         };
-        let poster = tmdb_image_url(state.movie.poster_path.as_deref(), svc.settings.tmdb.poster_size.tmdb_path())
+        let poster = tmdb_image_url(state.movie.card.poster_path(), svc.settings.tmdb.poster_size.tmdb_path())
             .unwrap_or_default();
         let card = self.details.as_ref().map(|details| TorrCard::from_details(details, &poster));
         let spec = AddSpec {
             link: hit.magnet.clone(),
-            title: state.movie.title.clone(),
+            title: state.movie.card.title().to_owned(),
             poster,
             category: category.to_owned(),
             data: card.as_ref().map(encode_data).unwrap_or_default(),
@@ -450,15 +450,7 @@ impl TorrentsScreen {
         };
 
         self.pending_play = Some(crate::screens::play::PlayRequest {
-            card: crate::screens::play::WatchCard {
-                kind: state.kind,
-                id: state.id,
-                section: state.movie.section,
-                title: state.movie.title.clone(),
-                poster_path: state.movie.poster_path.clone(),
-                year: state.movie.year,
-                vote: state.movie.vote,
-            },
+            card: state.movie.card.clone(),
             title: file.title.clone(),
             backdrop_path: state.movie.backdrop_path.clone(),
             source: PlaySource::Torrent {
@@ -467,6 +459,7 @@ impl TorrentsScreen {
                 file_index,
                 start: file.timecode,
             },
+            origin: PlayOrigin::Page,
         });
     }
 }
@@ -496,6 +489,7 @@ fn needs_torrserver() -> UserError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::play::WatchCard;
     use crate::services::db_block_on;
 
     #[test]
@@ -512,21 +506,26 @@ mod tests {
     }
 
     fn test_state(hits: TorrentHits) -> TorrentState {
+        let dune = cinebox_core::CatalogItem {
+            id: TmdbId::new(1),
+            kind: MediaKind::Movie,
+            title: String::from("Dune"),
+            year: Some(2021),
+            vote: None,
+            poster_path: None,
+        };
+
         TorrentState {
             kind: MediaKind::Movie,
             id: TmdbId::new(1),
             movie: MovieBits {
-                title: String::from("Dune"),
+                card: WatchCard::Tmdb { item: dune, section: cinebox_core::Section::Movies },
                 overview: None,
-                year: Some(2021),
-                vote: None,
                 certification: None,
-                poster_path: None,
                 backdrop_path: None,
                 number_of_seasons: None,
-                section: cinebox_core::Section::Movies,
                 head_line: String::from("2021"),
-                genres_line: String::new(),
+                note_line: String::new(),
             },
             year: Some(2021),
             runtime_minutes: None,

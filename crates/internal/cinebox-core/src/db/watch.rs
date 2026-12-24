@@ -5,8 +5,8 @@ use crate::ids::{MediaKind, TmdbId};
 use crate::section::Section;
 
 use super::types::{
-    RECENT_RELEASE_LIMIT, RECENT_ROW_LIMIT, WatchHistoryEntry, WatchKey, episode_key, media_kind_from_key,
-    media_kind_key, unix_now, vote_from_real,
+    RECENT_RELEASE_LIMIT, RECENT_ROW_LIMIT, WatchHistoryEntry, WatchKey, WatchedTitle, episode_key,
+    media_kind_from_key, media_kind_key, unix_now, vote_from_real,
 };
 use super::{Store, StoreError};
 
@@ -161,6 +161,54 @@ impl Store {
         Ok(())
     }
 
+    /// Put a movie/show on top of the history without a position: a live stream of it was watched, or a video of
+    /// unknown length. All that the history knows of the title stays, its episode and position included. One that is
+    /// new there gets no position, whatever `entry` says.
+    ///
+    /// # Errors
+    ///
+    /// Sqlite failures.
+    pub async fn note_watched(&self, entry: &WatchHistoryEntry) -> Result<(), StoreError> {
+        let kind = media_kind_key(entry.kind);
+        let id = i64::from(entry.id.get());
+        let year = entry.year.map(i64::from);
+        let vote = entry.vote.map(f64::from);
+        let season = entry.season.map(i64::from);
+        let episode = entry.episode.map(i64::from);
+        let poster_path = entry.poster_path.as_deref();
+        let episode_title = entry.episode_title.as_deref();
+        let section = entry.section.as_key();
+        let now = unix_now();
+
+        // The new `rowid` puts it before the others of the same second, as `INSERT OR REPLACE` does.
+        sqlx::query!(
+            r#"
+            INSERT INTO watch_history
+                (kind, id, title, poster_path, year, vote, season, episode,
+                 episode_title, time, duration, updated_at, section)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+            ON CONFLICT (kind, id) DO UPDATE SET
+                rowid = (SELECT MAX(rowid) + 1 FROM watch_history),
+                updated_at = excluded.updated_at
+            "#,
+            kind,
+            id,
+            entry.title,
+            poster_path,
+            year,
+            vote,
+            season,
+            episode,
+            episode_title,
+            now,
+            section
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
     /// Record a title another client played or added on the server, as of `updated_at` (unix seconds).
     ///
     /// Written only when newer than the local row, so local playback since then is never overwritten. An
@@ -238,9 +286,7 @@ impl Store {
         Ok(written)
     }
 
-    /// Home-shelf tiles, most recently watched first, optionally limited to one section.
-    ///
-    /// Rows saved before sections existed are placed by media kind.
+    /// Home-shelf tiles: [`Self::watched_titles`] without the times.
     ///
     /// # Errors
     ///
@@ -250,11 +296,28 @@ impl Store {
         limit: usize,
         section: Option<Section>,
     ) -> Result<Vec<CatalogItem>, StoreError> {
+        let watched = self.watched_titles(limit, section).await?;
+
+        Ok(watched.into_iter().map(|title| title.item).collect())
+    }
+
+    /// The watch history, most recently watched first, optionally limited to one section.
+    ///
+    /// Rows saved before sections existed are placed by media kind.
+    ///
+    /// # Errors
+    ///
+    /// Sqlite failures.
+    pub async fn watched_titles(
+        &self,
+        limit: usize,
+        section: Option<Section>,
+    ) -> Result<Vec<WatchedTitle>, StoreError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let section = section.map(Section::as_key);
         let rows = sqlx::query!(
             r#"
-            SELECT kind, id, title, poster_path, year, vote
+            SELECT kind, id, title, poster_path, year, vote, updated_at
             FROM watch_history
             WHERE ?1 IS NULL
                OR COALESCE(section, CASE kind WHEN 'tv' THEN 'tv' ELSE 'movies' END) = ?1
@@ -267,7 +330,7 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
 
-        let mut items = Vec::new();
+        let mut titles = Vec::with_capacity(rows.len());
         for row in rows {
             let Some(kind) = media_kind_from_key(&row.kind) else {
                 continue;
@@ -280,17 +343,20 @@ impl Store {
             let year = row.year.and_then(|year| u16::try_from(year).ok());
             let vote = row.vote.map(vote_from_real);
 
-            items.push(CatalogItem {
-                id: TmdbId::new(id),
-                kind,
-                title: row.title,
-                year,
-                vote,
-                poster_path: row.poster_path,
+            titles.push(WatchedTitle {
+                item: CatalogItem {
+                    id: TmdbId::new(id),
+                    kind,
+                    title: row.title,
+                    year,
+                    vote,
+                    poster_path: row.poster_path,
+                },
+                updated_at: row.updated_at,
             });
         }
 
-        Ok(items)
+        Ok(titles)
     }
 
     /// Every media the user ever started playing, here or on another device, for the poster badge set.

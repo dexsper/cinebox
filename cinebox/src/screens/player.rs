@@ -3,6 +3,7 @@
 
 mod banner;
 mod buffering;
+mod card;
 mod floating;
 mod input;
 mod menu_row;
@@ -24,12 +25,13 @@ mod window;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cinebox_core::{DecodingMode, MediaKind, PlayerSettings, TmdbId, TorrentPlaybackPrefs, VideoScale};
+use cinebox_core::{DecodingMode, MediaDetails, PlayerSettings, TorrentPlaybackPrefs, VideoScale};
 use cinebox_player::{Area, Decoding, Failure, Media, Player, StreamKind, SubtitleFile, Track, VideoOutput, fit_video};
 use cinebox_skip::SegmentType;
 use egui::{Align, Align2, Color32, CursorIcon, Rect, RichText, Sense, Ui, UiBuilder, pos2};
 use egui_async::Bind;
 use rust_i18n::t;
+use tokio::task::JoinHandle;
 use tracing::{info, trace, warn};
 
 use self::buffering::{Buffering, PreloadMeter};
@@ -39,10 +41,10 @@ use self::plugin_events::PluginEvents;
 use self::preparing::Preparing;
 use self::sleep::SleepTimer;
 use self::window::{PlayerWindow, Stage};
-use crate::app::nav::NavAction;
+use crate::app::nav::{MediaRef, NavAction};
 use crate::i18n::errors::UserError;
 use crate::platform::{MediaCommand, Orientation};
-use crate::screens::play::{PlayRequest, PlaySource, WatchCard};
+use crate::screens::play::{PlayOrigin, PlayRequest, PlaySource, WatchCard};
 use crate::screens::title_pane::Look;
 use crate::screens::torrents::TorrentFileRow;
 use crate::services::jobs::{self, JobError};
@@ -101,6 +103,16 @@ impl PlayerState {
             has_played_before_tail: false,
             has_run: false,
         }
+    }
+
+    /// `None` for a card of a plugin: segments and saved choices go by the ids of TMDB.
+    fn skip_target(&self) -> Option<skip::SkipTarget> {
+        let MediaRef { kind, id } = self.card.id().tmdb()?;
+        let current = self.files().get(self.file_index());
+        let season = current.and_then(|file| file.season);
+        let episode = current.and_then(|file| file.episode);
+
+        Some(skip::SkipTarget { kind, tmdb_id: id, season, episode })
     }
 
     /// Feeds a position once the duration is known. `true` when the file was
@@ -165,7 +177,7 @@ impl PlayerState {
 pub(crate) struct Played {
     pub source: PlaySource,
     /// The database write of the progress, still running in the background.
-    pub saved: Option<tokio::task::JoinHandle<()>>,
+    pub saved: Option<JoinHandle<()>>,
 }
 
 enum PlayerPhase {
@@ -226,11 +238,14 @@ pub(crate) struct PlayerScreen {
     settings_left: Option<settings_popup::Page>,
     playlist: playlist_popup::PlaylistState,
     prefs: TorrentPlaybackPrefs,
+    /// Ends with what was chosen for a plugin's release. `Some` only while they are still looked up, and until then
+    /// nothing of it plays.
+    release_prefs: Option<Bind<TorrentPlaybackPrefs, JobError>>,
     sub_scale: f64,
     sub_delay: f64,
     /// The volume changed since the settings were last saved.
     is_volume_dirty: bool,
-    progress_saved_at: Option<Instant>,
+    last_progress: Option<progress::SavedProgress>,
     viewed_job: Bind<(), JobError>,
     skip_state: skip::SkipState,
     skip_save_job: Bind<(), JobError>,
@@ -246,6 +261,8 @@ pub(crate) struct PlayerScreen {
     plugin_watch: PluginWatch,
     /// Kept across the files of one playback: a file starts only after the one before it has stopped.
     plugin_events: Option<PluginEvents>,
+    /// Ends with what is known of the title. `Some` only while a playback that a card started waits for it.
+    details: Option<Bind<Option<Box<MediaDetails>>, JobError>>,
 }
 
 impl Default for PlayerScreen {
@@ -260,10 +277,11 @@ impl Default for PlayerScreen {
             settings_left: None,
             playlist: playlist_popup::PlaylistState::default(),
             prefs: TorrentPlaybackPrefs::default(),
+            release_prefs: None,
             sub_scale: 1.0,
             sub_delay: 0.0,
             is_volume_dirty: false,
-            progress_saved_at: None,
+            last_progress: None,
             viewed_job: Bind::new(true),
             skip_state: skip::SkipState::default(),
             skip_save_job: Bind::new(true),
@@ -275,6 +293,7 @@ impl Default for PlayerScreen {
             sleep: SleepTimer::default(),
             plugin_watch: PluginWatch::default(),
             plugin_events: None,
+            details: None,
         }
     }
 }
@@ -282,6 +301,8 @@ impl Default for PlayerScreen {
 impl PlayerScreen {
     pub(crate) fn start(&mut self, req: PlayRequest, svc: &mut Services, ctx: &egui::Context) {
         self.prefs = TorrentPlaybackPrefs::default();
+        // This also drops a late answer for the release before.
+        self.release_prefs = req.source.plugin().and_then(|play| plugin::look_up_prefs(svc, play));
 
         if let Some(hash) = req.source.torrent_hash() {
             self.prefs = svc
@@ -291,12 +312,10 @@ impl PlayerScreen {
                 .unwrap_or_default();
         }
 
-        if let Some(play) = req.source.plugin() {
-            self.prefs = plugin::saved_prefs(svc, play);
-        }
-
         self.sub_scale = 1.0;
         self.sub_delay = 0.0;
+        // A late answer would be of the title before.
+        self.details = None;
         self.activity.poke(ctx.input(|i| i.time));
         let device = crate::platform::device(ctx);
         device.keep_screen_on(true);
@@ -307,6 +326,11 @@ impl PlayerScreen {
             ctx,
             LoadSpec { card: req.card, title: req.title, source: req.source, backdrop_path: req.backdrop_path },
         );
+
+        match req.origin {
+            PlayOrigin::Page => {}
+            PlayOrigin::Card => self.look_up_card(svc),
+        }
     }
 
     /// Saves progress and stops. Returns the source it stopped on, with the
@@ -398,6 +422,7 @@ impl PlayerScreen {
 
     pub(crate) fn tick(&mut self, svc: &mut Services, ctx: &egui::Context) {
         self.window.sync(ctx);
+        self.poll_details();
         self.poll_buffering(svc);
         self.poll_preparing(svc);
 
@@ -549,16 +574,11 @@ struct PlayingView {
     file_count: usize,
     file_index: usize,
     has_next: bool,
-    kind: MediaKind,
-    tmdb_id: TmdbId,
-    season: Option<u32>,
-    episode: Option<u32>,
+    skip_target: Option<skip::SkipTarget>,
 }
 
 impl From<&PlayerState> for PlayingView {
     fn from(state: &PlayerState) -> Self {
-        let current = state.files().get(state.file_index());
-
         Self {
             title: state.title.clone(),
             error: state.error.clone(),
@@ -573,19 +593,12 @@ impl From<&PlayerState> for PlayingView {
             file_count: state.files().len(),
             file_index: state.file_index(),
             has_next: state.has_next(),
-            kind: state.card.kind,
-            tmdb_id: state.card.id,
-            season: current.and_then(|file| file.season),
-            episode: current.and_then(|file| file.episode),
+            skip_target: state.skip_target(),
         }
     }
 }
 
 impl PlayingView {
-    fn skip_target(&self) -> skip::SkipTarget {
-        skip::SkipTarget { kind: self.kind, tmdb_id: self.tmdb_id, season: self.season, episode: self.episode }
-    }
-
     fn playhead(&self) -> skip::Playhead {
         skip::Playhead { time_secs: self.time, duration_secs: self.duration, is_paused: self.is_paused }
     }
@@ -816,7 +829,7 @@ impl PlayerScreen {
             return;
         }
 
-        if let Some(target) = self.skip_state.tick(now, view.playhead(), view.skip_target(), svc) {
+        if let Some(target) = self.skip_state.tick(now, view.playhead(), view.skip_target, svc) {
             self.skip_or_next(svc, ctx, target, view);
         }
     }
@@ -862,9 +875,11 @@ impl PlayerScreen {
     }
 
     fn save_skip_choice(&mut self, svc: &Services, view: &PlayingView, ty: SegmentType, is_armed: bool) {
+        let Some(target) = view.skip_target else { return };
+
         let Some(db) = svc.db.clone() else { return };
 
-        let job = jobs::save_skip_choice(db, view.kind, view.tmdb_id, ty, is_armed);
+        let job = jobs::save_skip_choice(db, target.kind, target.tmdb_id, ty, is_armed);
         self.skip_save_job.request(job);
     }
 
@@ -1890,7 +1905,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
+    use cinebox_core::{CatalogItem, MediaKind, Section, TmdbId};
+
     use super::*;
+    use crate::title::plugin_card;
 
     /// `Bind::request` spawns onto `egui_async`'s own runtime, independent of
     /// the UI ever polling it again, so dropping the `Bind` alone does not
@@ -1959,17 +1977,20 @@ mod tests {
         }
     }
 
+    fn title(kind: MediaKind, title: &str) -> CatalogItem {
+        CatalogItem {
+            id: TmdbId::new(1),
+            kind,
+            title: title.to_owned(),
+            year: Some(2024),
+            vote: Some(8.0),
+            poster_path: None,
+        }
+    }
+
     pub(super) fn spec(file_index: usize, count: i32) -> LoadSpec {
         LoadSpec {
-            card: WatchCard {
-                kind: MediaKind::Tv,
-                id: TmdbId::new(1),
-                section: cinebox_core::Section::Tv,
-                title: String::from("Show"),
-                poster_path: None,
-                year: Some(2024),
-                vote: Some(8.0),
-            },
+            card: WatchCard::Tmdb { item: title(MediaKind::Tv, "Show"), section: Section::Tv },
             title: String::from("Episode"),
             source: PlaySource::Torrent {
                 hash: String::from("deadbeef"),
@@ -1983,15 +2004,7 @@ mod tests {
 
     pub(super) fn youtube_spec() -> LoadSpec {
         LoadSpec {
-            card: WatchCard {
-                kind: MediaKind::Movie,
-                id: TmdbId::new(1),
-                section: cinebox_core::Section::Movies,
-                title: String::from("Movie"),
-                poster_path: None,
-                year: Some(2024),
-                vote: Some(8.0),
-            },
+            card: WatchCard::Tmdb { item: title(MediaKind::Movie, "Movie"), section: Section::Movies },
             title: String::from("Trailer"),
             source: PlaySource::Youtube {
                 video_url: String::from("https://example.test/v"),
@@ -2011,6 +2024,26 @@ mod tests {
 
         let last = PlayerState::from_spec(&spec(2, 3));
         assert!(!last.has_next());
+    }
+
+    #[test]
+    fn segments_are_skipped_by_the_episode_of_the_open_file() {
+        let state = PlayerState::from_spec(&spec(1, 3));
+
+        let target = state.skip_target();
+
+        let (kind, tmdb_id) = (MediaKind::Tv, TmdbId::new(1));
+        assert_eq!(target, Some(skip::SkipTarget { kind, tmdb_id, season: Some(1), episode: Some(2) }));
+    }
+
+    #[test]
+    fn a_card_of_a_plugin_has_no_segments_to_skip() {
+        let card = LoadSpec { card: WatchCard::Plugin(Box::new(plugin_card("ch-101"))), ..spec(1, 3) };
+        let state = PlayerState::from_spec(&card);
+
+        let target = state.skip_target();
+
+        assert_eq!(target, None);
     }
 
     #[test]

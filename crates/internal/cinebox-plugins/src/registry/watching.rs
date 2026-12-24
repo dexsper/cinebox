@@ -1,13 +1,14 @@
 //! What was watched from plugins: where each file was left and how each release is played. A removed plugin keeps it.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::time::Duration;
 
 use super::Registry;
 use crate::store::{SourceId, StoreError};
 
 /// A file in a release. `card` is any text that names the title for good.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FileKey {
     pub source: SourceId,
     pub card: String,
@@ -15,7 +16,7 @@ pub struct FileKey {
 }
 
 /// A release of a title. `card` is any text that names the title for good.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReleaseKey {
     pub source: SourceId,
     pub card: String,
@@ -27,6 +28,20 @@ pub struct ReleaseKey {
 pub struct Position {
     pub time: Duration,
     pub duration: Duration,
+}
+
+impl fmt::Debug for FileKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The others say what the user watches, and an id of a plugin may be an address with a token.
+        formatter.debug_struct("FileKey").field("source", &self.source).finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for ReleaseKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // As in `FileKey`.
+        formatter.debug_struct("ReleaseKey").field("source", &self.source).finish_non_exhaustive()
+    }
 }
 
 impl Registry {

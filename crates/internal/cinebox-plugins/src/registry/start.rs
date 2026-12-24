@@ -4,13 +4,12 @@ use std::error::Error;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use serde_json::Value;
 
-use super::Inner;
 use super::code::{CodeHash, StoredCode};
 use super::life::{Life, World};
 use super::living::{Entry, Occupant, Phase, Seat};
 use super::records::{AfterStart, Record, Release};
+use super::{Answer, Inner};
 use crate::bundle::Bundle;
 use crate::host::web::Web;
 use crate::host::{Host, Services};
@@ -36,10 +35,11 @@ impl Release {
 }
 
 impl Inner {
-    pub(super) async fn call(self: &Arc<Self>, plugin: &PluginId, call: &Call) -> Result<Value, CallError> {
+    pub(super) async fn call(self: &Arc<Self>, plugin: &PluginId, call: &Call) -> Result<Answer, CallError> {
         let (_seat, life) = self.enter(plugin).await?;
+        let value = life.call(call).await?;
 
-        life.call(call).await
+        Ok(Answer { value, edition: life.edition().clone() })
     }
 
     async fn enter(self: &Arc<Self>, plugin: &PluginId) -> Result<(Seat<'_>, Arc<Life>), CallError> {
@@ -64,9 +64,17 @@ impl Inner {
                 Entry::Closed => return Err(CallError::Stopped(StopReason::Closed)),
             };
 
-            if let Some(started) = seat.life().await {
-                return started.map(|life| (seat, life)).map_err(CallError::Stopped);
+            let Some(started) = seat.life().await else { continue };
+            let life = started.map_err(CallError::Stopped)?;
+
+            // The records are updated a moment before the old version is told to stop.
+            if self.ledger.get(plugin).is_some_and(|record| record.edition() != *life.edition()) {
+                drop(seat);
+                self.living.close(plugin).await;
+                continue;
             }
+
+            return Ok((seat, life));
         }
     }
 
@@ -107,7 +115,7 @@ impl Inner {
             // Read only now that the slot is taken. A change made earlier is seen here, a later one closes the slot.
             let record = self.record_on(occupant.plugin()).ok_or(StopReason::Closed)?;
 
-            let started = self.start_release(&record.current, occupant).await;
+            let started = self.start_current(&record, occupant).await;
             let hash = &record.current.hash;
 
             match self.note_end_of_start(occupant.plugin(), hash, started.as_ref().err()).await {
@@ -118,12 +126,13 @@ impl Inner {
         }
     }
 
-    async fn start_release(&self, release: &Release, occupant: &mut Occupant) -> Result<Life, StopReason> {
+    async fn start_current(&self, record: &Record, occupant: &mut Occupant) -> Result<Life, StopReason> {
+        let release = &record.current;
         let world = self.world_of(release);
         let started = occupant.unless_stopped(self.launch(release, &world)).await;
 
         match started.unwrap_or(Err(StopReason::Closed)) {
-            Ok(runner) => Ok(Life::new(runner, world)),
+            Ok(runner) => Ok(Life::new(record.edition(), runner, world)),
             Err(reason) => {
                 // The code may have run, and its thread may go on for a moment. It must not change the storage now.
                 world.host.close().await;

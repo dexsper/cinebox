@@ -2,10 +2,13 @@ use cinebox_core::{
     CacheHit, CacheKey, CatalogItem, CreditPerson, DETAILS_TTL, KIND_PERSON, PersonDetails, TmdbId, language_key,
     person_cache_id, tmdb_image_url,
 };
+use cinebox_plugins::CardShape;
 use egui::{Ui, Vec2};
 use rust_i18n::t;
 
-use super::{gate, paged};
+use super::gate;
+use super::paged::{self, GridStyle};
+use super::tile::Tiled;
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform::{self, Compact};
@@ -14,7 +17,6 @@ use crate::services::jobs;
 use crate::theme::Theme;
 use crate::widgets::heading;
 use crate::widgets::page_state::{ErrorChoice, error_page};
-use crate::widgets::poster::TileLook;
 use crate::widgets::text;
 use crate::widgets::{self, intro, poster, scroll, skeleton};
 
@@ -217,22 +219,9 @@ fn ready(ui: &mut Ui, details: &PersonDetails, svc: &Services, theme: &Theme, la
 }
 
 fn credits(ui: &mut Ui, svc: &Services, theme: &Theme, items: &[CatalogItem]) -> Option<NavAction> {
-    if let Some(fit) = poster::grid_fit(ui.ctx(), theme, ui.available_width()) {
-        return paged::fitted_grid(ui, svc, theme, items, fit);
-    }
+    let style = GridStyle { gap: ui.spacing().item_spacing, ..GridStyle::default() };
 
-    let mut action = None;
-    let scale = poster::card_scale(ui.available_width());
-    ui.horizontal_wrapped(|ui| {
-        for item in items {
-            let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale };
-            if let Some(nav) = poster::catalog_tile(ui, theme, item, svc.posters(), look) {
-                action = Some(nav);
-            }
-        }
-    });
-
-    action
+    paged::tile_grid(ui, svc, theme, items, style).map(Tiled::open)
 }
 
 fn loading(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, person: &CreditPerson) {
@@ -256,7 +245,7 @@ fn loading(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, perso
         skeleton::bar(ui, theme, 100.0, 16.0, pulse);
         ui.add_space(8.0);
 
-        let fit = poster::grid_fit(ui.ctx(), theme, ui.available_width());
+        let fit = poster::grid_fit(ui.ctx(), theme, CardShape::Poster, ui.available_width());
         let scale = fit.map_or_else(|| poster::card_scale(ui.available_width()), |fit| fit.scale);
         let count = fit.map_or(SKELETON_TILES, |fit| usize::from(fit.columns));
         ui.horizontal(|ui| {

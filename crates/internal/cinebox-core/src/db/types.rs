@@ -30,6 +30,8 @@ pub(crate) const IMAGE_BUDGET_BYTES: i64 = 512 * 1024 * 1024;
 
 pub const KIND_HOME: &str = "home";
 pub const KIND_MEDIA: &str = "media";
+/// A movie or show as a [`CatalogItem`], without the rest of its page.
+pub const KIND_CARD: &str = "card";
 pub const KIND_PERSON: &str = "person";
 pub const KIND_SEASON: &str = "season";
 pub const KIND_CONFIG: &str = "config";
@@ -70,9 +72,10 @@ impl Default for TorrentPlaybackPrefs {
 /// One row of local watch history: a movie or show the user started playing.
 ///
 /// `season` / `episode` point at the last-watched episode (`None` for movies);
-/// `time` / `duration` are that episode's position, seconds. The display
-/// fields are a denormalized snapshot so the Home shelf never depends on the
-/// TMDB cache staying warm.
+/// `time` / `duration` are that episode's position, seconds, both zero for a
+/// live stream or any other video without one. The display fields are a
+/// denormalized snapshot so the Home shelf never depends on the TMDB cache
+/// staying warm.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchHistoryEntry {
     pub kind: MediaKind,
@@ -102,6 +105,15 @@ impl WatchHistoryEntry {
             poster_path: self.poster_path.clone(),
         }
     }
+}
+
+/// A title of the watch history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatchedTitle {
+    pub item: CatalogItem,
+
+    /// When it was last watched, in unix seconds.
+    pub updated_at: i64,
 }
 
 /// What this device knows about the TMDB title of a TorrServer torrent.
@@ -150,7 +162,9 @@ pub(crate) fn episode_key(value: Option<u32>) -> i64 {
     value.map_or(-1, i64::from)
 }
 
-pub(crate) fn unix_now() -> i64 {
+/// The time now, as the `updated_at` columns keep it.
+#[must_use]
+pub fn unix_now() -> i64 {
     i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())).unwrap_or(0)
 }
 
@@ -184,7 +198,17 @@ pub const fn home_ttl(id: HomeRowId) -> Duration {
 pub fn media_ttl(details: &MediaDetails) -> Duration {
     let has_release_date = details.released.as_ref().is_some_and(|s| !s.is_empty());
 
-    if details.kind == MediaKind::Movie && has_release_date {
+    title_ttl(details.kind, has_release_date)
+}
+
+/// Fresh TTL for a [`KIND_CARD`] row.
+#[must_use]
+pub fn card_ttl(item: &CatalogItem) -> Duration {
+    title_ttl(item.kind, item.year.is_some())
+}
+
+fn title_ttl(kind: MediaKind, has_release_date: bool) -> Duration {
+    if kind == MediaKind::Movie && has_release_date {
         return DETAILS_STABLE_TTL;
     }
 
@@ -307,6 +331,24 @@ mod tests {
         assert_eq!(media_ttl(&details(MediaKind::Movie, None)), DETAILS_TTL);
         assert_eq!(media_ttl(&details(MediaKind::Movie, Some(""))), DETAILS_TTL);
         assert_eq!(media_ttl(&details(MediaKind::Tv, Some("2024-01-01"))), DETAILS_TTL);
+    }
+
+    #[test]
+    fn a_card_is_kept_as_long_as_its_page() {
+        let movie = CatalogItem {
+            id: TmdbId::new(1),
+            kind: MediaKind::Movie,
+            title: String::from("T"),
+            year: Some(2024),
+            vote: None,
+            poster_path: None,
+        };
+        let unreleased = CatalogItem { year: None, ..movie.clone() };
+        let show = CatalogItem { kind: MediaKind::Tv, ..movie.clone() };
+
+        assert_eq!(card_ttl(&movie), DETAILS_STABLE_TTL);
+        assert_eq!(card_ttl(&unreleased), DETAILS_TTL);
+        assert_eq!(card_ttl(&show), DETAILS_TTL);
     }
 
     #[test]

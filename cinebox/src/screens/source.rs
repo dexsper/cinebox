@@ -5,41 +5,38 @@ mod state;
 
 use std::sync::Arc;
 
-use cinebox_core::MediaDetails;
-use cinebox_plugins::{CallError, Language, Release, SourceId};
+use cinebox_plugins::{CallError, Registry, Release, SourceId, Title};
 use egui::{Align, Context, Layout, Rect, Ui, UiBuilder};
 use egui_async::Bind;
-use tracing::warn;
 
 use self::list::{ListOutcome, Releases, release_list};
 use self::state::SourceState;
-use crate::app::nav::{MediaRef, NavAction};
+use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::platform;
 use crate::screens::files::{FilesOutcome, FilesPane, files_modal, files_panel};
 use crate::screens::play::{PlayRequest, PlaySource};
 use crate::screens::player::Played;
 use crate::screens::source_popup::PickedSource;
+use crate::screens::source_title::SourceTitle;
 use crate::screens::title_pane::{Look, Page, panes};
 use crate::screens::torrents::{LIST_APPEARS_AT, STALE_AFTER};
 use crate::services::Services;
 use crate::services::jobs::{self, JobError, OpenRelease, ReleaseFiles};
 use crate::services::plugins::Plugins;
 use crate::theme::Theme;
+use crate::title::{TitleId, TitleRef};
 use crate::widgets::page_state::ErrorChoice;
 use crate::widgets::{self, intro};
 
 pub(crate) struct SourceScreen {
     state: Option<SourceState>,
-    loading: Bind<Vec<Release>, JobError>,
+    /// Ends with `None` when the source does not have the title.
+    loading: Bind<Option<Vec<Release>>, JobError>,
     opening: Bind<ReleaseFiles, JobError>,
-    remembering: Bind<(), JobError>,
     intro_at: Option<f64>,
     is_on_screen: bool,
     pending_play: Option<PlayRequest>,
-
-    /// The language the plugins answered in. `None` before the first frame.
-    language: Option<Language>,
 }
 
 #[derive(Default)]
@@ -54,25 +51,29 @@ impl Default for SourceScreen {
             state: None,
             loading: plugin_call(),
             opening: plugin_call(),
-            remembering: Bind::new(true),
             intro_at: None,
             is_on_screen: false,
             pending_play: None,
-            language: None,
         }
     }
 }
 
 impl SourceScreen {
-    pub(crate) fn open(&mut self, details: &MediaDetails, picked: PickedSource) {
-        let media = MediaRef { kind: details.kind, id: details.id };
-        let is_open = self.is_for(media) && self.source() == Some(&picked.entry.id);
+    pub(crate) fn open<'a>(&mut self, title: impl Into<SourceTitle<'a>>, picked: PickedSource) {
+        let title = title.into();
+        let is_open = self.is_for(title.id()) && self.source() == Some(&picked.entry.id);
         if let Some(state) = self.state.as_mut().filter(|_| is_open) {
-            state.reopen(details, picked);
+            state.reopen(title, picked);
             return;
         }
 
-        self.state = Some(SourceState::new(details, picked));
+        self.close();
+        self.state = Some(SourceState::new(title, picked));
+    }
+
+    /// Forgets the page and stops whatever is on its way.
+    pub(crate) fn close(&mut self) {
+        self.state = None;
         self.loading.clear();
         self.opening.clear();
         self.intro_at = None;
@@ -87,8 +88,10 @@ impl SourceScreen {
 
     /// Whether the page is open for this title.
     #[must_use]
-    pub(crate) fn is_for(&self, media: MediaRef) -> bool {
-        self.state.as_ref().is_some_and(|state| state.is_for(media))
+    pub(crate) fn is_for<'a>(&self, title: impl Into<TitleRef<'a>>) -> bool {
+        let title = title.into();
+
+        self.state.as_ref().is_some_and(|state| state.id() == title)
     }
 
     pub(crate) fn take_play(&mut self) -> Option<PlayRequest> {
@@ -133,9 +136,8 @@ impl SourceScreen {
         }
 
         let now = ui.input(|input| input.time);
-        self.follow_language(&svc.plugins);
+        self.follow(&svc.plugins);
         self.arrive(svc, now);
-        self.poll_remembering();
         self.poll_releases(svc, ui.ctx());
         self.open_single_release(svc);
         self.poll_files(svc, ui.ctx());
@@ -147,17 +149,12 @@ impl SourceScreen {
         list_fix.or(files_fix)
     }
 
-    // The first language seen is only recorded; a later one loads the page again.
-    fn follow_language(&mut self, plugins: &Plugins) {
-        let Some(language) = plugins.language() else { return };
+    /// Loads the page again once the plugin would say something else.
+    fn follow(&mut self, plugins: &Plugins) {
+        let Some(state) = &mut self.state else { return };
 
-        let previous = self.language.replace(language);
-        if previous.is_none_or(|previous| previous == language) {
+        if !state.follow(plugins) {
             return;
-        }
-
-        if let Some(state) = &mut self.state {
-            state.rename(plugins.sources());
         }
 
         self.close_files();
@@ -176,19 +173,12 @@ impl SourceScreen {
     }
 
     // The popup focuses this source the next time.
-    fn remember_source(&mut self, svc: &Services) {
+    fn remember_source(&self, svc: &Services) {
         let Some(state) = &self.state else { return };
 
         let Some(registry) = svc.plugins.registry() else { return };
 
-        let job = jobs::remember_source(Arc::clone(registry), state.card_key(), state.source().clone());
-        self.remembering.refresh(job);
-    }
-
-    fn poll_remembering(&mut self) {
-        if let Some(Err(error)) = self.remembering.take() {
-            warn!(%error, "failed to remember the source of a title");
-        }
+        svc.last_sources.remember(registry, state.card_key(), Some(state.source().clone()));
     }
 
     fn refresh_stale_releases(&mut self) {
@@ -218,8 +208,7 @@ impl SourceScreen {
         };
 
         if self.loading.is_idle() {
-            let PickedSource { entry, found } = state.picked.clone();
-            self.loading.request(jobs::load_releases(Arc::clone(registry), entry.id, found));
+            self.loading.request(releases_of(Arc::clone(registry), state.picked.clone(), state.title.clone()));
         }
 
         let Some(result) = self.loading.take() else {
@@ -228,7 +217,8 @@ impl SourceScreen {
         };
 
         match result {
-            Ok(releases) => state.show_releases(releases),
+            Ok(Some(releases)) => state.show_releases(releases),
+            Ok(None) => state.releases = Releases::Missing,
             Err(error) => state.releases = Releases::Failed(report(&error, svc, ctx)),
         }
     }
@@ -255,7 +245,8 @@ impl SourceScreen {
             registry: Arc::clone(registry),
             source: state.source().clone(),
             release,
-            target: state.target(),
+            title: TitleId::from(state.id()),
+            runtime_minutes: state.runtime_minutes,
             db: svc.db.clone(),
         };
 
@@ -308,8 +299,8 @@ impl SourceScreen {
         let panes = panes(look.theme, page);
         let mut shown = Shown::default();
 
-        in_pane(ui, panes.movie, |ui| state.title_pane().show(ui, look, page));
-        in_pane(ui, panes.list, |ui| {
+        let title_rect = in_pane(ui, panes.movie, |ui| state.title_pane().show(ui, look, page));
+        in_pane(ui, panes.list_after(title_rect, compact), |ui| {
             // A phone has no room for the modal: the files take the list's place until Back.
             if compact.is_some() && state.files.is_open() {
                 shown.files = files_panel(ui, state.file_list(), look);
@@ -378,6 +369,20 @@ fn plugin_call<T: 'static>() -> Bind<T, JobError> {
     call
 }
 
+/// `title` is what to look for when the source was not asked for it yet.
+async fn releases_of(
+    registry: Arc<Registry>,
+    picked: PickedSource,
+    title: Title,
+) -> Result<Option<Vec<Release>>, JobError> {
+    let PickedSource { entry, found, .. } = picked;
+
+    match found {
+        Some(found) => jobs::load_releases(registry, entry.id, found).await.map(Some),
+        None => jobs::find_releases(registry, entry.id, title).await,
+    }
+}
+
 fn no_plugin() -> UserError {
     UserError::from(&CallError::Unavailable)
 }
@@ -389,23 +394,27 @@ fn report(error: &JobError, svc: &mut Services, ctx: &Context) -> UserError {
     error
 }
 
-fn in_pane(ui: &mut Ui, pane: Rect, add: impl FnOnce(&mut Ui)) {
+/// Returns the part of the pane that was used.
+fn in_pane(ui: &mut Ui, pane: Rect, add: impl FnOnce(&mut Ui)) -> Rect {
     let builder = UiBuilder::new().max_rect(pane).layout(Layout::top_down(Align::Min));
 
-    ui.scope_builder(builder, |ui| {
+    let shown = ui.scope_builder(builder, |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(pane));
         add(ui);
     });
+
+    shown.response.rect
 }
 
 #[cfg(test)]
 mod tests {
-    use cinebox_core::{MediaKind, TmdbId};
+    use cinebox_core::{MediaDetails, MediaKind, TmdbId};
     use cinebox_plugins::{FoundTitle, PluginId};
 
     use super::*;
+    use crate::app::nav::MediaRef;
     use crate::screens::files::{ReadyFiles, TorrentFileRow, test_row};
-    use crate::services::plugins::SourceEntry;
+    use crate::services::plugins::{Basis, SourceEntry};
 
     const FILM: MediaRef = MediaRef { kind: MediaKind::Movie, id: TmdbId::new(603) };
     const OTHER_FILM: MediaRef = MediaRef { kind: MediaKind::Movie, id: TmdbId::new(604) };
@@ -450,7 +459,9 @@ mod tests {
         let entry = SourceEntry { id, title: source.to_owned(), plugin_name: String::from("Films") };
         let title = jobs::source_title(&details(FILM));
 
-        PickedSource { entry, found: FoundTitle { title, data: serde_json::Value::Null } }
+        let found = Some(FoundTitle { title, data: serde_json::Value::Null });
+
+        PickedSource { entry, found, basis: Basis::default() }
     }
 
     fn opened_files(rows: Vec<TorrentFileRow>) -> ReleaseFiles {

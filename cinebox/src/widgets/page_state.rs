@@ -75,12 +75,7 @@ pub(crate) fn fix_label(page: SettingsPage) -> String {
 pub(crate) fn error_page(ui: &mut Ui, theme: &Theme, error: &UserError) -> Option<ErrorChoice> {
     let mut actions = Vec::new();
     if let Some(page) = error.fix {
-        actions.push(PageAction {
-            icon: ICON_SETTINGS,
-            label: fix_label(page),
-            tone: Tone::Primary,
-            value: ErrorChoice::Fix(page),
-        });
+        actions.push(fix_action(page));
     }
 
     actions.push(retry_action());
@@ -99,10 +94,22 @@ pub(crate) fn error_page(ui: &mut Ui, theme: &Theme, error: &UserError) -> Optio
 
 /// The Retry of an [`error_page`] on its own, as under a list whose next page failed.
 pub(crate) fn retry_button(ui: &mut Ui, theme: &Theme) -> bool {
-    let retry = retry_action();
-    let opts = action_opts(ui, theme, &retry, vec2(BUTTON_MIN_W, super::combo::HEIGHT));
+    lone_button(ui, theme, &retry_action())
+}
 
-    button::icon_label(ui, theme, retry.icon, &retry.label, opts)
+/// The button of an [`error_page`] that opens the settings `page`, beside a [`retry_button`].
+pub(crate) fn fix_button(ui: &mut Ui, theme: &Theme, page: SettingsPage) -> bool {
+    lone_button(ui, theme, &fix_action(page))
+}
+
+fn lone_button(ui: &mut Ui, theme: &Theme, action: &PageAction<ErrorChoice>) -> bool {
+    let opts = action_opts(ui, theme, action, vec2(BUTTON_MIN_W, super::combo::HEIGHT));
+
+    button::icon_label(ui, theme, action.icon, &action.label, opts)
+}
+
+fn fix_action(page: SettingsPage) -> PageAction<ErrorChoice> {
+    PageAction { icon: ICON_SETTINGS, label: fix_label(page), tone: Tone::Primary, value: ErrorChoice::Fix(page) }
 }
 
 fn retry_action() -> PageAction<ErrorChoice> {

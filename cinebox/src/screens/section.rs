@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use cinebox_core::{Section, language_key};
+use cinebox_core::Section;
 use cinebox_tmdb::{ShelfRow, genres_for};
 use egui::Ui;
 use egui_material_icons::icons::ICON_TUNE;
@@ -38,9 +38,9 @@ impl SectionScreen {
         let cache = self.caches.entry(section).or_default();
         cache.sync_lang(svc.settings.general.language);
 
-        let lang = language_key(Some(svc.settings.general.language.tmdb_code())).to_owned();
-        let db = svc.db.clone();
-        let hydrated = cache.hydrate(async move { jobs::cached_section(db?, lang, section).await });
+        let language = svc.settings.general.language.tmdb_code();
+        let history = svc.watch_saves.clone();
+        let hydrated = cache.hydrate(jobs::cached_section(svc.db.clone(), language, section, history));
         if !hydrated {
             widgets::page_spinner(ui, theme);
             return None;
@@ -49,7 +49,8 @@ impl SectionScreen {
         let fresh = cache.disk.as_ref().is_some_and(|(_, fresh)| *fresh);
         let tmdb = svc.tmdb_ctx();
         let store = svc.db.clone();
-        let outcome = cache.resolve(fresh, move || jobs::load_section(tmdb, section, store));
+        let saves = &svc.watch_saves;
+        let outcome = cache.resolve(fresh, || jobs::load_section(tmdb, section, store, saves.clone()));
 
         let rows = match outcome.view {
             Swr::Live => match cache.bind.read() {

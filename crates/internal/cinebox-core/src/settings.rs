@@ -231,6 +231,16 @@ impl PosterSize {
             Self::W780 => "w780",
         }
     }
+
+    /// How wide a poster of this size is, in pixels. Its height is 3/2 of that.
+    #[must_use]
+    pub const fn width(self) -> u32 {
+        match self {
+            Self::W342 => 342,
+            Self::W500 => 500,
+            Self::W780 => 780,
+        }
+    }
 }
 
 impl fmt::Display for PosterSize {

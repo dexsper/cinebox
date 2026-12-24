@@ -5,7 +5,6 @@ mod view;
 
 use std::sync::Arc;
 
-use cinebox_core::MediaDetails;
 use cinebox_plugins::{FoundTitle, SourceId, Title};
 use egui::{Context, Id, Margin, Modal, Vec2};
 use egui_async::Bind;
@@ -14,22 +13,29 @@ use tracing::warn;
 
 use self::checks::{CheckStatus, SourceCheck};
 use self::view::{PopupView, Preferred, RowPick, rows};
-use crate::app::nav::SettingsPage;
+use crate::app::nav::{NavAction, SettingsPage};
 use crate::platform;
+use crate::screens::source_title::SourceTitle;
 use crate::services::Services;
-use crate::services::jobs::{self, JobError};
-use crate::services::plugins::{Plugins, SourceEntry};
+use crate::services::jobs::JobError;
+use crate::services::plugins::{Basis, Plugins, SourceEntry, Watch};
 use crate::theme::Theme;
+use crate::title::card_key;
 use crate::widgets::dialog;
 
 // Around the rows on a phone, where they fill the screen.
 const COMPACT_PAD: i8 = 16;
 
-/// A source that has the title.
+/// A source to watch the title from.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PickedSource {
     pub entry: SourceEntry,
-    pub found: FoundTitle,
+
+    /// `None` when there was nothing to choose from, so that the source was not asked for the title yet.
+    pub found: Option<FoundTitle>,
+
+    /// What `found` was made with.
+    pub basis: Basis,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,17 +45,18 @@ pub(crate) enum SourcePick {
     Settings(SettingsPage),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct SourcePopup {
     question: Option<Question>,
-    forgetting: Bind<(), JobError>,
 }
 
 #[derive(Debug)]
 struct Question {
     title: Title,
     card: String,
+    has_torrents: bool,
     checks: Vec<SourceCheck>,
+    watch: Watch,
     last_source: Bind<Option<SourceId>, JobError>,
     previous: PreviousChoice,
 }
@@ -74,40 +81,40 @@ struct Shown {
     is_dismissed: bool,
 }
 
-impl Default for SourcePopup {
-    fn default() -> Self {
-        Self { question: None, forgetting: Bind::new(true) }
-    }
-}
-
 impl SourcePopup {
     /// Open, with no source to ask.
     #[cfg(test)]
     pub(crate) fn test_open() -> Self {
-        Self { question: Some(tests::question_with(Vec::new())), ..Self::default() }
+        Self { question: Some(tests::question_with(Vec::new())) }
     }
 
-    /// Asks every source about the title. Stays closed when there is none.
-    pub(crate) fn open(&mut self, svc: &Services, details: &MediaDetails) {
+    /// Asks every source that may have the title. Stays closed when there is none.
+    pub(crate) fn open<'a>(&mut self, svc: &Services, asked: impl Into<SourceTitle<'a>>) {
+        let asked = asked.into();
         self.close();
 
         let Some(registry) = svc.plugins.registry() else { return };
 
-        let entries = svc.plugins.sources();
+        let entries = asked.sources(&svc.plugins);
         if entries.is_empty() {
             return;
         }
 
-        let title = jobs::source_title(details);
-        let ask = |entry| SourceCheck::new(Arc::clone(registry), entry, title.clone());
-        let checks: Vec<SourceCheck> = entries.into_iter().map(ask).collect();
+        let card = card_key(asked.id());
+        let last_source = svc.last_sources.find(registry, &card);
 
-        let card = jobs::card_key(details.kind, details.id);
-        let mut last_source = Bind::new(true);
-        last_source.set_abort(true);
-        last_source.request(jobs::last_source(Arc::clone(registry), card.clone()));
+        let mut question = Question {
+            title: asked.wanted(),
+            card,
+            has_torrents: asked.has_torrents(),
+            checks: entries.into_iter().map(SourceCheck::new).collect(),
+            watch: Watch::default(),
+            last_source,
+            previous: PreviousChoice::Unknown,
+        };
+        question.follow(&svc.plugins);
 
-        self.question = Some(Question { title, card, checks, last_source, previous: PreviousChoice::Unknown });
+        self.question = Some(question);
     }
 
     #[cfg(test)]
@@ -125,15 +132,15 @@ impl SourcePopup {
     }
 
     pub(crate) fn show(&mut self, ctx: &Context, svc: &Services, theme: &Theme) -> Option<SourcePick> {
-        if let Some(Err(error)) = self.forgetting.take() {
-            warn!(%error, "failed to forget the source of a title");
-        }
-
         let question = self.question.as_mut()?;
 
-        if question.is_lost(&svc.plugins) {
-            self.close();
-            return None;
+        if question.watch.has_news(&svc.plugins) {
+            if question.is_lost(&svc.plugins) {
+                self.close();
+                return None;
+            }
+
+            question.follow(&svc.plugins);
         }
 
         question.poll();
@@ -144,7 +151,9 @@ impl SourcePopup {
 
         let is_parser_ready = !svc.settings.parser.url.trim().is_empty();
         let preferred = question.take_preferred();
-        let shown = popup(ctx, theme, PopupView { checks: &question.checks, is_parser_ready, preferred });
+        let Question { checks, has_torrents, .. } = question;
+        let view = PopupView { checks, has_torrents: *has_torrents, is_parser_ready, preferred };
+        let shown = popup(ctx, theme, view);
         if shown.is_dismissed {
             self.close();
             return None;
@@ -155,25 +164,21 @@ impl SourcePopup {
 
         let pick = question.pick(row, is_parser_ready)?;
         if pick == SourcePick::Torrents {
-            self.forget_source(&svc.plugins);
+            question.remember_torrents(svc);
         }
 
         self.close();
 
         Some(pick)
     }
-
-    // Without a source the popup focuses the torrents the next time.
-    fn forget_source(&mut self, plugins: &Plugins) {
-        let Some(question) = &self.question else { return };
-
-        let Some(registry) = plugins.registry() else { return };
-
-        self.forgetting.refresh(jobs::forget_last_source(Arc::clone(registry), question.card.clone()));
-    }
 }
 
 impl Question {
+    /// Asks the sources that would say something else now, or were not asked yet, and drops those that are gone.
+    fn follow(&mut self, plugins: &Plugins) {
+        self.checks.retain_mut(|check| check.follow(plugins, &self.title));
+    }
+
     fn poll(&mut self) {
         for check in &mut self.checks {
             check.poll();
@@ -212,7 +217,7 @@ impl Question {
     fn take_preferred(&mut self) -> Option<Preferred> {
         let preferred = match self.previous {
             PreviousChoice::Unknown | PreviousChoice::Focused => return None,
-            PreviousChoice::Torrents => Preferred::Torrents,
+            PreviousChoice::Torrents => self.first_row(),
             PreviousChoice::Source(index) => self.preferred_source(index)?,
         };
 
@@ -221,12 +226,16 @@ impl Question {
         Some(preferred)
     }
 
-    // A missing or failed source leaves the focus to the torrents.
+    fn first_row(&self) -> Preferred {
+        if self.has_torrents { Preferred::Torrents } else { Preferred::Source(0) }
+    }
+
+    // A missing or failed source leaves the focus to the first row.
     fn preferred_source(&self, index: usize) -> Option<Preferred> {
         match self.checks.get(index)?.status {
             // A late answer would pull the focus from where the user moved it.
             CheckStatus::Checking | CheckStatus::Found(_) => Some(Preferred::Source(index)),
-            CheckStatus::Missing | CheckStatus::Failed(_) => Some(Preferred::Torrents),
+            CheckStatus::Missing | CheckStatus::Failed(_) => Some(self.first_row()),
         }
     }
 
@@ -256,13 +265,21 @@ impl Question {
 
         match &check.status {
             CheckStatus::Found(found) => {
-                let picked = PickedSource { entry: check.entry.clone(), found: found.clone() };
+                let SourceCheck { entry, basis, .. } = check;
+                let picked = PickedSource { entry: entry.clone(), found: Some(found.clone()), basis: basis.clone() };
 
                 Some(SourcePick::Plugin(Box::new(picked)))
             }
             CheckStatus::Failed(error) => error.fix.map(SourcePick::Settings),
             CheckStatus::Checking | CheckStatus::Missing => None,
         }
+    }
+
+    // The popup focuses them the next time.
+    fn remember_torrents(&self, svc: &Services) {
+        let Some(registry) = svc.plugins.registry() else { return };
+
+        svc.last_sources.remember(registry, self.card.clone(), None);
     }
 
     fn abort(&mut self) {
@@ -287,6 +304,20 @@ impl Panel {
         let margin = platform::edge_inset(ctx) + COMPACT_PAD;
 
         Self { size: screen - margin.sum(), margin, radius: 0.0 }
+    }
+}
+
+/// Where a row leads that the user picked after pressing `watch_button`.
+pub(crate) fn picked_action(ctx: &Context, pick: SourcePick, watch_button: Option<Id>) -> NavAction {
+    // The app keeps the focused widget for Back, and the picked row will not be there.
+    if let Some(watch) = watch_button.filter(|_| platform::profile(ctx).is_directional()) {
+        ctx.memory_mut(|memory| memory.request_focus(watch));
+    }
+
+    match pick {
+        SourcePick::Torrents => NavAction::WatchTorrents,
+        SourcePick::Plugin(picked) => NavAction::WatchSource(picked),
+        SourcePick::Settings(page) => NavAction::OpenSettingsAt(page),
     }
 }
 
@@ -320,7 +351,9 @@ mod tests {
         Question {
             title: test_found().title,
             card: String::from("movie:603"),
+            has_torrents: true,
             checks,
+            watch: Watch::default(),
             last_source: Bind::new(true),
             previous: PreviousChoice::Unknown,
         }
@@ -347,7 +380,8 @@ mod tests {
     #[test]
     fn a_source_with_the_title_is_picked() {
         let check = test_check("hd", CheckStatus::Found(test_found()));
-        let expected = PickedSource { entry: check.entry.clone(), found: test_found() };
+        let entry = check.entry.clone();
+        let expected = PickedSource { entry, found: Some(test_found()), basis: Basis::default() };
         let question = question_with(vec![check]);
 
         let pick = question.pick(RowPick::Source(0), true);
@@ -482,6 +516,19 @@ mod tests {
     }
 
     #[test]
+    fn focus_goes_to_the_first_source_where_there_are_no_torrents() {
+        let missing = test_check("sd", CheckStatus::Missing);
+        let checking = test_check("hd", CheckStatus::Checking);
+        let mut question = Question { has_torrents: false, ..question_with(vec![checking, missing]) };
+
+        for previous in [PreviousChoice::Torrents, PreviousChoice::Source(1)] {
+            question.previous = previous;
+
+            assert_eq!(question.take_preferred(), Some(Preferred::Source(0)), "{previous:?}");
+        }
+    }
+
+    #[test]
     fn focus_is_given_once() {
         let mut question = question_with(Vec::new());
         question.previous = PreviousChoice::Torrents;
@@ -538,7 +585,7 @@ mod tests {
         let db = db_block_on(Store::memory()).unwrap();
         let svc = Services::test_with_db(Arc::new(db));
         let check = test_check("hd", CheckStatus::Found(test_found()));
-        let mut popup = SourcePopup { question: Some(question_with(vec![check])), ..SourcePopup::default() };
+        let mut popup = SourcePopup { question: Some(question_with(vec![check])) };
 
         let pick = popup.show(&Context::default(), &svc, &Theme::dark());
 

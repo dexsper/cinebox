@@ -1,5 +1,6 @@
 //! The data folder of the app, and a plugin that does whatever the test tells it.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
@@ -8,7 +9,8 @@ use std::{env, fs, process, thread};
 
 use cinebox_net::NetConfig;
 use cinebox_plugins::{
-    Call, CallError, Candidate, Installed, Language, LookError, OldData, PluginId, Registry, RegistryError, Target,
+    Call, CallError, Candidate, Card, Installed, Language, LookError, OldData, PluginId, Registry, RegistryError,
+    SectionContent, SectionId, SectionPage, SectionRequest, Target,
 };
 use httpmock::MockServer;
 use serde_json::Value;
@@ -17,6 +19,8 @@ use zip::write::SimpleFileOptions;
 
 /// Makes [`run`] answer with the settings and the names in the storage.
 pub(crate) const READ_ALL: &str = "return [settings, await storage.keys()]";
+
+pub(crate) const FIRST_PAGE: SectionRequest = SectionRequest { page: 1, filter: BTreeMap::new() };
 
 const SCRIPT_ID: &str = "com.example.tv";
 const REMOVAL_ATTEMPTS: usize = 400;
@@ -139,10 +143,51 @@ pub(crate) async fn install(registry: &Registry, script: Script<'_>) {
     registry.install(candidate, OldData::Keep).await.unwrap();
 }
 
+/// The [`Script`] with one section instead of its own, which has `functions`.
+pub(crate) async fn install_section(folder: &DataFolder, functions: &str) -> Registry {
+    let registry = folder.open().await;
+    add_section(&registry, functions).await;
+
+    registry
+}
+
+/// The plugin of [`install_section`] for a registry that is open.
+pub(crate) async fn add_section(registry: &Registry, functions: &str) {
+    let fields = format!(
+        "hosts: ['*.example.com'],
+         extensions: {{
+             sections: {{ films: {{ title: 'Films', {functions} }} }},
+             sources: {{ hd: {{
+                 title: 'HD', match: () => false, releases: () => [], files: () => [], stream: () => null,
+             }} }},
+         }},"
+    );
+    install(registry, Script { fields: &fields, ..Script::default() }).await;
+}
+
+/// The section of [`install_section`].
+pub(crate) fn films() -> SectionId {
+    SectionId { plugin: script_id(), section: "films".to_owned() }
+}
+
+pub(crate) fn cards(page: SectionPage) -> Vec<Card> {
+    let SectionContent::Grid { cards, .. } = page.content else { panic!("it must be a grid") };
+
+    cards
+}
+
 /// Give the installed [`Script`] a secret and something in its storage.
 pub(crate) async fn fill_in(registry: &Registry) {
     registry.set_setting(&script_id(), "token", "hunter2".into()).await.unwrap();
     run(registry, "await storage.set('list', ['a stored text'])").await.unwrap();
+}
+
+/// Whether some file of the database has `text` in it, deleted or not.
+pub(crate) fn is_in_database(folder: &DataFolder, text: &str) -> bool {
+    let has_text = |bytes: Vec<u8>| bytes.windows(text.len()).any(|window| window == text.as_bytes());
+    let files = ["plugins.sqlite", "plugins.sqlite-wal"].map(|name| fs::read(folder.path(name)));
+
+    files.into_iter().flatten().any(has_text)
 }
 
 /// A `.zip` with files given as path and text.

@@ -44,7 +44,7 @@ impl Store {
     pub async fn library_entries(&self) -> Result<Vec<LibraryEntry>, StoreError> {
         let rows = sqlx::query!(
             r#"
-            SELECT kind, id, status, liked, section, title, poster_path, year, vote
+            SELECT kind, id, status, liked, section, title, poster_path, year, vote, updated_at
             FROM library
             ORDER BY updated_at DESC, rowid DESC
             "#
@@ -76,6 +76,7 @@ impl Store {
                 },
                 section,
                 mark: LibraryMark { status, liked: row.liked != 0 },
+                updated_at: row.updated_at,
             });
         }
 
@@ -285,6 +286,19 @@ mod tests {
         store.set_library_status(&show(1), Section::Tv, None).await?;
 
         assert_eq!(store.library_entries().await?, []);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_entry_has_the_time_of_its_last_change() -> Result<(), StoreError> {
+        let store = Store::memory().await?;
+        store.set_library_liked(&show(1), Section::Tv, true).await?;
+        sqlx::query("UPDATE library SET added_at = 100, updated_at = 200").execute(&store.pool).await?;
+
+        let entries = store.library_entries().await?;
+
+        assert_eq!(entries[0].updated_at, 200);
 
         Ok(())
     }

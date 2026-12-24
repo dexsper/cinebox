@@ -1,11 +1,13 @@
 //! What the player does only for a stream that a plugin gave.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cinebox_core::TorrentPlaybackPrefs;
 use cinebox_player::{Failure, Snapshot, SubtitleFile};
 use cinebox_plugins::{ProgressEvent, StreamReason, Subtitle};
 use egui::{Context, Ui};
+use egui_async::Bind;
 use tracing::warn;
 
 use super::preparing::{self, Preparing};
@@ -18,7 +20,8 @@ use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
 use crate::screens::play::{PlaySource, PluginPlay};
 use crate::screens::title_pane::Look;
-use crate::services::{Services, db_block_on};
+use crate::services::Services;
+use crate::services::jobs::{self, JobError};
 use crate::theme::Theme;
 use crate::widgets::page_state::{ErrorChoice, error_page};
 
@@ -118,6 +121,12 @@ impl PlayerScreen {
             return;
         }
 
+        self.poll_prefs();
+
+        if self.release_prefs.is_some() {
+            return;
+        }
+
         let Some(PlayerPhase::Preparing(ready)) = self.phase.take() else { return };
 
         let left = self.plugin_watch.left;
@@ -132,6 +141,17 @@ impl PlayerScreen {
         // A load always plays.
         if left.is_paused {
             self.pause(svc);
+        }
+    }
+
+    fn poll_prefs(&mut self) {
+        let Some(answer) = self.release_prefs.as_mut().and_then(Bind::take) else { return };
+
+        self.release_prefs = None;
+
+        match answer {
+            Ok(prefs) => self.prefs = prefs,
+            Err(error) => warn!(%error, "failed to load the playback prefs of a plugin's release"),
         }
     }
 
@@ -276,25 +296,14 @@ pub(super) fn failure_page(ui: &mut Ui, theme: &Theme, error: &str) -> Option<Er
     error_page(ui, theme, &UserError::new(error))
 }
 
-/// The defaults when nothing was saved for the release.
+/// Starts to read what was chosen for the release of `play`. `None` when there are no plugins to know it.
 #[must_use]
-pub(super) fn saved_prefs(svc: &Services, play: &PluginPlay) -> TorrentPlaybackPrefs {
-    let Some(registry) = svc.plugins.registry() else { return TorrentPlaybackPrefs::default() };
+pub(super) fn look_up_prefs(svc: &Services, play: &PluginPlay) -> Option<Bind<TorrentPlaybackPrefs, JobError>> {
+    let registry = Arc::clone(svc.plugins.registry()?);
+    let mut lookup = Bind::new(true);
+    lookup.request(jobs::find_prefs(registry, play.release_key()));
 
-    let stored = match db_block_on(registry.playback_prefs(&play.release_key())) {
-        Ok(stored) => stored,
-        Err(error) => {
-            warn!(%error, "failed to load the playback prefs of a plugin's release");
-            None
-        }
-    };
-
-    let Some(stored) = stored else { return TorrentPlaybackPrefs::default() };
-
-    serde_json::from_str(&stored).unwrap_or_else(|error| {
-        warn!(%error, "the playback prefs of a plugin's release are broken");
-        TorrentPlaybackPrefs::default()
-    })
+    Some(lookup)
 }
 
 // A server at home is reached past the proxy.
@@ -351,6 +360,7 @@ mod tests {
     use super::super::tests::spec;
     use super::*;
     use crate::platform::{self, Navigation};
+    use crate::services::db_block_on;
 
     const PLACE: f64 = 42.0;
     const LENGTH: f64 = 2_400.0;
@@ -799,5 +809,28 @@ mod tests {
     #[test]
     fn a_server_at_home_is_not_on_the_internet() {
         assert!(!is_on_internet("http://192.168.1.10:8096/film.mkv"));
+    }
+
+    #[test]
+    fn a_link_waits_for_what_was_chosen_for_the_release() -> Result<(), Box<dyn std::error::Error>> {
+        let mut svc = services_with_player()?;
+        let mut screen = PlayerScreen::default();
+        screen.prepare(&svc, plugin_spec(), None);
+        answer_with_clips(&mut screen);
+        let mut lookup = Bind::new(true);
+        lookup.request(std::future::pending());
+        screen.release_prefs = Some(lookup);
+
+        screen.poll_preparing(&mut svc);
+        let is_waiting = matches!(screen.phase, Some(PlayerPhase::Preparing(_)));
+        let chosen = TorrentPlaybackPrefs { speed: 1.5, ..TorrentPlaybackPrefs::default() };
+        screen.release_prefs.as_mut().unwrap().fill(Ok(chosen));
+        screen.poll_preparing(&mut svc);
+
+        assert!(is_waiting);
+        assert!(matches!(screen.phase, Some(PlayerPhase::Playing(_))));
+        assert_eq!(screen.prefs, chosen);
+
+        Ok(())
     }
 }

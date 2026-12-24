@@ -2,18 +2,12 @@
 
 use std::fs;
 
-use cinebox_plugins::{CallError, OldData, RecordsError, RegistryError};
+use cinebox_plugins::{CallError, OldData, RecordsError, RegistryError, SourceId};
 use serde_json::json;
 
-use crate::support::{DataFolder, READ_ALL, Script, fill_in, install, look, run, script_id, shown};
-
-/// Whether some file of the database has `text` in it, deleted or not.
-fn is_in_database(folder: &DataFolder, text: &str) -> bool {
-    let has_text = |bytes: Vec<u8>| bytes.windows(text.len()).any(|window| window == text.as_bytes());
-    let files = ["plugins.sqlite", "plugins.sqlite-wal"].map(|name| fs::read(folder.path(name)));
-
-    files.into_iter().flatten().any(has_text)
-}
+use crate::support::{
+    DataFolder, READ_ALL, Script, fill_in, install, install_section, is_in_database, look, run, script_id, shown,
+};
 
 /// Why the registry does not open with `records`. They and the code of the installed plugin have to outlive that.
 async fn refusal_of(test: &str, records: &str) -> RegistryError {
@@ -69,6 +63,31 @@ async fn a_removed_plugin_leaves_nothing_behind() {
     install(&registry, Script::default()).await;
 
     assert_eq!(run(&registry, READ_ALL).await, Ok(json!([{}, []])));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_note_of_the_last_source_does_not_outlive_the_plugin() {
+    let folder = DataFolder::new("late-last-source");
+    let registry = install_section(&folder, "load: () => ({ items: [] })").await;
+    let source = SourceId { plugin: script_id(), source: "hd".to_owned() };
+    registry.remove(&script_id()).await.unwrap();
+
+    registry.set_last_source("movie:603", &source).await.unwrap();
+
+    assert_eq!(registry.last_source("movie:603").await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_note_of_the_last_source_does_not_go_to_a_plugin_without_that_source() {
+    let folder = DataFolder::new("late-other-source");
+    let registry = install_section(&folder, "load: () => ({ items: [] })").await;
+    let source = SourceId { plugin: script_id(), source: "hd".to_owned() };
+    registry.remove(&script_id()).await.unwrap();
+    install(&registry, Script::default()).await;
+
+    registry.set_last_source("movie:603", &source).await.unwrap();
+
+    assert_eq!(registry.last_source("movie:603").await.unwrap(), None);
 }
 
 #[tokio::test(flavor = "multi_thread")]

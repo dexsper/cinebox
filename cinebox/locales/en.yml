@@ -108,9 +108,13 @@ sources:
   found: "Found"
   not_found: "Not found"
   set_up_parser: "Set up the parser"
+  no_title: "Not found in this source"
   no_releases: "No releases in this source"
   no_files: "No files in this release"
   plugin_settings: "Plugin settings"
+card:
+  not_installed: "The plugin of this card is not installed"
+  no_sources: "The plugin has no sources to watch this from"
 player:
   preloading: "Buffering…"
   preparing: "Getting the link…"

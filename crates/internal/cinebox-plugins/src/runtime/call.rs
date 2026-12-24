@@ -1,5 +1,6 @@
 //! What the app can ask a plugin to do.
 
+use std::fmt;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -52,7 +53,7 @@ pub enum Target {
 }
 
 /// One call. The plugin gets `subject`, if there is one, and then an object with `options` and a cancellation `signal`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Call {
     pub target: Target,
@@ -112,5 +113,13 @@ impl Call {
         }
 
         input.to_string()
+    }
+}
+
+impl fmt::Debug for Call {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The rest says what the user watches or looks for, and what a plugin gave may hold a token.
+        let mut shown = formatter.debug_struct("Call");
+        shown.field("target", &self.target).field("timeout", &self.timeout).finish_non_exhaustive()
     }
 }

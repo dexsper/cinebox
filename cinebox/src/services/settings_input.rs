@@ -2,6 +2,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use cinebox_core::Settings;
 use cinebox_core::settings::TmdbSettings;
 use cinebox_tmdb::ProxyInfo;
 
@@ -36,6 +37,14 @@ pub(crate) enum KeyHint {
     /// A v4 read access token (`eyJ…`) pasted where the v3 key belongs.
     AccessToken,
     /// Not 32 hex characters.
+    BadFormat,
+}
+
+/// Why the catalog cannot load with the current TMDB key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TmdbKeyProblem {
+    Missing,
+    AccessToken,
     BadFormat,
 }
 
@@ -110,6 +119,23 @@ pub(crate) fn tmdb_key_hint(key: &str) -> Option<KeyHint> {
     }
 
     Some(KeyHint::BadFormat)
+}
+
+#[must_use]
+pub(crate) fn tmdb_key_problem(settings: &Settings) -> Option<TmdbKeyProblem> {
+    if settings.tmdb.keyless {
+        return None;
+    }
+
+    let key = settings.tmdb.api_key.expose();
+    if key.is_empty() {
+        return Some(TmdbKeyProblem::Missing);
+    }
+
+    match tmdb_key_hint(key)? {
+        KeyHint::AccessToken => Some(TmdbKeyProblem::AccessToken),
+        KeyHint::BadFormat => Some(TmdbKeyProblem::BadFormat),
+    }
 }
 
 /// DNS-over-HTTPS needs an `https://` endpoint; empty means "use the built-in resolvers".

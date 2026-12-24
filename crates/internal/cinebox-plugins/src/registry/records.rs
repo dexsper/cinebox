@@ -10,6 +10,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use super::code::CodeHash;
+use super::origin::{Edition, Origin};
 use super::settings::{Configuration, SettingError, SettingValue, Settings};
 use super::source::InstallSource;
 use crate::manifest::{HostPattern, Language, Manifest, PluginId};
@@ -42,6 +43,10 @@ pub(super) struct Record {
 
     /// When the link was last asked for a new version.
     pub(super) checked_at: Option<SystemTime>,
+
+    /// Another one once the data of the plugin was erased. Not stored: the default is right after a restart.
+    #[serde(skip)]
+    pub(super) origin: Origin,
 }
 
 /// A version the user agreed to, with everything that comes back when the next one does not start.
@@ -102,7 +107,13 @@ impl Record {
             refused: None,
             starting: BTreeSet::new(),
             checked_at: None,
+            origin: Origin::default(),
         }
+    }
+
+    /// Of what the current version answers.
+    pub(super) fn edition(&self) -> Edition {
+        Edition { code: self.current.hash.clone(), origin: self.origin }
     }
 
     /// Every version whose code has to stay on disk.

@@ -350,7 +350,7 @@ async fn decorate_files(
     let EpisodeHints { is_serial, runtime_minutes, catalog } = *hints;
 
     let backdrop_still = tmdb_image_url(movie.backdrop_path.as_deref(), "w300");
-    let fallback_still = backdrop_still.or_else(|| tmdb_image_url(movie.poster_path.as_deref(), "w300"));
+    let fallback_still = backdrop_still.or_else(|| tmdb_image_url(movie.card.poster_path(), "w300"));
 
     let mut rows = Vec::new();
     let seen = seen_positions(timeline, &opened.hash).await;
@@ -364,7 +364,7 @@ async fn decorate_files(
 
         let human = file_display_name(&file.path);
         let named = tmdb.filter(|episode| !episode.name.is_empty());
-        let title = file_title(named, is_serial, human, &movie.title);
+        let title = file_title(named, is_serial, human, movie.card.title());
 
         let tmdb_still = tmdb.and_then(|episode| tmdb_image_url(episode.still_path.as_deref(), "w300"));
         let still_url = tmdb_still.or_else(|| fallback_still.clone());
@@ -431,27 +431,33 @@ pub(crate) async fn wait_stream(
 
 #[cfg(test)]
 mod tests {
-    use cinebox_core::{Section, StoreError};
+    use cinebox_core::{CatalogItem, Section, StoreError};
     use cinebox_torrserver::OpenedTorrent;
 
     use super::*;
+    use crate::screens::play::WatchCard;
     use crate::services::db_block_on;
 
     const MOVIE: WatchKey = WatchKey { kind: MediaKind::Movie, id: TmdbId::new(7), season: None, episode: None };
 
     fn movie() -> MovieBits {
-        MovieBits {
+        let item = CatalogItem {
+            id: MOVIE.id,
+            kind: MOVIE.kind,
             title: String::from("Movie"),
-            overview: None,
             year: None,
             vote: None,
-            certification: None,
             poster_path: None,
+        };
+
+        MovieBits {
+            card: WatchCard::Tmdb { item, section: Section::Movies },
+            overview: None,
+            certification: None,
             backdrop_path: None,
             number_of_seasons: None,
-            section: Section::Movies,
             head_line: String::new(),
-            genres_line: String::new(),
+            note_line: String::new(),
         }
     }
 

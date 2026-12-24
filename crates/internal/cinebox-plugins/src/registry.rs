@@ -3,6 +3,8 @@
 //! Locks are taken in this order: the folder of the code, the file with the records, the rest. None but the first is
 //! held while something waits for a plugin, and none at all while something waits for the network.
 
+mod actions;
+mod cards;
 mod code;
 mod disk;
 mod install;
@@ -12,7 +14,10 @@ mod life;
 mod living;
 mod lock;
 mod look;
+mod origin;
+mod pictures;
 mod records;
+mod sections;
 mod settings;
 mod source;
 mod sources;
@@ -26,6 +31,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use cinebox_net::NetConfig;
@@ -33,21 +39,27 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::task::JoinError;
 
-use crate::host::web::SharedNet;
+use crate::host::web::{Access, SharedNet};
 use crate::manifest::{Language, PluginId};
 use crate::package::Downloader;
-use crate::runtime::{Call, CallError, Limits, StopReason};
+use crate::runtime::{Call, CallError, Limits, StopReason, Target};
 use crate::store::{SourceId, Store, StoreError};
+use actions::Actions;
 use code::CodeFolder;
 use ledger::Ledger;
 use living::Living;
 use lock::FolderLock;
+use origin::Edition;
+use pictures::{PictureQueues, Renewals};
 use records::Record;
 
+pub use cards::{CardMark, ListedCard, WatchedCard};
 pub use install::OldData;
 pub use installed::Installed;
 pub use ledger::RecordsError;
 pub use look::{Candidate, LookError, Relation};
+pub use origin::Origin;
+pub use pictures::{ImageError, MAX_PARALLEL_IMAGES};
 pub use records::{RefusedUpdate, Update};
 pub use settings::{SettingError, SettingValue};
 pub use source::InstallSource;
@@ -113,6 +125,8 @@ pub enum RegistryError {
 /// Dropping it stops every plugin. Before the app exits, [`Self::close`] should come first.
 pub struct Registry {
     inner: Arc<Inner>,
+
+    renewals: Renewals,
 }
 
 /// What the tasks that run plugins share with the [`Registry`].
@@ -124,7 +138,14 @@ struct Inner {
 
     store: Store,
 
+    pictures: PictureQueues,
+
     living: Arc<Living>,
+
+    actions: Actions,
+
+    /// See [`Origin`]. Changed only by whoever may write in the folder of the code.
+    ended_installations: AtomicU64,
 
     // The runtime of the app, which outlives every call.
     runtime: Handle,
@@ -145,6 +166,13 @@ struct Inner {
 
     // Only owned, by everything that writes to the folder: the tasks of plugins go on a little after the registry.
     _lock: FolderLock,
+}
+
+/// What a plugin said to a call.
+struct Answer {
+    value: Value,
+
+    edition: Edition,
 }
 
 impl Registry {
@@ -185,7 +213,10 @@ impl Registry {
             code: tokio::sync::RwLock::new(CodeFolder::new(folder.join(CODE_FOLDER))),
             ledger,
             store,
+            pictures: PictureQueues::default(),
             living: Arc::default(),
+            actions: Actions::default(),
+            ended_installations: AtomicU64::default(),
             runtime: Handle::current(),
             downloader,
             limits,
@@ -197,7 +228,7 @@ impl Registry {
 
         inner.recover().await;
 
-        Ok(Self { inner: Arc::new(inner) })
+        Ok(Self { inner: Arc::new(inner), renewals: Renewals::default() })
     }
 
     /// Stop every plugin for good and wait until all have ended. Calls get [`StopReason::Closed`] from then on. A
@@ -206,6 +237,8 @@ impl Registry {
     /// The app should do this before it exits: a plugin that is starting at that moment would look like one that took
     /// the app down, and would be turned off.
     pub async fn close(&self) {
+        self.renewals.stop().await;
+
         for end in self.inner.living.dismiss_all() {
             end.wait().await;
         }
@@ -220,6 +253,16 @@ impl Registry {
         let records = self.inner.ledger.snapshot();
 
         records.iter().map(|(plugin, record)| self.inner.installed(plugin, record)).collect()
+    }
+
+    /// Another number whenever a plugin was added, changed, turned on or off, or removed, or an action among its
+    /// settings ran, so that what is made from [`Self::installed`] can be kept until then. Read it first: a change in
+    /// between then shows the next time. Cheap enough for every frame. A plugin that stops after an error stays turned
+    /// on and gives no new number.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        // Both only grow, so any change of either shows in the sum.
+        self.inner.ledger.revision() + self.inner.actions.total()
     }
 
     /// `None` when `plugin` is not installed.
@@ -286,13 +329,24 @@ impl Registry {
     /// [`CallError::Unavailable`] when the plugin is off or not installed. [`CallError::Stopped`] with
     /// [`StopReason::Closed`] when it was turned off, removed or updated while it was busy with the call.
     pub async fn call(&self, plugin: &PluginId, call: &Call) -> Result<Value, CallError> {
+        Ok(self.answer(plugin, call).await?.value)
+    }
+
+    async fn answer(&self, plugin: &PluginId, call: &Call) -> Result<Answer, CallError> {
         let outcome = self.inner.call(plugin, call).await;
 
-        if let Err(error) = &outcome {
-            self.inner.remember_error(plugin, error);
+        match &outcome {
+            Err(error) => self.inner.remember_error(plugin, error),
+            Ok(_) if matches!(call.target, Target::Action { .. }) => self.inner.actions.note(plugin),
+            Ok(_) => {}
         }
 
         outcome
+    }
+
+    /// Remembers a mistake found in an answer. [`Self::call`] itself knows only of errors of its own.
+    fn noted<T>(&self, plugin: &PluginId, answer: Result<T, CallError>) -> Result<T, CallError> {
+        answer.inspect_err(|error| self.inner.remember_error(plugin, error))
     }
 
     /// The source `title` was last played from. `title` is any text that names it for good.
@@ -300,7 +354,18 @@ impl Registry {
         self.inner.store.last_source(title).await
     }
 
+    /// Nothing is kept for a source that is not installed any more: the note was on its way while its plugin was
+    /// removed.
     pub async fn set_last_source(&self, title: &str, last: &SourceId) -> Result<(), StoreError> {
+        // Until the note is stored no removal comes in between.
+        let _code = self.inner.code.read().await;
+
+        let Some(record) = self.inner.ledger.get(&last.plugin) else { return Ok(()) };
+
+        if !record.current.manifest.sources.iter().any(|source| source.id == last.source) {
+            return Ok(());
+        }
+
         self.inner.store.set_last_source(title, last).await
     }
 
@@ -344,6 +409,7 @@ impl Inner {
             record: Arc::clone(record),
             stop_reason: record.off_reason.clone().or_else(|| self.living.stop_reason(plugin)),
             last_error: self.last_errors().get(plugin).cloned(),
+            action_count: self.actions.of(plugin),
         }
     }
 
@@ -380,6 +446,11 @@ impl Inner {
         self.reconfigure(&plugin);
 
         Ok(())
+    }
+
+    /// Where `plugin` may go, whether it runs or not. `None` when it is not installed.
+    fn access(&self, plugin: &PluginId) -> Option<Access> {
+        Some(self.ledger.get(plugin)?.current.configuration(self.language()).access)
     }
 
     fn net(&self) -> NetConfig {

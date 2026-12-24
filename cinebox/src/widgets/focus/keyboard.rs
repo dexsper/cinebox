@@ -66,7 +66,7 @@ fn leave_on_pointer(ctx: &Context, raw_input: &mut RawInput) {
 
     with_state(ctx, |state| {
         let shelf_stops = std::mem::take(&mut state.shelf_stops);
-        *state = State { shelf_stops, parked, ..State::default() };
+        *state = State { shelf_stops, page_stop: state.page_stop, parked, ..State::default() };
     });
     platform::set_navigation(ctx, Navigation::Pointer);
 }

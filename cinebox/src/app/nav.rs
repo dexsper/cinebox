@@ -1,14 +1,19 @@
 use cinebox_core::{CatalogItem, CreditPerson, LibraryList, MediaKind, Section, TmdbId};
+use cinebox_plugins::{Card, PluginId};
 use cinebox_tmdb::ShelfId;
 
+use super::pages::PageId;
 use crate::screens::discover::DiscoverFilters;
 use crate::screens::source_popup::PickedSource;
+use crate::title::TitleCard;
 use crate::widgets::focus::FocusMark;
 
+/// Every page of the app. The `page` of a card that only its plugin knows is a number of [`super::pages::Pages`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Screen {
     Home,
     Section { section: Section },
+    PluginSection { page: PageId },
     Category { id: ShelfId },
     Discover { section: Section },
     Library,
@@ -18,21 +23,26 @@ pub(crate) enum Screen {
     Torrents { kind: MediaKind, id: TmdbId },
     Source { kind: MediaKind, id: TmdbId },
     Player { kind: MediaKind, id: TmdbId },
+    PluginPage { page: PageId },
+    PluginSource { page: PageId },
+    PluginPlayer { page: PageId },
 }
 
 /// A movie or series a detail screen shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct MediaRef {
     pub(crate) kind: MediaKind,
     pub(crate) id: TmdbId,
 }
 
 /// Top-level destination in the side rail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RailEntry {
     Home,
     Section(Section),
     Library,
+    /// A section of a plugin.
+    Plugin(PageId),
 }
 
 impl Screen {
@@ -43,6 +53,7 @@ impl Screen {
             self,
             Self::Home
                 | Self::Section { .. }
+                | Self::PluginSection { .. }
                 | Self::Category { .. }
                 | Self::Discover { .. }
                 | Self::Library
@@ -52,13 +63,35 @@ impl Screen {
 
     #[must_use]
     pub(crate) const fn is_player(self) -> bool {
-        matches!(self, Self::Player { .. })
+        matches!(self, Self::Player { .. } | Self::PluginPlayer { .. })
+    }
+
+    /// The user may be waiting for a plugin here.
+    #[must_use]
+    pub(crate) const fn asks_plugins(self) -> bool {
+        match self {
+            Self::PluginSection { .. }
+            | Self::Media { .. }
+            | Self::Source { .. }
+            | Self::PluginPage { .. }
+            | Self::PluginSource { .. } => true,
+            Self::Home
+            | Self::Section { .. }
+            | Self::Category { .. }
+            | Self::Discover { .. }
+            | Self::Library
+            | Self::Search
+            | Self::Person { .. }
+            | Self::Torrents { .. }
+            | Self::Player { .. }
+            | Self::PluginPlayer { .. } => false,
+        }
     }
 
     /// Opened from the side menu itself rather than from another screen.
     #[must_use]
     pub(crate) const fn is_rail_destination(self) -> bool {
-        matches!(self, Self::Home | Self::Section { .. } | Self::Library)
+        matches!(self, Self::Home | Self::Section { .. } | Self::PluginSection { .. } | Self::Library)
     }
 
     /// Rail entry highlighted while this screen is shown.
@@ -67,6 +100,7 @@ impl Screen {
         match self {
             Self::Home => Some(RailEntry::Home),
             Self::Section { section } | Self::Discover { section } => Some(RailEntry::Section(section)),
+            Self::PluginSection { page } => Some(RailEntry::Plugin(page)),
             Self::Category { id } => Some(shelf_rail_entry(id)),
             Self::Library => Some(RailEntry::Library),
             Self::Search
@@ -74,7 +108,10 @@ impl Screen {
             | Self::Person { .. }
             | Self::Torrents { .. }
             | Self::Source { .. }
-            | Self::Player { .. } => None,
+            | Self::Player { .. }
+            | Self::PluginPage { .. }
+            | Self::PluginSource { .. }
+            | Self::PluginPlayer { .. } => None,
         }
     }
 }
@@ -104,12 +141,31 @@ pub(crate) enum NavAction {
     OpenOnboarding,
     GoBack,
     OpenRail(RailEntry),
-    OpenCategory { id: ShelfId, items: Vec<CatalogItem> },
-    OpenDiscover { section: Section, filters: DiscoverFilters },
-    OpenLibrary { list: LibraryList },
-    OpenSearch { query: String },
-    OpenMedia { item: CatalogItem },
-    OpenPerson { person: CreditPerson },
+    OpenCategory {
+        id: ShelfId,
+        items: Vec<TitleCard>,
+    },
+    OpenDiscover {
+        section: Section,
+        filters: DiscoverFilters,
+    },
+    OpenLibrary {
+        list: LibraryList,
+    },
+    OpenSearch {
+        query: String,
+    },
+    OpenMedia {
+        item: CatalogItem,
+    },
+    /// What a plugin gave: a card that only the plugin knows, or a title of TMDB that the plugin plays itself.
+    OpenCard {
+        plugin: PluginId,
+        card: Box<Card>,
+    },
+    OpenPerson {
+        person: CreditPerson,
+    },
     WatchTorrents,
     WatchSource(Box<PickedSource>),
 }
@@ -155,6 +211,40 @@ impl Nav {
         self.stack.truncate(1);
         self.focus.truncate(1);
         self.push(screen);
+    }
+
+    /// Takes the screens out that `is_lost` tells, wherever they are, and returns them. Home always stays.
+    pub(crate) fn drop_lost(&mut self, is_lost: impl Fn(Screen) -> bool) -> Vec<Screen> {
+        let mut lost = Vec::new();
+        let marks = std::mem::take(&mut self.focus);
+        let screens = std::mem::take(&mut self.stack);
+
+        for (index, (screen, mark)) in screens.into_iter().zip(marks).enumerate() {
+            if index > 0 && is_lost(screen) {
+                lost.push(screen);
+                continue;
+            }
+
+            // Only a lost screen was between the two, and Back would lead from the page to the same page.
+            if self.stack.last() == Some(&screen) {
+                self.mark_focus(mark);
+                continue;
+            }
+
+            self.stack.push(screen);
+            self.focus.push(mark);
+        }
+
+        lost
+    }
+
+    /// Wherever the focus was on `from`, it will be on `to`.
+    pub(crate) fn move_focus(&mut self, from: egui::Id, to: egui::Id) {
+        for mark in &mut self.focus {
+            if mark.focused == Some(from) {
+                mark.focused = Some(to);
+            }
+        }
     }
 
     /// Remember where the focus is on the current screen.
@@ -289,6 +379,32 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_section_belongs_to_the_side_menu() {
+        let page = PageId::new(7);
+        let section = Screen::PluginSection { page };
+
+        assert!(section.shows_rail());
+        assert!(section.is_rail_destination());
+        assert_eq!(section.rail_entry(), Some(RailEntry::Plugin(page)));
+    }
+
+    #[test]
+    fn a_plugin_is_not_updated_while_its_section_may_be_loading() {
+        assert!(Screen::PluginSection { page: PageId::new(7) }.asks_plugins());
+    }
+
+    #[test]
+    fn the_pages_of_a_card_are_no_place_of_the_side_menu() {
+        let page = PageId::new(7);
+
+        for screen in [Screen::PluginPage { page }, Screen::PluginSource { page }, Screen::PluginPlayer { page }] {
+            assert!(!screen.shows_rail(), "{screen:?}");
+            assert!(!screen.is_rail_destination(), "{screen:?}");
+            assert_eq!(screen.rail_entry(), None, "{screen:?}");
+        }
+    }
+
+    #[test]
     fn focus_mark_returns_with_its_screen() {
         let mut nav = Nav::new();
         let poster = FocusMark { focused: Some(egui::Id::new("poster")), ..FocusMark::default() };
@@ -300,6 +416,63 @@ mod tests {
         nav.pop();
         assert_eq!(nav.focus_mark(), poster);
         assert!(nav.is_root());
+    }
+
+    mod drop_lost {
+        use super::*;
+
+        const SECTION: Screen = Screen::PluginSection { page: PageId::new(7) };
+        const CARD: Screen = Screen::PluginPage { page: PageId::new(8) };
+        const MOVIE: Screen = Screen::Media { kind: MediaKind::Movie, id: TmdbId::new(1) };
+        const SOURCE: Screen = Screen::Source { kind: MediaKind::Movie, id: TmdbId::new(1) };
+
+        fn on(widget: &str) -> FocusMark {
+            FocusMark { focused: Some(egui::Id::new(widget)), ..FocusMark::default() }
+        }
+
+        /// Each screen has the focus on a widget named by its place in the stack.
+        fn nav_of(screens: &[Screen]) -> Nav {
+            let mut nav = Nav::new();
+            nav.mark_focus(on("0"));
+
+            for (index, screen) in screens.iter().enumerate() {
+                nav.push(*screen);
+                nav.mark_focus(on(&(index + 1).to_string()));
+            }
+
+            nav
+        }
+
+        #[test]
+        fn a_lost_screen_leaves_from_the_middle_with_its_focus() {
+            let mut nav = nav_of(&[SECTION, CARD]);
+
+            let lost = nav.drop_lost(|screen| screen == SECTION);
+
+            assert_eq!(lost, [SECTION]);
+            assert_eq!(nav.stack, [Screen::Home, CARD]);
+            assert_eq!(nav.focus, [on("0"), on("2")]);
+        }
+
+        #[test]
+        fn the_same_page_on_both_sides_of_a_lost_screen_stays_once() {
+            let mut nav = nav_of(&[MOVIE, SOURCE, MOVIE]);
+
+            nav.drop_lost(|screen| screen == SOURCE);
+
+            assert_eq!(nav.stack, [Screen::Home, MOVIE]);
+            assert_eq!(nav.focus, [on("0"), on("3")]);
+        }
+
+        #[test]
+        fn home_stays_whatever_is_lost() {
+            let mut nav = nav_of(&[SECTION]);
+
+            nav.drop_lost(|_| true);
+
+            assert_eq!(nav.stack, [Screen::Home]);
+            assert_eq!(nav.focus, [on("0")]);
+        }
     }
 
     #[test]

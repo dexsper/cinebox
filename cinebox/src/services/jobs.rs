@@ -9,16 +9,16 @@ mod torrserver_sync;
 mod youtube;
 
 pub(crate) use catalog::{
-    cached_section, load_catalog_page, load_discover_page, load_home, load_media, load_person, load_search_page,
-    load_section,
+    HomeOnDisk, cached_cards, cached_home, cached_media, cached_section, known_media, load_card, load_catalog_page,
+    load_discover_page, load_home, load_media, load_person, load_search_page, load_section, watched_with_cards,
 };
 pub(crate) use health::{ping_parser, ping_tmdb, ping_torrserver, probe_tmdb_proxy, speed_test};
 pub(crate) use skip::{fetch_skip_choices, fetch_skip_segments, save_skip_choice, skip_cache_id};
 #[cfg(test)]
 pub(crate) use sources::test_details;
 pub(crate) use sources::{
-    OpenRelease, ReleaseFiles, StreamCall, card_key, find_in_source, forget_last_source, last_source, load_releases,
-    open_release, open_stream, remember_source, shared_key, source_title,
+    OpenRelease, PlaceQuery, ReleaseFiles, StreamCall, card_title, file_row, find_in_source, find_place, find_prefs,
+    find_releases, load_releases, open_release, open_stream, shared_key, source_title,
 };
 pub(crate) use torrents::{OpenMagnet, StreamFile, load_torrents, open_magnet, wait_stream};
 pub(crate) use torrserver_sync::{SYNC_INTERVAL, SyncOutcome, sync_from_server};

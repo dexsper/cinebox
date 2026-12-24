@@ -14,7 +14,8 @@ use crate::i18n::errors::UserError;
 use crate::screens::play::{PlaySource, PluginPlay, WatchCard};
 use crate::screens::title_pane::Look;
 use crate::services::Services;
-use crate::services::jobs::{self, JobError, StreamCall};
+use crate::services::jobs::{self, JobError, PlaceQuery, StreamCall};
+use crate::title::TitleId;
 use crate::widgets;
 use crate::widgets::page_state::{ErrorChoice, error_page};
 
@@ -29,6 +30,9 @@ pub(super) struct Preparing {
     pub play: Box<PluginPlay>,
     pub reason: Option<StreamReason>,
     pub status: PreparingStatus,
+
+    /// Ends with the seconds to start at. `Some` only while they are still looked up.
+    place: Option<Bind<f64, JobError>>,
 }
 
 pub(super) enum PreparingStatus {
@@ -79,10 +83,49 @@ impl Preparing {
         play.stream = None;
         let status = ask(svc, &play, reason);
 
-        Some(Self { card: spec.card, title: spec.title, backdrop_path: spec.backdrop_path, play, reason, status })
+        let LoadSpec { card, title, backdrop_path, .. } = spec;
+
+        Some(Self { card, title, backdrop_path, play, reason, status, place: None })
+    }
+
+    /// Playback will start where the file was left, which nobody has read yet.
+    pub(super) fn look_up_place(&mut self, svc: &Services) {
+        let Some(registry) = svc.plugins.registry() else { return };
+
+        let Some(file) = self.play.files.get(self.play.file_index) else { return };
+
+        let query = PlaceQuery {
+            registry: Arc::clone(registry),
+            source: self.play.source.clone(),
+            title: TitleId::from(self.card.id()),
+            file: file.clone(),
+            db: svc.db.clone(),
+            history: svc.watch_saves.clone(),
+        };
+        let mut place = Bind::new(true);
+        place.set_abort(true);
+        place.request(jobs::find_place(query));
+
+        self.place = Some(place);
     }
 
     pub(super) fn poll(&mut self) {
+        self.poll_place();
+        self.poll_link();
+    }
+
+    fn poll_place(&mut self) {
+        let Some(answer) = self.place.as_mut().and_then(Bind::take) else { return };
+
+        self.place = None;
+
+        match answer {
+            Ok(place) => self.play.start_at(place),
+            Err(error) => warn!(plugin = %self.play.source.plugin, %error, "cannot read where the file was left"),
+        }
+    }
+
+    fn poll_link(&mut self) {
         let PreparingStatus::Waiting(job) = &mut self.status else { return };
 
         let Some(answer) = job.take() else { return };
@@ -96,21 +139,29 @@ impl Preparing {
         }
     }
 
-    /// The plugin gave a link.
+    /// The plugin gave a link, and it is known where to start.
     #[must_use]
     pub(super) fn is_ready(&self) -> bool {
-        self.play.stream.is_some()
+        self.play.stream.is_some() && self.place.is_none()
     }
 
     /// Call it before dropping the wait, which alone does not stop the job.
     pub(super) fn abort(&mut self) {
+        self.abort_link();
+
+        if let Some(place) = &mut self.place {
+            place.abort();
+        }
+    }
+
+    fn abort_link(&mut self) {
         if let PreparingStatus::Waiting(job) = &mut self.status {
             job.abort();
         }
     }
 
     pub(super) fn retry(&mut self, svc: &Services) {
-        self.abort();
+        self.abort_link();
         self.play.stream = None;
         self.status = ask(svc, &self.play, self.reason);
     }

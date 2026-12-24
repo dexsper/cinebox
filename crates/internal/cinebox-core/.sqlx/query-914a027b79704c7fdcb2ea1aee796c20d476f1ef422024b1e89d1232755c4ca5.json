@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO watch_history\n                (kind, id, title, poster_path, year, vote, season, episode,\n                 episode_title, time, duration, updated_at, section)\n            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)\n            ON CONFLICT (kind, id) DO UPDATE SET\n                rowid = (SELECT MAX(rowid) + 1 FROM watch_history),\n                updated_at = excluded.updated_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "914a027b79704c7fdcb2ea1aee796c20d476f1ef422024b1e89d1232755c4ca5"
+}

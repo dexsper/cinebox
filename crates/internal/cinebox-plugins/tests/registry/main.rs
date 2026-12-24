@@ -2,6 +2,8 @@
 
 // Without `cfg(test)` Clippy takes the helpers for ordinary code, where `unwrap` is not allowed.
 #[cfg(test)]
+mod cards;
+#[cfg(test)]
 mod data;
 #[cfg(test)]
 mod example;
@@ -9,6 +11,8 @@ mod example;
 mod looks;
 #[cfg(test)]
 mod reach;
+#[cfg(test)]
+mod sections;
 #[cfg(test)]
 mod support;
 #[cfg(test)]

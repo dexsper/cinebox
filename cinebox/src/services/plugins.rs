@@ -1,5 +1,8 @@
 //! The plugins of the app. Screens reach them only through here.
 
+mod basis;
+
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::io;
 use std::path::PathBuf;
@@ -9,14 +12,17 @@ use std::time::{Duration, SystemTime};
 use cinebox_core::{AppDirs, Settings, StoreError, UiLanguage};
 use cinebox_net::NetConfig;
 use cinebox_plugins::{
-    Call, Candidate, Installed, Language, OldData, PluginId, Registry, RegistryError, SettingValue, SourceId, Target,
-    Update, UpdateCheck,
+    Call, Candidate, CardPlay, Installed, Language, OldData, Origin, PluginId, Registry, RegistryError, SectionId,
+    SettingValue, SourceId, Target, Update, UpdateCheck,
 };
 use egui_async::Bind;
 use tracing::{error, info, warn};
 
+use self::basis::Moment;
 use super::db_block_on;
 use super::jobs::{JobError, net_config};
+
+pub(crate) use basis::{Basis, Watch};
 
 /// How soon a server that gave no answer is asked again. One that did is left alone for a day.
 const UPDATE_RETRY: Duration = Duration::from_hours(1);
@@ -26,6 +32,7 @@ pub(crate) struct Plugins {
     folder: Option<PathBuf>,
     access: Access,
     told: Option<Surroundings>,
+    sections: Sections,
     /// Ends with the plugins that can go on to a new version without a question.
     update_look: Bind<Vec<PluginId>, Infallible>,
     looked_at: Option<f64>,
@@ -61,6 +68,34 @@ pub(crate) struct SourceEntry {
     pub id: SourceId,
     pub title: String,
     pub plugin_name: String,
+}
+
+/// Why nothing of a plugin can be watched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Obstacle {
+    NotInstalled,
+    TurnedOff,
+    /// It has no source that lists releases.
+    NoSources,
+}
+
+/// A section that a plugin adds to the menu. The texts are in the language of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SectionEntry {
+    pub id: SectionId,
+    pub title: String,
+    /// The Material icon the plugin asks for by name. There may be none with that name.
+    pub icon: Option<String>,
+    pub plugin_name: String,
+}
+
+/// The sections of the plugins, kept because the menu shows them all the time, and the names for the screens.
+#[derive(Default)]
+struct Sections {
+    entries: Vec<SectionEntry>,
+    /// Those of the plugins that are turned off are there too.
+    names: BTreeMap<PluginId, String>,
+    read_at: Option<Moment>,
 }
 
 /// What the user decided about a plugin.
@@ -103,6 +138,7 @@ impl Plugins {
             folder,
             access: Access::Closed,
             told: None,
+            sections: Sections::default(),
             update_look: Bind::new(true),
             looked_at: None,
             ready: Vec::new(),
@@ -142,6 +178,37 @@ impl Plugins {
         running.flat_map(|plugin| source_entries(plugin, told.language)).collect()
     }
 
+    /// The sources that the user has of one plugin, even if it stopped after an error: asked, they say what is wrong.
+    #[must_use]
+    pub(crate) fn sources_of(&self, plugin: &PluginId) -> Vec<SourceEntry> {
+        let Some(told) = &self.told else { return Vec::new() };
+
+        let Some(installed) = self.turned_on(plugin) else { return Vec::new() };
+
+        source_entries(&installed, told.language).collect()
+    }
+
+    /// One of [`Self::sources_of`].
+    #[must_use]
+    pub(crate) fn source(&self, id: &SourceId) -> Option<SourceEntry> {
+        self.sources_of(&id.plugin).into_iter().find(|entry| entry.id == *id)
+    }
+
+    /// `None` when [`Self::sources_of`] has any. Cheap enough for every frame.
+    #[must_use]
+    pub(crate) fn obstacle(&self, plugin: &PluginId) -> Option<Obstacle> {
+        let installed = self.registry().and_then(|registry| registry.plugin(plugin));
+        let Some(installed) = installed else { return Some(Obstacle::NotInstalled) };
+
+        if !installed.is_on() {
+            return Some(Obstacle::TurnedOff);
+        }
+
+        let has_releases = installed.manifest().sources.iter().any(|source| source.has_releases);
+
+        (!has_releases).then_some(Obstacle::NoSources)
+    }
+
     /// Whether [`Self::sources`] has any. Cheap enough for every frame.
     #[must_use]
     pub(crate) fn has_sources(&self) -> bool {
@@ -157,14 +224,69 @@ impl Plugins {
     /// Whether the user still has the source, even if its plugin stopped after an error.
     #[must_use]
     pub(crate) fn has_source(&self, source: &SourceId) -> bool {
-        let Some(registry) = self.registry() else { return false };
+        self.turned_on(&source.plugin).is_some_and(|installed| has_source(&installed, &source.source))
+    }
 
-        let Some(installed) = registry.plugin(&source.plugin) else { return false };
+    /// `play` of a card of `plugin` from `origin`, unless it plays nothing now: the plugin is off or was removed since,
+    /// or a new version has no such source. Installed again, it knows nothing of the card.
+    #[must_use]
+    pub(crate) fn playable<'card>(
+        &self,
+        plugin: &PluginId,
+        origin: Origin,
+        play: Option<&'card CardPlay>,
+    ) -> Option<&'card CardPlay> {
+        let installed = self.turned_on(plugin)?;
 
-        let mut sources = installed.manifest().sources.iter();
-        let is_known = sources.any(|known| known.id == source.source);
+        play.filter(|play| installed.can_play(origin) && has_source(&installed, &play.source))
+    }
 
-        is_known && installed.is_on()
+    fn turned_on(&self, plugin: &PluginId) -> Option<Installed> {
+        self.registry()?.plugin(plugin).filter(Installed::is_on)
+    }
+
+    /// The sections of the plugins that are turned on, those of one plugin side by side. A plugin that stopped after
+    /// an error keeps its sections, and they say what is wrong. As new as the last [`Self::refresh_sections`].
+    #[must_use]
+    pub(crate) fn sections(&self) -> &[SectionEntry] {
+        &self.sections.entries
+    }
+
+    /// One of [`Self::sections`].
+    #[must_use]
+    pub(crate) fn section(&self, id: &SectionId) -> Option<&SectionEntry> {
+        self.sections.entries.iter().find(|entry| entry.id == *id)
+    }
+
+    /// What `plugin` calls itself in the language of the app. `None` when it is not installed, or is not known to be
+    /// yet. As new as the last [`Self::refresh_sections`].
+    #[must_use]
+    pub(crate) fn name(&self, plugin: &PluginId) -> Option<&str> {
+        self.sections.names.get(plugin).map(String::as_str)
+    }
+
+    /// Once a frame, after [`Self::poll`]. Whether [`Self::sections`] are not what they were.
+    #[must_use]
+    pub(crate) fn refresh_sections(&mut self) -> bool {
+        let Access::Open(registry) = &self.access else { return false };
+
+        let Some(told) = &self.told else { return false };
+
+        // Before the plugins themselves, or a change between the two would never be seen.
+        let now = Moment { revision: registry.revision(), language: told.language };
+
+        if self.sections.read_at == Some(now) {
+            return false;
+        }
+
+        let installed = registry.installed();
+        let turned_on = installed.iter().filter(|plugin| plugin.is_on());
+        let entries: Vec<_> = turned_on.flat_map(|plugin| section_entries(plugin, told.language)).collect();
+        let names = installed.iter().map(|plugin| name_entry(plugin, told.language)).collect();
+        let is_changed = entries != self.sections.entries;
+        self.sections = Sections { entries, names, read_at: Some(now) };
+
+        is_changed
     }
 
     /// Opens the plugins unless they are open or about to be. After a failure this tries once more.
@@ -271,6 +393,10 @@ fn is_running(installed: &Installed) -> bool {
     installed.is_on() && installed.stop_reason().is_none()
 }
 
+fn has_source(installed: &Installed, source: &str) -> bool {
+    installed.manifest().sources.iter().any(|known| known.id == source)
+}
+
 fn source_entries(installed: &Installed, language: Language) -> impl Iterator<Item = SourceEntry> {
     let manifest = installed.manifest();
     let with_releases = manifest.sources.iter().filter(|source| source.has_releases);
@@ -280,6 +406,23 @@ fn source_entries(installed: &Installed, language: Language) -> impl Iterator<It
         title: source.title.get(language).to_owned(),
         plugin_name: manifest.name.get(language).to_owned(),
     })
+}
+
+fn section_entries(installed: &Installed, language: Language) -> impl Iterator<Item = SectionEntry> {
+    let manifest = installed.manifest();
+
+    manifest.sections.iter().map(move |section| SectionEntry {
+        id: SectionId { plugin: manifest.id.clone(), section: section.id.clone() },
+        title: section.title.get(language).to_owned(),
+        icon: section.icon.clone(),
+        plugin_name: manifest.name.get(language).to_owned(),
+    })
+}
+
+fn name_entry(installed: &Installed, language: Language) -> (PluginId, String) {
+    let manifest = installed.manifest();
+
+    (manifest.id.clone(), manifest.name.get(language).to_owned())
 }
 
 async fn look_for_updates(registry: Arc<Registry>) -> Result<Vec<PluginId>, Infallible> {
@@ -395,6 +538,24 @@ export default definePlugin({
 });
 "#;
 
+    const WITH_SECTIONS: &str = r#"
+import { definePlugin } from "cinebox";
+
+export default definePlugin({
+  id: "com.example.films",
+  name: { en: "Films", ru: "Фильмы" },
+  version: "1.0.0",
+  api: 1,
+  hosts: [],
+  extensions: {
+    sections: {
+      new: { title: { en: "New", ru: "Новинки" }, icon: "live_tv", load: () => ({ items: [] }) },
+      best: { title: { en: "Best", ru: "Лучшее" }, load: () => ({ items: [] }) },
+    },
+  },
+});
+"#;
+
     /// The plugin in a folder of its own, which is removed with it.
     pub(crate) struct TestPlugin {
         folder: PathBuf,
@@ -404,12 +565,16 @@ export default definePlugin({
     impl TestPlugin {
         /// `name` has to differ from the names in the other tests.
         pub(crate) fn new(name: &str) -> Self {
+            Self::with_code(name, PLUGIN)
+        }
+
+        pub(crate) fn with_code(name: &str, code: &str) -> Self {
             let folder = std::env::temp_dir().join(format!("cinebox-service-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&folder).unwrap();
 
             let opening = Registry::open(&folder, NetConfig::default(), Language::English);
             let registry = Arc::new(db_block_on(opening).unwrap());
-            let addition = Addition::File { name: String::from("index.ts"), contents: PLUGIN.into() };
+            let addition = Addition::File { name: String::from("index.ts"), contents: code.into() };
             let candidate = db_block_on(look_at(Arc::clone(&registry), addition)).unwrap();
             let install = Change::Install { candidate, old_data: OldData::Erase };
             db_block_on(change(Arc::clone(&registry), install)).unwrap();
@@ -417,13 +582,14 @@ export default definePlugin({
             Self { folder, plugins: Plugins { access: Access::Open(registry), ..Plugins::new(None) } }
         }
 
-        fn registry(&self) -> &Arc<Registry> {
+        pub(crate) fn registry(&self) -> &Arc<Registry> {
             self.plugins.registry().unwrap()
         }
 
         pub(crate) fn run_out_of_memory(&self) {
             let title = Title {
-                tmdb_id: 603,
+                id: None,
+                tmdb_id: Some(603),
                 imdb_id: None,
                 title: String::from("The Matrix"),
                 original_title: None,
@@ -477,6 +643,97 @@ export default definePlugin({
         let has_source = installed.plugins.has_source(&source());
 
         assert!(!has_source);
+    }
+
+    #[test]
+    fn a_card_plays_only_from_a_source_that_is_there() {
+        let installed = TestPlugin::new("playable");
+        let SourceId { plugin, source } = source();
+        let origin = installed.registry().plugin(&plugin).unwrap().origin();
+        let file = serde_json::from_value(serde_json::json!({ "id": "1", "title": "One" })).unwrap();
+        let play = CardPlay { source, file };
+        let gone = CardPlay { source: String::from("gone"), ..play.clone() };
+
+        assert_eq!(installed.plugins.playable(&plugin, origin, Some(&play)), Some(&play));
+        assert_eq!(installed.plugins.playable(&plugin, origin, Some(&gone)), None);
+    }
+
+    fn titles(plugins: &Plugins) -> Vec<&str> {
+        plugins.sections().iter().map(|entry| entry.title.as_str()).collect()
+    }
+
+    #[test]
+    fn sections_are_listed_in_the_order_and_with_the_icons_of_the_plugin() {
+        let mut installed = TestPlugin::with_code("sections", WITH_SECTIONS);
+        installed.plugins.poll(&Settings::default());
+
+        let is_changed = installed.plugins.refresh_sections();
+
+        let icons: Vec<_> = installed.plugins.sections().iter().map(|entry| entry.icon.as_deref()).collect();
+        assert!(is_changed);
+        assert_eq!(titles(&installed.plugins), ["New", "Best"]);
+        assert_eq!(icons, [Some("live_tv"), None]);
+    }
+
+    #[test]
+    fn sections_are_read_again_only_after_a_change() {
+        let mut installed = TestPlugin::with_code("sections-kept", WITH_SECTIONS);
+        installed.plugins.poll(&Settings::default());
+        assert!(installed.plugins.refresh_sections());
+
+        let is_changed_again = installed.plugins.refresh_sections();
+
+        assert!(!is_changed_again);
+    }
+
+    #[test]
+    fn sections_follow_the_language_of_the_app() {
+        let mut installed = TestPlugin::with_code("sections-language", WITH_SECTIONS);
+        let mut settings = Settings::default();
+        installed.plugins.poll(&settings);
+        assert!(installed.plugins.refresh_sections());
+
+        settings.general.language = UiLanguage::Russian;
+        installed.plugins.poll(&settings);
+        let is_changed = installed.plugins.refresh_sections();
+
+        assert!(is_changed);
+        assert_eq!(titles(&installed.plugins), ["Новинки", "Лучшее"]);
+    }
+
+    #[test]
+    fn a_plugin_has_a_name_in_the_language_of_the_app_until_it_is_removed() {
+        let mut installed = TestPlugin::with_code("name", WITH_SECTIONS);
+        let mut settings = Settings::default();
+        let plugin = source().plugin;
+        settings.general.language = UiLanguage::Russian;
+        installed.plugins.poll(&settings);
+        assert_eq!(installed.plugins.name(&plugin), None, "not read yet");
+
+        assert!(installed.plugins.refresh_sections());
+        assert_eq!(installed.plugins.name(&plugin), Some("Фильмы"));
+
+        db_block_on(change(Arc::clone(installed.registry()), Change::TurnOff(plugin.clone()))).unwrap();
+        assert!(installed.plugins.refresh_sections());
+        assert_eq!(installed.plugins.name(&plugin), Some("Фильмы"), "it is only turned off");
+
+        db_block_on(change(Arc::clone(installed.registry()), Change::Remove(plugin.clone()))).unwrap();
+        assert!(!installed.plugins.refresh_sections(), "it had no sections any more");
+        assert_eq!(installed.plugins.name(&plugin), None);
+    }
+
+    #[test]
+    fn a_plugin_that_was_turned_off_has_no_sections() {
+        let mut installed = TestPlugin::with_code("sections-off", WITH_SECTIONS);
+        installed.plugins.poll(&Settings::default());
+        assert!(installed.plugins.refresh_sections());
+        let turn_off = Change::TurnOff(source().plugin);
+        db_block_on(change(Arc::clone(installed.registry()), turn_off)).unwrap();
+
+        let is_changed = installed.plugins.refresh_sections();
+
+        assert!(is_changed);
+        assert_eq!(installed.plugins.sections(), []);
     }
 
     #[test]

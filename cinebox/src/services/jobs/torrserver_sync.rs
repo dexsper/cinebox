@@ -6,11 +6,11 @@
 //! Torrents gone from the server stay in the history.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use cinebox_core::{
     CacheKey, KIND_MEDIA, MediaDetails, MediaKind, ServerMatch, Store, TmdbId, WatchHistoryEntry, WatchKey,
-    language_key, media_cache_id, media_ttl,
+    language_key, media_cache_id, media_ttl, unix_now,
 };
 use cinebox_indexer::{name_candidates, parse_title};
 use cinebox_tmdb::{SearchKind, SearchQuery, TitleMatch, fetch_title_matches};
@@ -21,7 +21,7 @@ use cinebox_torrserver::{
 use tracing::warn;
 
 use super::{JobError, TmdbCtx, TorrCtx, load_media};
-use crate::screens::play::WatchCard;
+use crate::screens::play::{WatchCard, section_of};
 
 /// A sync starts at most this often.
 pub(crate) const SYNC_INTERVAL: Duration = Duration::from_mins(2);
@@ -205,16 +205,15 @@ impl<'a> SyncPass<'a> {
         details: &MediaDetails,
         latest: Option<Imported>,
     ) -> Result<(), JobError> {
-        let card = WatchCard::from_details(details);
         let updated_at = if latest.is_some() { unix_now().max(torrent.timestamp) } else { torrent.timestamp };
         let entry = WatchHistoryEntry {
-            kind: card.kind,
-            id: card.id,
-            section: card.section,
-            title: card.title.clone(),
-            poster_path: card.poster_path.clone(),
-            year: card.year,
-            vote: card.vote,
+            kind: details.kind,
+            id: details.id,
+            section: section_of(details),
+            title: details.title.clone(),
+            poster_path: details.poster_path.clone(),
+            year: details.year,
+            vote: details.vote,
             season: latest.and_then(|import| import.key.season),
             episode: latest.and_then(|import| import.key.episode),
             episode_title: None,
@@ -226,7 +225,7 @@ impl<'a> SyncPass<'a> {
         self.outcome.changed |= written;
 
         if written && latest.is_some() {
-            self.outcome.started.push(card);
+            self.outcome.started.push(WatchCard::from_details(details));
         }
 
         Ok(())
@@ -332,12 +331,6 @@ fn watch_key(kind: MediaKind, id: TmdbId, files: &[FileStat], file_index: i32) -
     let episode = parsed.episode?;
 
     Some(WatchKey { kind, id, season: parsed.season, episode: Some(episode) })
-}
-
-fn unix_now() -> i64 {
-    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-
-    i64::try_from(since_epoch.as_secs()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]

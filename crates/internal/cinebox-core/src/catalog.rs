@@ -12,33 +12,71 @@ const IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
 /// Build a TMDB image URL from a `poster_path` / `profile_path` / `backdrop_path`.
 #[must_use]
 pub fn tmdb_image_url(path: Option<&str>, size: &str) -> Option<String> {
-    let path = normalize_tmdb_path(path)?;
+    let pieces = tmdb_image_url_pieces(path, size)?;
 
-    Some(format!("{IMAGE_BASE}/{size}/{}", path.trim_start_matches('/')))
+    Some(pieces.concat())
+}
+
+/// [`tmdb_image_url`] in pieces, for a caller that needs the same one again and again and has memory to join them in.
+#[must_use]
+pub fn tmdb_image_url_pieces<'a>(path: Option<&'a str>, size: &'a str) -> Option<[&'a str; 5]> {
+    let path = bare_path(path)?;
+
+    Some([IMAGE_BASE, "/", size, "/", path])
 }
 
 /// Canonical TMDB file path (`/abc.jpg`), or `None` if empty.
 #[must_use]
 pub fn normalize_tmdb_path(path: Option<&str>) -> Option<String> {
+    let path = bare_path(path)?;
+
+    Some(format!("/{path}"))
+}
+
+fn bare_path(path: Option<&str>) -> Option<&str> {
     let path = path?.trim();
     if path.is_empty() {
         return None;
     }
 
-    let path = path.trim_start_matches('/');
-    Some(format!("/{path}"))
+    Some(path.trim_start_matches('/'))
 }
 
 /// Split `https://image.tmdb.org/t/p/{size}/{path}` into size token and canonical path.
 #[must_use]
 pub fn parse_tmdb_image_url(url: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix(IMAGE_BASE)?.strip_prefix('/')?;
-    let (size, path) = rest.split_once('/')?;
-    if size.is_empty() || path.is_empty() {
+    let (size, path) = split_size(url.strip_prefix(IMAGE_BASE)?)?;
+
+    Some((size.to_owned(), path.to_owned()))
+}
+
+/// Canonical path (`/abc.jpg`) of the TMDB image that `link` leads to, whatever its size. A link without encryption
+/// counts too, as old ones often are. What comes after `?` or `#` is left out: it changes nothing about the image, and
+/// it may be a secret.
+#[must_use]
+pub fn tmdb_path_of_link(link: &str) -> Option<&str> {
+    let address = without_scheme(link)?.split(['?', '#']).next()?;
+    let (_, path) = split_size(address.strip_prefix(without_scheme(IMAGE_BASE)?)?)?;
+
+    // TMDB has no folders below the size.
+    let is_file = path.rfind('/') == Some(0);
+
+    is_file.then_some(path)
+}
+
+fn without_scheme(link: &str) -> Option<&str> {
+    link.strip_prefix("https://").or_else(|| link.strip_prefix("http://"))
+}
+
+/// The size and the path of `/{size}/{path}`. The path keeps its slash.
+fn split_size(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.strip_prefix('/')?;
+    let (size, path) = rest.split_at(rest.find('/')?);
+    if size.is_empty() || path == "/" {
         return None;
     }
 
-    Some((size.to_owned(), format!("/{path}")))
+    Some((size, path))
 }
 
 /// Point a canonical `https://image.tmdb.org/t/p/...` URL at `base` (such as `https://proxy.example/t/p`).
@@ -216,6 +254,28 @@ mod tests {
             parse_tmdb_image_url("https://image.tmdb.org/t/p/w500/abc.jpg"),
             Some((String::from("w500"), String::from("/abc.jpg")))
         );
+    }
+
+    #[test]
+    fn a_link_to_an_image_of_tmdb_gives_its_path() {
+        for link in ["https://image.tmdb.org/t/p/original/a.jpg", "http://image.tmdb.org/t/p/w185/a.jpg"] {
+            assert_eq!(tmdb_path_of_link(link), Some("/a.jpg"), "{link}");
+        }
+
+        for link in ["https://img.test/t/p/w185/a.jpg", "https://image.tmdb.org/t/p/w185/", "/a.jpg"] {
+            assert_eq!(tmdb_path_of_link(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn only_the_file_of_a_link_to_tmdb_is_its_path() {
+        for link in ["https://image.tmdb.org/t/p/w500/a.jpg?token=abc#x", "https://image.tmdb.org/t/p/w500/a.jpg#x?y"] {
+            assert_eq!(tmdb_path_of_link(link), Some("/a.jpg"), "{link}");
+        }
+
+        for link in ["https://image.tmdb.org/t/p/w500/a.jpg/b", "https://image.tmdb.org/t/p/w500/?a.jpg"] {
+            assert_eq!(tmdb_path_of_link(link), None, "{link}");
+        }
     }
 
     #[test]

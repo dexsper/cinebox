@@ -4,28 +4,32 @@ mod access;
 mod answer;
 mod error;
 mod hop;
+mod picture;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use cinebox_net::{NetConfig, send_guarded};
+use cinebox_net::{NetConfig, Reach, send_guarded};
 use cookie_store::{CookieStore, RawCookie};
 use reqwest::header::{COOKIE, HeaderMap, HeaderValue, SET_COOKIE};
 use reqwest::{Request, Response};
 use tokio::sync::Semaphore;
 use url::Url;
 
+use crate::MEBIBYTE;
 use hop::{Hop, redirect_target};
 
-pub(crate) use access::Access;
+pub(crate) use access::{Access, is_tmdb_picture};
 pub(crate) use answer::FetchAnswer;
-pub(crate) use error::FetchError;
+pub use error::FetchError;
 pub(crate) use hop::{FetchRequest, RedirectMode};
+pub(crate) use picture::fetch_picture;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
+const MAX_BODY_BYTES: usize = 16 * MEBIBYTE;
 const MAX_PARALLEL: usize = 6;
 
 /// The network settings of the app, as they are now.
@@ -39,6 +43,12 @@ pub(crate) struct Web {
     access: RwLock<Access>,
     cookies: Mutex<CookieStore>,
     permits: Semaphore,
+}
+
+/// A way to the network with rules of its own about the addresses.
+trait Route {
+    /// Sends one request, if its address is allowed.
+    fn send(&self, hop: &Hop) -> impl Future<Output = Result<Response, FetchError>> + Send;
 }
 
 impl Web {
@@ -62,48 +72,12 @@ impl Web {
         // The queue is not a part of the timeout, or many slow requests would fail one another.
         // Waiting fails only for a closed queue, and nothing closes this one.
         let _permit = self.permits.acquire().await;
-        let answer = tokio::time::timeout(REQUEST_TIMEOUT, self.follow(Hop::first(request)?)).await;
 
-        answer.unwrap_or(Err(FetchError::TimedOut))
-    }
-
-    async fn follow(&self, mut hop: Hop) -> Result<FetchAnswer, FetchError> {
-        for _ in 0..=MAX_REDIRECTS {
-            let response = self.send(&hop).await?;
-            let target = redirect_target(&hop.url, &response);
-
-            let next = match hop.redirect {
-                RedirectMode::Follow => target,
-                RedirectMode::Refuse if target.is_some() => return Err(FetchError::Redirected),
-                RedirectMode::Manual | RedirectMode::Refuse => None,
-            };
-
-            let Some(next) = next else { return FetchAnswer::read(hop, response).await };
-
-            hop = hop.redirected(response.status(), next);
-        }
-
-        Err(FetchError::TooManyRedirects)
-    }
-
-    async fn send(&self, hop: &Hop) -> Result<Response, FetchError> {
-        let reach = self.access.read().unwrap_or_else(PoisonError::into_inner).reach(&hop.url)?;
-        let net = self.net.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let request = self.request(hop);
-        let response = send_guarded(&net, CONNECT_TIMEOUT, request, reach).await.map_err(FetchError::Network)?;
-
-        if hop.has_cookies {
-            self.remember_cookies(&hop.url, response.headers());
-        }
-
-        Ok(response)
+        answer(self, Hop::first(request)?, MAX_BODY_BYTES).await
     }
 
     fn request(&self, hop: &Hop) -> Request {
-        let mut request = Request::new(hop.method.clone(), hop.url.clone());
-        *request.headers_mut() = hop.headers.clone();
-        *request.body_mut() = hop.body.clone().map(Into::into);
-
+        let mut request = hop.request();
         let is_jar_used = hop.has_cookies && !hop.headers.contains_key(COOKIE);
 
         if is_jar_used && let Some(cookies) = self.cookies_for(&hop.url) {
@@ -133,10 +107,60 @@ impl Web {
     }
 }
 
+impl Route for Web {
+    async fn send(&self, hop: &Hop) -> Result<Response, FetchError> {
+        let reach = self.access.read().unwrap_or_else(PoisonError::into_inner).reach(&hop.url)?;
+        let response = send(&self.net, self.request(hop), reach).await?;
+
+        if hop.has_cookies {
+            self.remember_cookies(&hop.url, response.headers());
+        }
+
+        Ok(response)
+    }
+}
+
 impl fmt::Debug for Web {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Web").field("access", &self.access).finish_non_exhaustive()
     }
+}
+
+async fn send(net: &SharedNet, request: Request, reach: Reach) -> Result<Response, FetchError> {
+    // Replaced whole, so a poisoned lock still holds valid settings.
+    let net = net.read().unwrap_or_else(PoisonError::into_inner).clone();
+
+    send_guarded(&net, CONNECT_TIMEOUT, request, reach).await.map_err(FetchError::Network)
+}
+
+async fn follow(route: &impl Route, mut hop: Hop) -> Result<(Hop, Response), FetchError> {
+    for _ in 0..=MAX_REDIRECTS {
+        let response = route.send(&hop).await?;
+        let target = redirect_target(&hop.url, &response);
+
+        let next = match hop.redirect {
+            RedirectMode::Follow => target,
+            RedirectMode::Refuse if target.is_some() => return Err(FetchError::Redirected),
+            RedirectMode::Manual | RedirectMode::Refuse => None,
+        };
+
+        let Some(next) = next else { return Ok((hop, response)) };
+
+        hop = hop.redirected(response.status(), next);
+    }
+
+    Err(FetchError::TooManyRedirects)
+}
+
+/// What the redirects of `hop` end with, all within one timeout.
+async fn answer(route: &impl Route, hop: Hop, max_body_bytes: usize) -> Result<FetchAnswer, FetchError> {
+    let answer = async {
+        let (hop, response) = follow(route, hop).await?;
+
+        FetchAnswer::read(hop, response, max_body_bytes).await
+    };
+
+    tokio::time::timeout(REQUEST_TIMEOUT, answer).await.unwrap_or(Err(FetchError::TimedOut))
 }
 
 #[cfg(test)]
@@ -147,7 +171,6 @@ mod tests {
     use httpmock::prelude::{GET, POST};
     use tokio::time::{sleep, timeout};
 
-    use super::answer::MAX_BODY_BYTES;
     use super::*;
     use crate::manifest::HostPattern;
 
@@ -390,6 +413,6 @@ mod tests {
 
         let answer = web(&[], &[&server]).fetch(get(server.url("/big"))).await;
 
-        assert!(matches!(answer, Err(FetchError::TooBig)));
+        assert!(matches!(answer, Err(FetchError::TooBig(MAX_BODY_BYTES))));
     }
 }

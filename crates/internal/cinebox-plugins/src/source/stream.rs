@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{Field, Mistake, read_list, read_object, refuse_repeated};
+use crate::answer::{Field, Mistake, read_address, read_list, read_object, refuse_repeated, take};
 use crate::runtime::CallError;
 
 const MAX_SUBTITLES: usize = 100;
@@ -102,8 +102,6 @@ struct StreamAnswer {
     kind: Field<StreamKind>,
     headers: Field<BTreeMap<String, String>>,
     audio: Field<String>,
-    subtitles: Option<Value>,
-    qualities: Option<Value>,
     live: Field<bool>,
 }
 
@@ -179,12 +177,7 @@ impl<F: Fn(&Url) -> bool> Addresses<F> {
     fn optional(&self, name: &'static str, url: Field<String>) -> Result<Option<String>, Mistake> {
         let Some(url) = url.optional(name)? else { return Ok(None) };
 
-        let Ok(url) = Url::parse(&url) else { return Err(Mistake::NotAnAddress(name)) };
-
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(Mistake::NotAnAddress(name));
-        }
-
+        let url = read_address(name, &url)?;
         if !(self.can_reach)(&url) {
             return Err(Mistake::OutOfReach(name));
         }
@@ -254,16 +247,18 @@ fn read_qualities(
     Ok(qualities)
 }
 
-fn read_fields(answer: &Value, addresses: &Addresses<impl Fn(&Url) -> bool>) -> Result<Stream, Mistake> {
-    let fields: StreamAnswer = read_object(answer)?;
+fn read_fields(mut answer: Value, addresses: &Addresses<impl Fn(&Url) -> bool>) -> Result<Stream, Mistake> {
+    let subtitles = take(&mut answer, "subtitles");
+    let qualities = take(&mut answer, "qualities");
+    let fields: StreamAnswer = read_object(&answer)?;
 
     let stream = Stream {
         url: addresses.required("url", fields.url)?,
         kind: fields.kind.optional("type")?.unwrap_or_default(),
         headers: read_headers(fields.headers)?,
         audio_url: addresses.optional("audio", fields.audio)?,
-        subtitles: read_subtitles(fields.subtitles, addresses).map_err(|mistake| mistake.in_field("subtitles"))?,
-        qualities: read_qualities(fields.qualities, addresses).map_err(|mistake| mistake.in_field("qualities"))?,
+        subtitles: read_subtitles(subtitles, addresses).map_err(|mistake| mistake.in_field("subtitles"))?,
+        qualities: read_qualities(qualities, addresses).map_err(|mistake| mistake.in_field("qualities"))?,
         is_live: fields.live.optional("live")?.unwrap_or_default(),
     };
     if stream.is_live && stream.has_separate_audio() {
@@ -274,7 +269,7 @@ fn read_fields(answer: &Value, addresses: &Addresses<impl Fn(&Url) -> bool>) -> 
 }
 
 /// `can_reach` decides about every address of the answer.
-pub(crate) fn read_stream(answer: &Value, can_reach: impl Fn(&Url) -> bool) -> Result<Stream, CallError> {
+pub(crate) fn read_stream(answer: Value, can_reach: impl Fn(&Url) -> bool) -> Result<Stream, CallError> {
     read_fields(answer, &Addresses { can_reach }).map_err(|mistake| mistake.into_error("stream"))
 }
 
@@ -285,7 +280,7 @@ mod tests {
     const URL: &str = "https://cdn.example.com/film.m3u8";
 
     fn read(answer: &Value) -> Result<Stream, CallError> {
-        read_stream(answer, |url| url.host_str() == Some("cdn.example.com"))
+        read_stream(answer.clone(), |url| url.host_str() == Some("cdn.example.com"))
     }
 
     fn reason(answer: &Value) -> String {

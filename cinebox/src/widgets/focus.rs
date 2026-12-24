@@ -30,6 +30,18 @@ struct Candidate {
     layer: LayerId,
     /// The scroll areas it sits in, outermost first.
     areas: Vec<Id>,
+    /// Of a row of the menu beside the page: see [`beside_page`].
+    reach: Option<Reach>,
+}
+
+/// How far up and down the page Right looks from a row of the menu beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// As far as an arrow does anywhere: 45 degrees.
+    Cone,
+
+    /// Only to what is level with the row.
+    Level,
 }
 
 /// A widget that takes some arrows itself while focused (see [`hold_arrows`]).
@@ -81,6 +93,8 @@ struct State {
     revealed: Option<Id>,
     /// The stop focused last on each shelf, as `(shelf, stop)`, the latest last.
     shelf_stops: Vec<(Id, Id)>,
+    /// The stop focused last on the page beside the menu.
+    page_stop: Option<Id>,
     /// The stop the mouse took the focus from, for the keys to return to.
     parked: Option<Id>,
     /// Where the mouse was when the keys took over.
@@ -169,17 +183,22 @@ pub(crate) fn track(response: &Response) {
         rect: response.rect,
         layer: response.layer_id,
         areas: scroll::enclosing(&response.ctx),
+        reach: None,
     };
     with_state(&response.ctx, |state| state.candidates.push(candidate));
 }
 
-/// The D-pad takes the stop `id`, tracked this frame, to sit at `rect`: where
-/// it rests once focus leaves it, for a widget that widens while focused.
-pub(crate) fn rest_at(ctx: &Context, id: Id, rect: Rect) {
+/// The stop `id`, tracked this frame, is a row of the menu beside the page. The
+/// D-pad takes it to sit at `rest`: where it is once focus leaves the menu,
+/// which widens while focused. Right always enters the page from it: at the
+/// nearest stop within `reach`, else at the one focused there last, else at the
+/// first one.
+pub(crate) fn beside_page(ctx: &Context, id: Id, rest: Rect, reach: Reach) {
     with_state(ctx, |state| {
         let candidate = state.candidates.iter_mut().find(|candidate| candidate.id == id);
         if let Some(candidate) = candidate {
-            candidate.rect = rect;
+            candidate.rect = rest;
+            candidate.reach = Some(reach);
         }
     });
 }

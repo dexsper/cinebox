@@ -4,6 +4,8 @@ use std::sync::Arc;
 use cinebox_plugins::{FileKey, Quality, ReleaseKey, SourceFile, SourceId, Stream};
 
 use crate::screens::torrents::TorrentFileRow;
+use crate::services::jobs;
+use crate::title::{TitleRef, card_key};
 
 /// A release of a plugin's source, opened at one of its files.
 #[derive(Debug, Clone)]
@@ -13,7 +15,7 @@ pub(crate) struct PluginPlay {
     /// Key of the title, such as `movie:603`.
     pub card: String,
 
-    /// Id of the release.
+    /// Id of the release, or of the file for one that has none.
     pub release: String,
 
     pub files: Vec<TorrentFileRow>,
@@ -47,6 +49,23 @@ impl fmt::Debug for StreamLink<'_> {
 }
 
 impl PluginPlay {
+    /// The file that a card of `title` plays by itself. It is no part of a release, so what the player keeps for a
+    /// release goes by the id of the file.
+    #[must_use]
+    pub(crate) fn of_card(title: TitleRef<'_>, source: SourceId, file: SourceFile) -> Self {
+        Self {
+            source,
+            card: card_key(title),
+            release: file.id.clone(),
+            files: vec![jobs::file_row(0, &file, None)],
+            handles: Arc::from([file]),
+            file_index: 0,
+            start: 0.0,
+            stream: None,
+            quality: None,
+        }
+    }
+
     #[must_use]
     pub(crate) fn handle(&self) -> Option<&SourceFile> {
         self.handles.get(self.file_index)
@@ -75,6 +94,15 @@ impl PluginPlay {
         let start = self.files.get(index)?.timecode;
 
         Some(Self { file_index: index, start, stream: None, ..self.clone() })
+    }
+
+    /// Moves the start of the current file, which has not begun to play yet.
+    pub(crate) fn start_at(&mut self, place: f64) {
+        self.start = place;
+
+        if let Some(file) = self.files.get_mut(self.file_index) {
+            file.timecode = place;
+        }
     }
 
     #[must_use]

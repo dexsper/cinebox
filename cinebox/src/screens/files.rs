@@ -6,10 +6,12 @@ use rust_i18n::t;
 
 use crate::i18n::errors::UserError;
 use crate::platform;
+use crate::screens::play::WatchCard;
 use crate::screens::title_pane::Look;
 use crate::theme::{self, Theme};
 use crate::widgets::lazy_rows::LazyRows;
 use crate::widgets::page_state::{ErrorChoice, error_page};
+use crate::widgets::poster::Fit;
 use crate::widgets::text;
 use crate::widgets::{self, dialog, focus, media_row, scroll};
 
@@ -57,9 +59,7 @@ pub(crate) enum FilesPane {
 /// The files to show and the title they are of.
 #[derive(Debug)]
 pub(crate) struct FileList<'a> {
-    pub kind: MediaKind,
-
-    pub poster_path: Option<&'a str>,
+    pub card: &'a WatchCard,
 
     pub files: &'a mut FilesPane,
 
@@ -76,17 +76,29 @@ pub(crate) struct FilesOutcome {
 }
 
 struct ReadyList<'a> {
-    kind: MediaKind,
-    poster_path: Option<&'a str>,
+    card: &'a WatchCard,
     files: &'a mut ReadyFiles,
     has_sizes: bool,
+}
+
+/// How the rows of a list tell their seasons and episodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Numbering {
+    /// Not at all, as for a film.
+    Hidden,
+
+    /// As for a series of TMDB, where a file without a season is of the first one.
+    Series,
+
+    /// Only what the file itself says, because nobody knows more of a card of a plugin.
+    Own,
 }
 
 /// What the rows of one list have in common.
 #[derive(Clone, Copy)]
 struct RowContext<'a> {
-    poster_path: Option<&'a str>,
-    is_serial: bool,
+    card: &'a WatchCard,
+    numbering: Numbering,
     has_sizes: bool,
     selected_id: Option<i32>,
     look: Look<'a>,
@@ -111,6 +123,40 @@ impl TorrentFileRow {
         let duration = f64::from(minutes) * 60.0;
 
         theme::fraction(self.timecode / duration)
+    }
+}
+
+impl Numbering {
+    fn of(card: &WatchCard) -> Self {
+        match card {
+            WatchCard::Tmdb { item, .. } if item.kind == MediaKind::Tv => Self::Series,
+            WatchCard::Tmdb { .. } => Self::Hidden,
+            WatchCard::Plugin(_) => Self::Own,
+        }
+    }
+
+    fn season(self, file: &TorrentFileRow) -> Option<u32> {
+        match self {
+            Self::Hidden => None,
+            Self::Series => Some(file.season.unwrap_or(1)),
+            Self::Own => file.season,
+        }
+    }
+
+    fn line(self, file: &TorrentFileRow) -> Option<String> {
+        let Some(season) = self.season(file) else {
+            let episode = file.episode.filter(|_| self == Self::Own)?;
+
+            return Some(format!("{} {episode}", t!("media.episode")));
+        };
+
+        let line = season_episode_line(season, file.episode);
+
+        if file.episode.is_none() {
+            return Some(format!("{line}  ·  {}", file.number));
+        }
+
+        Some(line)
     }
 }
 
@@ -221,7 +267,7 @@ pub(crate) fn files_panel(ui: &mut Ui, list: FileList<'_>, look: Look<'_>) -> Fi
 /// The title and the files under it.
 fn files_page(ui: &mut Ui, list: FileList<'_>, look: Look<'_>) -> FilesOutcome {
     let theme = look.theme;
-    let FileList { kind, poster_path, files, has_sizes } = list;
+    let FileList { card, files, has_sizes } = list;
     let mut outcome = FilesOutcome::default();
     dialog::heading(ui, theme, t!("torrents.files").as_ref());
 
@@ -233,7 +279,7 @@ fn files_page(ui: &mut Ui, list: FileList<'_>, look: Look<'_>) -> FilesOutcome {
             outcome.error_choice = error_page(ui, theme, error);
         }
         FilesPane::Ready(files) => {
-            let ready = ReadyList { kind, poster_path, files, has_sizes };
+            let ready = ReadyList { card, files, has_sizes };
             outcome.pick_file = file_list(ui, ready, look);
         }
     }
@@ -276,13 +322,14 @@ fn file_row_id(ui: &Ui, file: &TorrentFileRow) -> Id {
 }
 
 fn file_row(ui: &mut Ui, context: RowContext<'_>, file: &TorrentFileRow) -> Response {
-    let RowContext { poster_path, is_serial, has_sizes, selected_id, look } = context;
+    let RowContext { card, numbering, has_sizes, selected_id, look } = context;
     let Look { svc, theme } = look;
     let is_selected = selected_id == Some(file.id);
     let still_size = dialog::still_size(theme, platform::compact(ui.ctx()));
-    let row_look = media_row::Look { id: file_row_id(ui, file), still: still_size, is_selected };
+    let fit = Fit::of(card.id());
+    let row_look = media_row::Look { id: file_row_id(ui, file), still: still_size, fit, is_selected };
     let still = || {
-        let poster = || svc.images.poster_path(poster_path, svc.settings.tmdb.poster_size);
+        let poster = || svc.posters().slot(card.poster());
 
         svc.images.slot(file.still_url.as_deref()).or_else(poster)
     };
@@ -291,13 +338,7 @@ fn file_row(ui: &mut Ui, context: RowContext<'_>, file: &TorrentFileRow) -> Resp
         let size = size_label(file, has_sizes);
         title_line(ui, theme, TitleLine { title: &file.title, size });
 
-        if is_serial {
-            let season = file.season.unwrap_or(1);
-            let mut line = season_episode_line(season, file.episode);
-            if file.episode.is_none() {
-                line = format!("{line}  ·  {}", file.number);
-            }
-
+        if let Some(line) = numbering.line(file) {
             ui.label(text::note(theme, line));
         }
 
@@ -312,7 +353,7 @@ fn file_row(ui: &mut Ui, context: RowContext<'_>, file: &TorrentFileRow) -> Resp
 /// The id of the file picked this frame.
 fn file_list(ui: &mut Ui, list: ReadyList<'_>, look: Look<'_>) -> Option<i32> {
     let theme = look.theme;
-    let ReadyList { kind, poster_path, files, has_sizes } = list;
+    let ReadyList { card, files, has_sizes } = list;
 
     if files.files.is_empty() {
         widgets::empty_page(ui, theme, t!("torrents.no_playable").as_ref(), None);
@@ -323,15 +364,15 @@ fn file_list(ui: &mut Ui, list: ReadyList<'_>, look: Look<'_>) -> Option<i32> {
         ui.label(started_mark(theme));
     }
 
-    let is_serial = kind == MediaKind::Tv;
-    let context = RowContext { poster_path, is_serial, has_sizes, selected_id: files.selected_id, look };
+    let numbering = Numbering::of(card);
+    let context = RowContext { card, numbering, has_sizes, selected_id: files.selected_id, look };
     let ReadyFiles { key, files, selected_id, reveal_selected, rows, .. } = files;
     let mut revealed = false;
     let mut picked = None;
 
     scroll::vertical(ui, ("torrent-files", key.as_str()), |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let show_headers = is_serial && files.iter().any(|file| file.season.is_some());
+        let show_headers = files.iter().any(|file| file.season.is_some());
         let focused = ui.memory(egui::Memory::focused);
         let selected_row = files.iter().position(|file| Some(file.id) == *selected_id);
         let focused_row = focused.and_then(|id| files.iter().position(|file| file_row_id(ui, file) == id));
@@ -340,8 +381,9 @@ fn file_list(ui: &mut Ui, list: ReadyList<'_>, look: Look<'_>) -> Option<i32> {
         rows.show(ui, files.len(), keep, |ui, index| {
             let file = &files[index];
             let before = index.checked_sub(1).map(|before| files[before].season);
-            if show_headers && before != Some(file.season) {
-                ui.label(text::note(theme, format!("{} {}", t!("media.season"), file.season.unwrap_or(1))));
+            let season = numbering.season(file).filter(|_| show_headers && before != Some(file.season));
+            if let Some(season) = season {
+                ui.label(text::note(theme, format!("{} {season}", t!("media.season"))));
             }
 
             let response = file_row(ui, context, file);
@@ -429,6 +471,20 @@ mod tests {
 
         assert_eq!(ready.selected_id, Some(1));
         assert!(ready.reveal_selected);
+    }
+
+    #[test]
+    fn a_card_of_a_plugin_has_only_the_numbers_its_files_tell() {
+        let _guard = crate::i18n::lock_locale();
+        let unnumbered = test_row(1);
+        let episode = TorrentFileRow { episode: Some(4), ..test_row(2) };
+        let numbered = TorrentFileRow { season: Some(2), ..episode.clone() };
+
+        let lines = [&unnumbered, &episode, &numbered].map(|file| Numbering::Own.line(file));
+
+        assert_eq!(lines[0], None);
+        assert_eq!(lines[1], Some(format!("{} 4", t!("media.episode"))));
+        assert_eq!(lines[2], Some(season_episode_line(2, Some(4))));
     }
 
     #[test]

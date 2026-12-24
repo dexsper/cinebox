@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT kind, id, title, poster_path, year, vote\n            FROM watch_history\n            WHERE ?1 IS NULL\n               OR COALESCE(section, CASE kind WHEN 'tv' THEN 'tv' ELSE 'movies' END) = ?1\n            ORDER BY updated_at DESC, rowid DESC\n            LIMIT ?2\n            ",
+  "query": "\n            SELECT kind, id, title, poster_path, year, vote, updated_at\n            FROM watch_history\n            WHERE ?1 IS NULL\n               OR COALESCE(section, CASE kind WHEN 'tv' THEN 'tv' ELSE 'movies' END) = ?1\n            ORDER BY updated_at DESC, rowid DESC\n            LIMIT ?2\n            ",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "vote"
           }
         }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "watch_history",
+            "name": "updated_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +90,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "2289693503422b8a9ceab3dd5def2d1b4d11678537676ae179447ca547a0d500"
+  "hash": "c3ca928eb4fc700f32691956e6888ba884485739f7b7944b2faad20437659207"
 }

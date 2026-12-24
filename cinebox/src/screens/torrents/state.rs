@@ -61,9 +61,7 @@ impl TorrentState {
     }
 
     pub(crate) fn file_list(&mut self) -> FileList<'_> {
-        let poster_path = self.movie.poster_path.as_deref();
-
-        FileList { kind: self.kind, poster_path, files: &mut self.files, has_sizes: true }
+        FileList { card: &self.movie.card, files: &mut self.files, has_sizes: true }
     }
 
     /// Replace the hit list and mark the sorted/filtered view dirty.

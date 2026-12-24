@@ -1,66 +1,44 @@
 use std::borrow::Cow;
 
 use cinebox_core::{
-    CacheHit, CacheKey, CatalogItem, CreditPerson, KIND_MEDIA, LibraryMark, MediaDetails, MediaKind, TmdbId,
-    format_money, language_key, media_cache_id, media_ttl, tmdb_image_url,
+    CacheHit, CatalogItem, CreditPerson, MediaDetails, MediaKind, TmdbId, format_money, media_ttl, tmdb_image_url,
 };
-use egui::{Atom, Color32, Context, Direction, Id, Layout, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
-use egui_material_icons::MaterialIcon;
-use egui_material_icons::icons::{ICON_LOCAL_MOVIES, ICON_PLAY_CIRCLE};
+use cinebox_plugins::CardShape;
+use egui::{Id, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
+use egui_material_icons::icons::ICON_LOCAL_MOVIES;
 use rust_i18n::t;
 
 use super::gate;
+use super::hero::{
+    self, ButtonFace, HERO_LABEL_SIZE, HERO_TAGLINE_SIZE, HERO_TOP, Hero, Intro, ListsMenu, MIN_META_GAP,
+    NARROW_BUTTON_GAP, NARROW_GAP, POSTER_ASPECT, PageLayout, WATCH_BTN_SIZE,
+};
+use super::shelf::{CardRow, titled_shelf};
+use super::tile::Tiled;
 use crate::app::nav::{MediaRef, NavAction};
 use crate::i18n::errors::UserError;
-use crate::platform::{self, Compact};
+use crate::platform::Compact;
 use crate::screens::play::WatchCard;
 use crate::services::Services;
 use crate::services::images::ImageSlot;
 use crate::services::jobs;
 use crate::theme::Theme;
+use crate::title::{PosterRef, TitleRef};
 use crate::widgets::button::ExpandingIcon;
 use crate::widgets::heading;
-use crate::widgets::lists::{self, MenuPick};
 use crate::widgets::page_state::{ErrorChoice, error_page};
-use crate::widgets::poster::{ShelfFit, TileLook, Wrap};
+use crate::widgets::poster::Wrap;
 use crate::widgets::text;
-use crate::widgets::{self, flyout, focus, intro, poster, scroll, skeleton};
+use crate::widgets::{self, focus, poster, scroll, skeleton};
 
-use super::source_popup::{SourcePick, SourcePopup};
+use super::source_popup::{SourcePopup, picked_action};
 use super::trailers::TrailersModal;
 
-const WATCH_BTN_SIZE: Vec2 = vec2(176.0, 46.0);
-
-/// Year/country header and the "Details" heading share this size; both are
-/// local to the hero so `theme.text_section` stays untouched for every other
-/// screen (home shelf titles, person credits, settings, torrents, trailers).
-const HERO_LABEL_SIZE: f32 = 19.0;
-/// Tagline size; local so `theme.text_subtitle` keeps its size everywhere
-/// else (player overlay, trailers modal, rating pill, Watch/Trailer buttons).
-const HERO_TAGLINE_SIZE: f32 = 22.0;
 /// Overview body size; local so `theme.text_label` keeps its size on the
 /// torrents list and settings screens.
 const HERO_OVERVIEW_SIZE: f32 = 18.0;
-/// Minimum breathing room above and below the rating/bits group when it is
-/// centered between the tagline and the Watch/Trailers buttons.
-const MIN_META_GAP: f32 = 12.0;
 /// Gap between the rating pill row and the runtime/genres line beneath it.
 const RATING_BITS_GAP: f32 = 8.0;
-
-/// The hero poster of an upright phone, beside a column of text about as wide.
-const NARROW_POSTER: Vec2 = vec2(120.0, 180.0);
-/// Between the hero's poster and its text column, and between stacked blocks.
-const NARROW_GAP: f32 = 16.0;
-/// Between the wide hero's head line and its title.
-const WIDE_NAMES_GAP: f32 = 6.0;
-/// Between the buttons under the hero on an upright phone.
-const NARROW_BUTTON_GAP: f32 = 12.0;
-/// Above and below the hero of a phone on its side, inside the page.
-const SHORT_HERO_ROOM: f32 = 24.0;
-/// A phone on its side never shrinks the poster below this, however short the screen.
-const SHORT_POSTER_MIN_H: f32 = 180.0;
-/// Poster height to width.
-const POSTER_ASPECT: f32 = 1.5;
 
 /// Cards across an upright phone in a row of people or titles; the part of
 /// the last one shows that the row scrolls.
@@ -81,98 +59,11 @@ pub(crate) struct MediaScreen {
     id: Option<TmdbId>,
     preview: Option<CatalogItem>,
     cache: DetailsCache,
-    intro_at: Option<f64>,
-    intro_from: IntroFrom,
-    pending_intro: bool,
-    is_scroll_reset: bool,
+    intro: Intro,
     trailers: TrailersModal,
     sources: SourcePopup,
     /// List popover anchor while it is open; follows the button as the page scrolls.
     lists_anchor: Option<Rect>,
-}
-
-/// What the hero grows from as the page opens.
-#[derive(Clone, Copy, Default)]
-enum IntroFrom {
-    /// The catalog tile that was opened.
-    #[default]
-    Tile,
-    /// The torrents page's smaller hero, on Back from it.
-    Torrents,
-}
-
-/// Poster and text sizes of the hero at a point of its intro.
-#[derive(Clone, Copy)]
-struct HeroSizes {
-    poster: Vec2,
-    title: f32,
-    head: f32,
-}
-
-impl HeroSizes {
-    fn at(theme: &Theme, from: IntroFrom, page: PageSize, t: f32) -> Self {
-        let start = Self::start(theme, from, page.compact);
-        let end = Self::end(theme, page);
-        let poster_width = intro::lerp(start.poster.x, end.poster.x, t);
-        let poster_height = intro::lerp(start.poster.y, end.poster.y, t);
-        let poster = vec2(poster_width, poster_height);
-
-        Self { poster, title: intro::lerp(start.title, end.title, t), head: intro::lerp(start.head, end.head, t) }
-    }
-
-    /// The grown hero.
-    fn end(theme: &Theme, page: PageSize) -> Self {
-        let poster = hero_poster(theme, page.compact, page.height);
-        match page.compact {
-            None => Self { poster, title: theme.text_hero, head: HERO_LABEL_SIZE },
-            Some(Compact::Narrow) => Self { poster, title: theme.text_display, head: theme.text_small },
-            Some(Compact::Short) => Self { poster, title: theme.text_person, head: theme.text_section },
-        }
-    }
-
-    fn start(theme: &Theme, from: IntroFrom, compact: Option<Compact>) -> Self {
-        match from {
-            IntroFrom::Tile => {
-                Self { poster: vec2(theme.tile_w, theme.tile_h), title: theme.text_small, head: theme.text_caption }
-            }
-            IntroFrom::Torrents => {
-                let head = super::torrents::head_sizes(theme, compact);
-                Self { poster: head.poster, title: head.title, head: head.head }
-            }
-        }
-    }
-}
-
-/// The screen the page lays out for.
-#[derive(Clone, Copy)]
-struct PageSize {
-    compact: Option<Compact>,
-    /// Height of the page on screen.
-    height: f32,
-}
-
-/// The grown hero poster; on a phone on its side it fits the page's height
-/// `page_h` with the Watch button beside it. Also where the torrents page's
-/// own intro starts from.
-#[must_use]
-pub(crate) fn hero_poster(theme: &Theme, compact: Option<Compact>, page_h: f32) -> Vec2 {
-    match compact {
-        None => vec2(theme.poster_w, theme.poster_h),
-        Some(Compact::Narrow) => NARROW_POSTER,
-        Some(Compact::Short) => {
-            let height = (page_h - SHORT_HERO_ROOM).clamp(SHORT_POSTER_MIN_H, theme.poster_h);
-            vec2(height / POSTER_ASPECT, height)
-        }
-    }
-}
-
-/// Where the page stands this frame: how far the hero has grown, and whether
-/// it jumps back to the top.
-#[derive(Clone, Copy)]
-struct PageLayout {
-    sizes: HeroSizes,
-    is_scroll_reset: bool,
-    compact: Option<Compact>,
 }
 
 /// What the page asked for this frame.
@@ -185,12 +76,7 @@ struct PageOut {
     watch_button: Option<Id>,
 }
 
-/// A titled, horizontally scrolled row of cards.
-struct CardRow<'a, T> {
-    title: &'a str,
-    salt: &'static str,
-    items: &'a [T],
-}
+type PeopleRow<'a> = CardRow<'a, CreditPerson, &'static str>;
 
 impl MediaScreen {
     pub(crate) fn ready(&mut self) -> Option<&MediaDetails> {
@@ -204,18 +90,14 @@ impl MediaScreen {
         self.kind = Some(item.kind);
         self.id = Some(item.id);
         self.preview = Some(item);
-        self.intro_from = IntroFrom::Tile;
-        self.pending_intro = true;
-        self.is_scroll_reset = true;
+        self.intro = Intro::from_tile();
         self.lists_anchor = None;
         let _ = self.trailers.close();
         let _ = self.sources.close();
     }
 
-    /// The hero grows back from the torrents page's, the reverse of its intro.
     pub(crate) fn back_from_torrents(&mut self) {
-        self.intro_from = IntroFrom::Torrents;
-        self.pending_intro = true;
+        self.intro.back_from_releases();
     }
 
     pub(crate) fn take_play(&mut self) -> Option<crate::screens::play::PlayRequest> {
@@ -240,12 +122,11 @@ impl MediaScreen {
         }
 
         let MediaRef { kind, id } = media;
-        let now = ui.input(|i| i.time);
         if self.kind != Some(kind) || self.id != Some(id) {
             self.kind = Some(kind);
             self.id = Some(id);
             self.cache.reset();
-            self.is_scroll_reset = true;
+            self.intro.is_scroll_reset = true;
             self.lists_anchor = None;
             let _ = self.trailers.close();
             let _ = self.sources.close();
@@ -259,28 +140,13 @@ impl MediaScreen {
 
         self.cache.sync_lang(svc.settings.general.language);
 
-        let lang = language_key(Some(svc.settings.general.language.tmdb_code())).to_owned();
-        let disk_db = svc.db.clone();
-        let hydrated = self.cache.hydrate(async move {
-            let db = disk_db?;
-            let cache_id = media_cache_id(kind, id);
-            let hit = db
-                .get_json::<MediaDetails>(CacheKey { language: &lang, kind: KIND_MEDIA, id: &cache_id })
-                .await
-                .ok()
-                .flatten()?;
+        let language = svc.settings.general.language.tmdb_code();
+        let hydrated = self.cache.hydrate(jobs::cached_media(svc.db.clone(), language, media));
 
-            let mut value = hit.value;
-            value.apply_typography();
-
-            Some(CacheHit { value: Box::new(value), fetched_at: hit.fetched_at })
-        });
-        self.start_intro_if_pending(now);
-
-        let layout = self.layout(ui, theme, now);
+        let layout = self.intro.layout(ui, theme);
         if !hydrated {
             if let Some(item) = self.preview.as_ref() {
-                self.is_scroll_reset = false;
+                self.intro.is_scroll_reset = false;
                 loading(ui, svc, theme, layout, item);
             } else {
                 widgets::page_spinner(ui, theme);
@@ -303,14 +169,14 @@ impl MediaScreen {
         let mut out = match outcome.view {
             super::swr::Swr::Live => match self.cache.bind.read() {
                 Some(Ok(details)) => {
-                    self.is_scroll_reset = false;
+                    self.intro.is_scroll_reset = false;
                     ready(ui, details, svc, theme, layout)
                 }
                 _ => PageOut::default(),
             },
             super::swr::Swr::Disk => match self.cache.disk.as_ref() {
                 Some(hit) => {
-                    self.is_scroll_reset = false;
+                    self.intro.is_scroll_reset = false;
                     ready(ui, &hit.value, svc, theme, layout)
                 }
                 None => PageOut::default(),
@@ -323,7 +189,7 @@ impl MediaScreen {
             }
             super::swr::Swr::Pending => {
                 if let Some(item) = self.preview.as_ref() {
-                    self.is_scroll_reset = false;
+                    self.intro.is_scroll_reset = false;
                     loading(ui, svc, theme, layout, item);
                 } else {
                     widgets::page_spinner(ui, theme);
@@ -343,7 +209,9 @@ impl MediaScreen {
 
         out.action = self.offer_sources(svc, out.action);
 
-        self.lists_popover(ui, svc, theme, &out);
+        let menu = ListsMenu { anchor: &mut self.lists_anchor, button: out.lists_button, is_toggled: out.toggle_lists };
+        let cache = &mut self.cache;
+        menu.show(ui, svc, theme, || loaded(cache).map(WatchCard::from_details));
 
         self.trailers.poll();
 
@@ -381,64 +249,6 @@ impl MediaScreen {
 
         self.trailers.open(card, backdrop_path, items);
     }
-
-    fn lists_popover(&mut self, ui: &Ui, svc: &mut Services, theme: &Theme, hero: &PageOut) {
-        if hero.toggle_lists {
-            self.lists_anchor = match self.lists_anchor {
-                Some(_) => None,
-                None => hero.lists_button,
-            };
-        }
-
-        let Some(anchor) = self.lists_anchor.and(hero.lists_button) else {
-            self.lists_anchor = None;
-            return;
-        };
-        self.lists_anchor = Some(anchor);
-
-        let Some(card) = self.ready().map(WatchCard::from_details) else {
-            return;
-        };
-
-        let mark = svc.library_mark(card.kind, card.id);
-        let mut pick = None;
-        let placement = flyout::Placement { id: "cinebox-media-lists", anchor, width: lists::menu_width() };
-        let out = flyout::show_below(ui.ctx(), theme, placement, |ui, theme| pick = lists::menu(ui, theme, mark));
-
-        match pick {
-            Some(MenuPick::Status(status)) => {
-                svc.set_list_status(&card, status);
-                self.lists_anchor = None;
-            }
-            Some(MenuPick::Liked(liked)) => svc.set_liked(&card, liked),
-            Some(MenuPick::Clear) => {
-                svc.set_list_status(&card, None);
-                svc.set_liked(&card, false);
-                self.lists_anchor = None;
-            }
-            None if out.dismissed => self.lists_anchor = None,
-            None => {}
-        }
-    }
-
-    /// The page's sizes this frame, the hero's on their way in from the tile.
-    fn layout(&self, ui: &Ui, theme: &Theme, now: f64) -> PageLayout {
-        let compact = platform::compact(ui.ctx());
-        let page = PageSize { compact, height: ui.available_height() };
-        let sizes = HeroSizes::at(theme, self.intro_from, page, intro::t(self.intro_at, now));
-        if intro::running(self.intro_at, now) {
-            ui.ctx().request_repaint();
-        }
-
-        PageLayout { sizes, is_scroll_reset: self.is_scroll_reset, compact }
-    }
-
-    fn start_intro_if_pending(&mut self, now: f64) {
-        if self.pending_intro {
-            self.intro_at = Some(now);
-            self.pending_intro = false;
-        }
-    }
 }
 
 impl super::LiveTmdb for MediaScreen {
@@ -462,19 +272,6 @@ fn is_current(card: &CacheHit<Box<MediaDetails>>, has_sources: bool) -> bool {
     !lacks_imdb_id && card.is_fresh(media_ttl(&card.value))
 }
 
-fn picked_action(ctx: &Context, pick: SourcePick, watch_button: Option<Id>) -> NavAction {
-    // The app keeps the focused widget for Back, and the picked row will not be there.
-    if let Some(watch) = watch_button.filter(|_| platform::profile(ctx).is_directional()) {
-        ctx.memory_mut(|memory| memory.request_focus(watch));
-    }
-
-    match pick {
-        SourcePick::Torrents => NavAction::WatchTorrents,
-        SourcePick::Plugin(picked) => NavAction::WatchSource(picked),
-        SourcePick::Settings(page) => NavAction::OpenSettingsAt(page),
-    }
-}
-
 fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, layout: PageLayout) -> PageOut {
     if layout.compact == Some(Compact::Narrow) {
         return ready_narrow(ui, details, svc, theme, layout);
@@ -482,18 +279,19 @@ fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, lay
 
     let mut out = PageOut::default();
     let head = details.head_line();
+    let id = TitleRef::Tmdb { kind: details.kind, id: details.id };
     let card = Hero {
-        kind: details.kind,
-        id: details.id,
-        poster_path: details.poster_path.as_deref(),
+        id,
+        poster: details.poster_path.as_deref().map(PosterRef::Tmdb),
+        shape: CardShape::Poster,
         title: &details.title,
         head: &head,
         sizes: layout.sizes,
     };
 
-    scroll_page(ui, details.kind, details.id, layout.is_scroll_reset, |ui| {
-        ui.add_space(12.0);
-        hero(ui, svc, theme, &card, |ui, col_top| {
+    hero::scroll_page(ui, id, layout.is_scroll_reset, |ui| {
+        ui.add_space(HERO_TOP);
+        card.show(ui, svc, theme, |ui, col_top| {
             let column_bottom = col_top + layout.sizes.poster.y;
 
             if let Some(tagline) = details.tagline.as_deref() {
@@ -502,8 +300,7 @@ fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, lay
 
             rating_group(ui, details, theme, column_bottom);
 
-            let gap_after = (column_bottom - ui.cursor().top() - WATCH_BTN_SIZE.y).max(MIN_META_GAP);
-            ui.add_space(gap_after);
+            hero::room_above_buttons(ui, column_bottom);
             hero_buttons(ui, details, svc, theme, &mut out);
         });
 
@@ -543,7 +340,8 @@ fn ready(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, lay
         ];
 
         for row in &rows {
-            out.action = shelf(ui, row, svc, theme).or(out.action.take());
+            let pressed = titled_shelf(ui, row, svc, theme);
+            out.action = pressed.map(Tiled::open).or(out.action.take());
         }
     });
 
@@ -588,9 +386,8 @@ fn rating_group(ui: &mut Ui, details: &MediaDetails, theme: &Theme, column_botto
 
 /// Watch, Trailers and the lists button, one D-pad group.
 fn hero_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, out: &mut PageOut) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
-        let watch = watch_button(ui, theme);
+    hero::button_row(ui, |ui| {
+        let watch = hero::watch_button(ui, theme);
         if watch.clicked() {
             out.action = Some(NavAction::WatchTorrents);
         }
@@ -604,8 +401,8 @@ fn hero_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
             members.push(trailers.id);
         }
 
-        let mark = svc.library_mark(details.kind, details.id);
-        let lists = lists_button(ui, theme, mark);
+        let mark = svc.library_mark(TitleRef::Tmdb { kind: details.kind, id: details.id });
+        let lists = hero::lists_button(ui, theme, mark);
         out.toggle_lists = lists.clicked();
         out.lists_button = Some(lists.rect);
         members.push(lists.id);
@@ -622,19 +419,20 @@ fn loading(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout, item:
     }
 
     let year = item.year.map_or_else(|| String::from("—"), |year| year.to_string());
+    let id = TitleRef::from(item);
     let card = Hero {
-        kind: item.kind,
-        id: item.id,
-        poster_path: item.poster_path.as_deref(),
+        id,
+        poster: item.poster_path.as_deref().map(PosterRef::Tmdb),
+        shape: CardShape::Poster,
         title: &item.title,
         head: &year,
         sizes: layout.sizes,
     };
 
     let pulse = skeleton::pulse(ui);
-    scroll_page(ui, item.kind, item.id, layout.is_scroll_reset, |ui| {
-        ui.add_space(12.0);
-        hero(ui, svc, theme, &card, |ui, col_top| {
+    hero::scroll_page(ui, id, layout.is_scroll_reset, |ui| {
+        ui.add_space(HERO_TOP);
+        card.show(ui, svc, theme, |ui, col_top| {
             ui.add_space(8.0);
             skeleton::bar(ui, theme, 280.0, 16.0, pulse);
             ui.add_space(10.0);
@@ -694,18 +492,19 @@ fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
     let mut out = PageOut::default();
     let head = details.head_line();
     let bits = crate::i18n::detail_bits(details);
+    let id = TitleRef::Tmdb { kind: details.kind, id: details.id };
     let card = Hero {
-        kind: details.kind,
-        id: details.id,
-        poster_path: details.poster_path.as_deref(),
+        id,
+        poster: details.poster_path.as_deref().map(PosterRef::Tmdb),
+        shape: CardShape::Poster,
         title: &details.title,
         head: &head,
         sizes: layout.sizes,
     };
 
-    scroll_page(ui, details.kind, details.id, layout.is_scroll_reset, |ui| {
+    hero::scroll_page(ui, id, layout.is_scroll_reset, |ui| {
         ui.add_space(NARROW_BUTTON_GAP);
-        narrow_hero(ui, svc, theme, &card, |ui| {
+        card.show_narrow(ui, svc, theme, |ui| {
             if bits.is_empty() {
                 return;
             }
@@ -758,7 +557,8 @@ fn ready_narrow(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &The
         ];
 
         for row in &title_rows {
-            out.action = shelf(ui, row, svc, theme).or(out.action.take());
+            let pressed = titled_shelf(ui, row, svc, theme);
+            out.action = pressed.map(Tiled::open).or(out.action.take());
         }
     });
 
@@ -771,19 +571,20 @@ fn loading_narrow(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout
     const CARDS: u8 = 4;
 
     let year = item.year.map_or_else(|| String::from("—"), |year| year.to_string());
+    let id = TitleRef::from(item);
     let card = Hero {
-        kind: item.kind,
-        id: item.id,
-        poster_path: item.poster_path.as_deref(),
+        id,
+        poster: item.poster_path.as_deref().map(PosterRef::Tmdb),
+        shape: CardShape::Poster,
         title: &item.title,
         head: &year,
         sizes: layout.sizes,
     };
 
     let pulse = skeleton::pulse(ui);
-    scroll_page(ui, item.kind, item.id, layout.is_scroll_reset, |ui| {
+    hero::scroll_page(ui, id, layout.is_scroll_reset, |ui| {
         ui.add_space(NARROW_BUTTON_GAP);
-        narrow_hero(ui, svc, theme, &card, |ui| {
+        card.show_narrow(ui, svc, theme, |ui| {
             ui.add_space(RATING_BITS_GAP);
             let bits_w = ui.available_width() * 0.8;
             skeleton::bar(ui, theme, bits_w, 14.0, pulse);
@@ -834,22 +635,6 @@ fn loading_narrow(ui: &mut Ui, svc: &Services, theme: &Theme, layout: PageLayout
     });
 }
 
-/// The poster with the head line and the title beside it, and under them
-/// what `meta` adds.
-fn narrow_hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, meta: impl FnOnce(&mut Ui)) {
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = NARROW_GAP;
-        paint_hero_poster(ui, svc, theme, hero);
-
-        let col_w = ui.available_width();
-        ui.vertical(|ui| {
-            ui.set_width(col_w);
-            heading::names(ui, theme, &hero.names(heading::NAMES_GAP));
-            meta(ui);
-        });
-    });
-}
-
 /// The rating pills at the full width: beside the poster they would not fit.
 fn narrow_rating(ui: &mut Ui, details: &MediaDetails, theme: &Theme) {
     let vote = details.vote.filter(|v| *v > 0.0);
@@ -866,9 +651,8 @@ fn narrow_rating(ui: &mut Ui, details: &MediaDetails, theme: &Theme) {
 /// Watch across the page; Trailers and the lists button share the row under it.
 fn narrow_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &Theme, out: &mut PageOut) {
     let width = ui.available_width();
-    let justified = Layout::centered_and_justified(Direction::LeftToRight);
     let watch_size = vec2(width, WATCH_BTN_SIZE.y);
-    let watch = ui.allocate_ui_with_layout(watch_size, justified, |ui| watch_button(ui, theme)).inner;
+    let watch = hero::stretched(ui, watch_size, |ui| hero::watch_button(ui, theme));
     if watch.clicked() {
         out.action = Some(NavAction::WatchTorrents);
     }
@@ -887,100 +671,19 @@ fn narrow_buttons(ui: &mut Ui, details: &MediaDetails, svc: &Services, theme: &T
             let label = t!("media.trailers");
             let (icon, tint) = (ICON_LOCAL_MOVIES, theme.title);
             let face = ButtonFace { icon, label: label.as_ref(), tint, is_selected: false };
-            let trailers = ui.allocate_ui_with_layout(button, justified, |ui| labeled_button(ui, theme, &face)).inner;
+            let trailers = hero::stretched(ui, button, |ui| hero::labeled_button(ui, theme, &face));
             out.open_trailers = trailers.clicked();
             members.push(trailers.id);
         }
 
-        let mark = svc.library_mark(details.kind, details.id);
-        let label = lists_label(mark);
-        let face = ButtonFace {
-            icon: lists::button_icon(mark),
-            label: label.as_ref(),
-            tint: lists_tint(theme, mark),
-            is_selected: !mark.is_empty(),
-        };
-        let lists = ui.allocate_ui_with_layout(button, justified, |ui| labeled_button(ui, theme, &face)).inner;
+        let mark = svc.library_mark(TitleRef::Tmdb { kind: details.kind, id: details.id });
+        let lists = hero::labeled_lists_button(ui, theme, button, mark);
         out.toggle_lists = lists.clicked();
         out.lists_button = Some(lists.rect);
         members.push(lists.id);
     });
 
     focus::group(ui.ctx(), members, watch.id);
-}
-
-/// What a button with an icon and a label shows.
-struct ButtonFace<'a> {
-    icon: MaterialIcon,
-    label: &'a str,
-    tint: Color32,
-    is_selected: bool,
-}
-
-/// On touch there is no hover to unfold an [`ExpandingIcon`], so the label shows from the start.
-fn labeled_button(ui: &mut Ui, theme: &Theme, face: &ButtonFace<'_>) -> egui::Response {
-    let glyph = face.icon.rich_text().size(theme.text_cta_icon).color(face.tint);
-    let opts = widgets::button::Opts::secondary(vec2(0.0, WATCH_BTN_SIZE.y)).selected(face.is_selected);
-
-    widgets::button::glyph_label(ui, theme, glyph, face.label, opts)
-}
-
-struct Hero<'a> {
-    kind: MediaKind,
-    id: TmdbId,
-    poster_path: Option<&'a str>,
-    title: &'a str,
-    head: &'a str,
-    sizes: HeroSizes,
-}
-
-impl Hero<'_> {
-    fn names(&self, gap: f32) -> heading::Names<'_> {
-        let HeroSizes { head: head_size, title: title_size, .. } = self.sizes;
-
-        heading::Names { head: self.head, title: self.title, head_size, title_size, gap }
-    }
-}
-
-fn hero(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>, meta: impl FnOnce(&mut Ui, f32)) {
-    ui.horizontal(|ui| {
-        paint_hero_poster(ui, svc, theme, hero);
-        ui.add_space(28.0);
-
-        let col_w = ui.available_width();
-        ui.vertical(|ui| {
-            ui.set_width(col_w);
-            let col_top = ui.cursor().top();
-
-            // The wide hero's larger type sits a little further from its head line.
-            heading::names(ui, theme, &hero.names(WIDE_NAMES_GAP));
-            meta(ui, col_top);
-        });
-    });
-}
-
-fn paint_hero_poster(ui: &mut Ui, svc: &Services, theme: &Theme, hero: &Hero<'_>) {
-    let marks = svc.tile_marks(hero.kind, hero.id);
-    poster::marked_image(ui, theme, hero.sizes.poster, marks, || {
-        svc.images.poster_path(hero.poster_path, svc.settings.tmdb.poster_size)
-    });
-}
-
-fn watch_button(ui: &mut Ui, theme: &Theme) -> egui::Response {
-    widgets::button::add_named(
-        ui,
-        theme,
-        (
-            Atom::grow(),
-            ICON_PLAY_CIRCLE.rich_text().size(theme.text_cta_icon).color(theme.btn_primary_fg),
-            RichText::new(t!("media.watch").as_ref())
-                .font(theme.emphasis_font(theme.text_subtitle))
-                .color(theme.btn_primary_fg),
-            Atom::grow(),
-        ),
-        widgets::button::Opts::primary(WATCH_BTN_SIZE),
-        Some(t!("media.watch").as_ref()),
-    )
 }
 
 fn trailers_button(ui: &mut Ui, theme: &Theme) -> egui::Response {
@@ -995,32 +698,6 @@ fn trailers_button(ui: &mut Ui, theme: &Theme) -> egui::Response {
     };
 
     widgets::button::expanding_icon(ui, theme, &button)
-}
-
-fn lists_button(ui: &mut Ui, theme: &Theme, mark: LibraryMark) -> egui::Response {
-    let label = lists_label(mark);
-    let button = ExpandingIcon {
-        id_salt: "media-lists",
-        icon: lists::button_icon(mark),
-        label: label.as_ref(),
-        height: WATCH_BTN_SIZE.y,
-        tint: lists_tint(theme, mark),
-        selected: !mark.is_empty(),
-    };
-
-    widgets::button::expanding_icon(ui, theme, &button)
-}
-
-fn lists_label(mark: LibraryMark) -> Cow<'static, str> {
-    match mark.status {
-        Some(status) => crate::i18n::list_status_label(status),
-        None if mark.liked => t!("library.liked"),
-        None => t!("library.add"),
-    }
-}
-
-fn lists_tint(theme: &Theme, mark: LibraryMark) -> Color32 {
-    if mark.status.is_none() && mark.liked { theme.liked } else { theme.title }
 }
 
 fn facts(ui: &mut Ui, details: &MediaDetails, theme: &Theme) {
@@ -1169,7 +846,7 @@ fn paint_card(ui: &Ui, theme: &Theme, rect: Rect, size: &CardSize, face: &CardFa
     photo_rect
 }
 
-fn people(ui: &mut Ui, row: &CardRow<'_, CreditPerson>, svc: &Services, theme: &Theme) -> Option<NavAction> {
+fn people(ui: &mut Ui, row: &PeopleRow<'_>, svc: &Services, theme: &Theme) -> Option<NavAction> {
     let heading_top = ui.cursor().top();
     heading::section(ui, theme, row.title);
 
@@ -1185,7 +862,7 @@ struct PersonRow {
 
 fn person_cards(
     ui: &mut Ui,
-    row: &CardRow<'_, CreditPerson>,
+    row: &PeopleRow<'_>,
     svc: &Services,
     theme: &Theme,
     layout: PersonRow,
@@ -1220,43 +897,15 @@ fn person_cards(
     action
 }
 
-fn shelf(ui: &mut Ui, row: &CardRow<'_, CatalogItem>, svc: &Services, theme: &Theme) -> Option<NavAction> {
-    if row.items.is_empty() {
-        return None;
-    }
-
-    let heading_top = ui.cursor().top();
-    heading::section(ui, theme, row.title);
-
-    // On a phone the tiles shrink to show that the row scrolls.
-    let ShelfFit { scale, gap } = poster::shelf_fit(ui.ctx(), theme, ui.available_width());
-    let mut action = None;
-
-    scroll::headed(ui, row.salt, heading_top, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-
-            for item in row.items {
-                let look = TileLook { marks: svc.tile_marks(item.kind, item.id), scale };
-                if let Some(nav) = poster::catalog_tile(ui, theme, item, svc.posters(), look) {
-                    action = Some(nav);
-                }
-            }
-        });
-    });
-
-    action
-}
-
-fn scroll_page(ui: &mut Ui, kind: MediaKind, id: TmdbId, is_scroll_reset: bool, add: impl FnOnce(&mut Ui)) {
-    scroll::page(ui, ("media-page", kind, id), is_scroll_reset, add);
-}
-
 #[cfg(test)]
 mod tests {
+    use egui::Context;
+
+    use super::super::source_popup::SourcePick;
     use super::*;
-    use crate::platform::Navigation;
+    use crate::platform::{self, Navigation};
     use crate::services::jobs::OpenTarget;
+    use crate::widgets::intro;
 
     fn sample_item() -> CatalogItem {
         CatalogItem {
@@ -1289,11 +938,11 @@ mod tests {
         let mut screen = MediaScreen::default();
 
         screen.seed(sample_item());
-        screen.start_intro_if_pending(1.0);
-        assert!(intro::running(screen.intro_at, 1.05));
+        screen.intro.start_if_pending(1.0);
+        assert!(intro::running(screen.intro.started_at, 1.05));
 
-        screen.start_intro_if_pending(1.1);
-        assert!((intro::t(screen.intro_at, 1.1) - intro::t(Some(1.0), 1.1)).abs() < f32::EPSILON);
+        screen.intro.start_if_pending(1.1);
+        assert!((intro::t(screen.intro.started_at, 1.1) - intro::t(Some(1.0), 1.1)).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -1301,20 +950,20 @@ mod tests {
         let mut screen = MediaScreen::default();
 
         screen.seed(sample_item());
-        screen.start_intro_if_pending(0.0);
-        assert!(!intro::running(screen.intro_at, 1.0));
+        screen.intro.start_if_pending(0.0);
+        assert!(!intro::running(screen.intro.started_at, 1.0));
 
-        screen.start_intro_if_pending(10.0);
-        assert!(!intro::running(screen.intro_at, 10.0));
+        screen.intro.start_if_pending(10.0);
+        assert!(!intro::running(screen.intro.started_at, 10.0));
     }
 
     #[test]
     fn seed_asks_to_reset_scroll() {
         let mut screen = MediaScreen::default();
-        assert!(!screen.is_scroll_reset);
+        assert!(!screen.intro.is_scroll_reset);
 
         screen.seed(sample_item());
-        assert!(screen.is_scroll_reset);
+        assert!(screen.intro.is_scroll_reset);
     }
 
     #[test]

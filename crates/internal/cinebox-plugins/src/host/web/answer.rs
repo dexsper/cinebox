@@ -6,10 +6,6 @@ use reqwest::Response;
 
 use super::FetchError;
 use super::hop::Hop;
-use crate::MEBIBYTE;
-
-/// Counted after decompression, so a small archive cannot unpack into gigabytes.
-pub(super) const MAX_BODY_BYTES: usize = 16 * MEBIBYTE;
 
 pub(crate) struct FetchAnswer {
     pub(crate) status: u16,
@@ -21,7 +17,7 @@ pub(crate) struct FetchAnswer {
 }
 
 impl FetchAnswer {
-    pub(super) async fn read(hop: Hop, response: Response) -> Result<Self, FetchError> {
+    pub(super) async fn read(hop: Hop, response: Response, max_body_bytes: usize) -> Result<Self, FetchError> {
         let status = response.status();
         let headers = response.headers().iter().map(|(name, value)| {
             let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
@@ -34,7 +30,7 @@ impl FetchAnswer {
             url: hop.url.into(),
             is_redirected: hop.is_redirected,
             headers: headers.collect(),
-            body: read_body(response).await?,
+            body: read_body(response, max_body_bytes).await?,
         })
     }
 }
@@ -46,15 +42,16 @@ impl fmt::Debug for FetchAnswer {
     }
 }
 
-async fn read_body(response: Response) -> Result<Vec<u8>, FetchError> {
+async fn read_body(response: Response, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
     let mut body = Vec::new();
     let mut chunks = response.bytes_stream();
 
     while let Some(chunk) = chunks.next().await {
         let chunk = chunk.map_err(|error| FetchError::Network(GuardedError::Request(error.without_url())))?;
 
-        if body.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(FetchError::TooBig);
+        // Counted after decompression, so a small archive cannot unpack into gigabytes.
+        if body.len() + chunk.len() > max_bytes {
+            return Err(FetchError::TooBig(max_bytes));
         }
 
         body.extend_from_slice(&chunk);

@@ -1,12 +1,18 @@
 //! What a [`NavAction`] does to the screen stack, and where Back leads.
 
+mod cards;
+mod lost;
+
+use cinebox_core::CatalogItem;
 use egui::{Context, Key, Ui};
 use tracing::error;
 
 use super::App;
-use super::nav::{MediaRef, NavAction, RailEntry, Screen};
+use super::nav::{NavAction, RailEntry, Screen};
 use crate::platform;
+use crate::screens::play::{PlayRequest, WatchCard};
 use crate::screens::player::Played;
+use crate::screens::source_popup::PickedSource;
 use crate::services::db_block_on;
 use crate::widgets::{focus, rail};
 
@@ -36,6 +42,7 @@ impl App {
                     RailEntry::Home => Screen::Home,
                     RailEntry::Section(section) => Screen::Section { section },
                     RailEntry::Library => Screen::Library,
+                    RailEntry::Plugin(page) => Screen::PluginSection { page },
                 };
                 self.nav.switch_top(screen);
             }
@@ -64,10 +71,8 @@ impl App {
                     self.nav.push(Screen::Search);
                 }
             }
-            NavAction::OpenMedia { item } => {
-                self.nav.push(Screen::Media { kind: item.kind, id: item.id });
-                self.media.seed(item);
-            }
+            NavAction::OpenMedia { item } => self.open_media(item),
+            NavAction::OpenCard { plugin, card } => self.open_card(plugin, *card, ctx),
             NavAction::OpenPerson { person } => {
                 self.nav.push(Screen::Person { id: person.id });
                 self.person.seed(person);
@@ -83,15 +88,33 @@ impl App {
                 self.torrents.ensure_open(details, &self.services.settings.parser.default_quality);
                 self.nav.push(Screen::Torrents { kind, id });
             }
-            NavAction::WatchSource(picked) => {
-                let Screen::Media { kind, id } = self.nav.current() else { return };
-
-                let Some(details) = self.media.ready() else { return };
-
-                self.source.open(details, *picked);
-                self.nav.push(Screen::Source { kind, id });
-            }
+            NavAction::WatchSource(picked) => self.open_source(*picked),
         }
+    }
+
+    fn open_media(&mut self, item: CatalogItem) {
+        self.nav.push(Screen::Media { kind: item.kind, id: item.id });
+        self.media.seed(item);
+    }
+
+    /// The releases that `picked` has of the title whose page is open.
+    fn open_source(&mut self, picked: PickedSource) {
+        if let Screen::PluginPage { page } = self.nav.current() {
+            let Some(card) = self.pages.card(page) else { return };
+
+            self.source.open(card, picked);
+            self.drop_lost_screens();
+            self.nav.push(Screen::PluginSource { page });
+            return;
+        }
+
+        let Screen::Media { kind, id } = self.nav.current() else { return };
+
+        let Some(details) = self.media.ready() else { return };
+
+        self.source.open(details, picked);
+        self.drop_lost_screens();
+        self.nav.push(Screen::Source { kind, id });
     }
 
     fn go_back(&mut self, now: f64, ctx: &Context) {
@@ -116,7 +139,12 @@ impl App {
             return;
         }
 
-        let is_on_source = matches!(self.nav.current(), Screen::Source { .. });
+        let on_card = matches!(self.nav.current(), Screen::PluginPage { .. });
+        if on_card && self.plugin_page.on_back() {
+            return;
+        }
+
+        let is_on_source = matches!(self.nav.current(), Screen::Source { .. } | Screen::PluginSource { .. });
         if is_on_source && self.source.on_back() {
             return;
         }
@@ -135,48 +163,39 @@ impl App {
             return;
         }
 
-        let leaving_torrents = matches!(self.nav.current(), Screen::Torrents { .. });
+        let left = self.nav.current();
         self.nav.pop();
+        self.after_leaving(left);
+    }
 
-        if leaving_torrents || is_on_source {
+    /// The page of the title comes back from its releases the way it went.
+    fn after_leaving(&mut self, left: Screen) {
+        if matches!(left, Screen::Torrents { .. } | Screen::Source { .. }) {
             self.media.back_from_torrents();
+        }
+
+        if matches!(left, Screen::PluginSource { .. }) {
+            self.plugin_page.back_from_releases();
         }
     }
 
     fn after_playback(&mut self, played: Option<Played>) {
         match self.nav.current() {
             Screen::Torrents { .. } => self.torrents.after_playback(&self.services, played),
-            Screen::Source { .. } => self.source.after_playback(played),
+            Screen::Source { .. } | Screen::PluginSource { .. } => self.source.after_playback(played),
             Screen::Home
             | Screen::Section { .. }
+            | Screen::PluginSection { .. }
             | Screen::Category { .. }
             | Screen::Discover { .. }
             | Screen::Library
             | Screen::Search
             | Screen::Media { .. }
             | Screen::Person { .. }
-            | Screen::Player { .. } => {}
+            | Screen::PluginPage { .. }
+            | Screen::Player { .. }
+            | Screen::PluginPlayer { .. } => {}
         }
-    }
-
-    /// Goes back from a page whose plugin the user removed or turned off, or that another title replaced.
-    pub(super) fn leave_lost_source(&mut self, now: f64, ctx: &Context) {
-        let Screen::Source { kind, id } = self.nav.current() else { return };
-
-        // Back would close the drawer first.
-        if self.settings_screen.is_open() {
-            return;
-        }
-
-        let opened = self.source.source();
-        let has_source = opened.is_some_and(|source| self.services.plugins.has_source(source));
-        if has_source && self.source.is_for(MediaRef { kind, id }) {
-            return;
-        }
-
-        self.apply_nav(NavAction::GoBack, now, ctx);
-        // The first Back may only close the files.
-        ctx.request_repaint();
     }
 
     /// Escape (Back on TV) goes back unless something on screen takes it first.
@@ -207,17 +226,25 @@ impl App {
             return;
         };
 
-        let id = req.card.id;
-        let kind = req.card.kind;
+        self.play(req, ctx);
+    }
 
-        self.player.start(req, &mut self.services, ctx);
+    /// Opens the player over the current screen, where Back returns.
+    fn play(&mut self, request: PlayRequest, ctx: &Context) {
+        let screen = match &request.card {
+            WatchCard::Tmdb { item, .. } => Screen::Player { kind: item.kind, id: item.id },
+            WatchCard::Plugin(card) => Screen::PluginPlayer { page: self.pages.number_card(card.as_ref().clone()) },
+        };
+
+        self.player.start(request, &mut self.services, ctx);
         self.nav.mark_focus(focus::mark(ctx));
-        self.nav.push(Screen::Player { kind, id });
+        self.nav.push(screen);
     }
 }
 
 /// On a page opened from the side menu, Back first returns the D-pad to the
-/// menu's current item, as Android TV asks of apps with side navigation.
+/// menu's current item, as Android TV asks of apps with side navigation. `false`
+/// also when the menu has no such item any more: Back then leaves the page.
 pub(crate) fn back_to_rail(ctx: &Context, screen: Screen) -> bool {
     if !platform::profile(ctx).is_directional() {
         return false;
@@ -235,6 +262,5 @@ pub(crate) fn back_to_rail(ctx: &Context, screen: Screen) -> bool {
         return false;
     };
 
-    rail::focus(ctx, entry);
-    true
+    rail::focus(ctx, entry)
 }

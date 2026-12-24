@@ -74,7 +74,7 @@ fn read_kind(checker: &mut Checker, setting: &Object<'_>, setting_type: SettingT
         SettingType::Select => {
             let options = checker.required(setting, "options")?;
 
-            Some(SettingKind::Select(checker.list(&options, read_choice)))
+            Some(SettingKind::Select(checker.list_by_id(&options, read_choice)))
         }
         SettingType::Action => checker.has_required_function(setting, "run").then_some(SettingKind::Action),
     }

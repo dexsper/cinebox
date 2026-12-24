@@ -2,43 +2,83 @@ mod plugin;
 
 pub(crate) use plugin::PluginPlay;
 
-use cinebox_core::{CatalogItem, MediaDetails, MediaKind, Section, TmdbId};
+use cinebox_core::{CatalogItem, MediaDetails, Section};
+use cinebox_plugins::CardShape;
 
 use crate::screens::torrents::TorrentFileRow;
+use crate::title::{PluginCard, PosterRef, TitleCard, TitleRef};
 
-/// Denormalized TMDB card so watch history never depends on the cache.
-#[derive(Debug, Clone)]
-pub(crate) struct WatchCard {
-    pub kind: MediaKind,
-    pub id: TmdbId,
-    pub section: Section,
-    pub title: String,
-    pub poster_path: Option<String>,
-    pub year: Option<u16>,
-    pub vote: Option<f32>,
+/// Denormalized card of a title so watch history never depends on the cache.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WatchCard {
+    /// Its marks and its history are in `cinebox.sqlite`.
+    Tmdb { item: CatalogItem, section: Section },
+
+    /// Its marks and its history are in `plugins.sqlite`.
+    Plugin(Box<PluginCard>),
 }
 
 impl WatchCard {
     pub(crate) fn from_details(details: &MediaDetails) -> Self {
-        Self {
-            kind: details.kind,
+        let item = CatalogItem {
             id: details.id,
-            section: cinebox_tmdb::classify(details.kind, &details.genre_ids, details.original_language.as_deref()),
+            kind: details.kind,
             title: details.title.clone(),
-            poster_path: details.poster_path.clone(),
             year: details.year,
             vote: details.vote,
+            poster_path: details.poster_path.clone(),
+        };
+
+        Self::Tmdb { item, section: section_of(details) }
+    }
+
+    #[must_use]
+    pub(crate) fn id(&self) -> TitleRef<'_> {
+        match self {
+            Self::Tmdb { item, .. } => TitleRef::from(item),
+            Self::Plugin(card) => TitleRef::from(card.as_ref()),
         }
     }
 
-    pub(crate) fn item(&self) -> CatalogItem {
-        CatalogItem {
-            id: self.id,
-            kind: self.kind,
-            title: self.title.clone(),
-            year: self.year,
-            vote: self.vote,
-            poster_path: self.poster_path.clone(),
+    #[must_use]
+    pub(crate) fn title(&self) -> &str {
+        match self {
+            Self::Tmdb { item, .. } => &item.title,
+            Self::Plugin(card) => &card.title,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn poster(&self) -> Option<PosterRef<'_>> {
+        match self {
+            Self::Tmdb { item, .. } => item.poster_path.as_deref().map(PosterRef::Tmdb),
+            Self::Plugin(card) => card.poster(),
+        }
+    }
+
+    /// The poster as a path of TMDB. `None` also for a picture that is not there.
+    #[must_use]
+    pub(crate) fn poster_path(&self) -> Option<&str> {
+        match self.poster()? {
+            PosterRef::Tmdb(path) => Some(path),
+            PosterRef::Plugin { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn shape(&self) -> CardShape {
+        match self {
+            Self::Tmdb { .. } => CardShape::Poster,
+            Self::Plugin(card) => card.shape,
+        }
+    }
+}
+
+impl From<&WatchCard> for TitleCard {
+    fn from(card: &WatchCard) -> Self {
+        match card {
+            WatchCard::Tmdb { item, .. } => Self::Tmdb(item.clone()),
+            WatchCard::Plugin(card) => Self::Plugin(card.clone()),
         }
     }
 }
@@ -136,9 +176,26 @@ impl PlaySource {
     }
 }
 
+/// What the app knows of a title when its playback starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayOrigin {
+    /// Its page was open, so the request tells everything.
+    Page,
+
+    /// Only a card of it was on the screen. The player finds out the rest by itself: where the title was left and, for
+    /// one of TMDB, its details.
+    Card,
+}
+
 pub(crate) struct PlayRequest {
     pub card: WatchCard,
     pub title: String,
     pub backdrop_path: Option<String>,
     pub source: PlaySource,
+    pub origin: PlayOrigin,
+}
+
+#[must_use]
+pub(crate) fn section_of(details: &MediaDetails) -> Section {
+    cinebox_tmdb::classify(details.kind, &details.genre_ids, details.original_language.as_deref())
 }

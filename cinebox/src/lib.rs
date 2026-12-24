@@ -11,6 +11,7 @@ pub mod platform;
 mod screens;
 mod services;
 mod theme;
+mod title;
 mod widgets;
 
 #[cfg(test)]

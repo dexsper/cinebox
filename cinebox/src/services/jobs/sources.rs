@@ -1,14 +1,19 @@
 //! Titles, releases and files that the sources of plugins have.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use cinebox_core::{MediaDetails, MediaKind, Store, TmdbId, WatchKey, media_cache_id};
-use cinebox_plugins::{FoundTitle, Registry, Release, Season, SourceFile, SourceId, Stream, StreamReason, Title};
+use cinebox_core::{MediaDetails, MediaKind, Store, TorrentPlaybackPrefs, WatchKey};
+use cinebox_plugins::{
+    FoundTitle, Position, Registry, Release, ReleaseKey, Season, SourceFile, SourceId, Stream, StreamReason, Title,
+};
 use tracing::warn;
 
-use super::{JobError, OpenTarget};
+use super::JobError;
 use crate::app::nav::MediaRef;
 use crate::screens::files::{ReadyFiles, TorrentFileRow};
+use crate::services::watch_saves::WatchSaves;
+use crate::title::{PluginCard, TitleId, TitleRef, card_key};
 
 // More than any series has, so that a wrong answer of TMDB cannot fill the memory.
 const MAX_SEASONS: u32 = 1_000;
@@ -19,7 +24,8 @@ pub(crate) struct OpenRelease {
     pub registry: Arc<Registry>,
     pub source: SourceId,
     pub release: Release,
-    pub target: OpenTarget,
+    pub title: TitleId,
+    pub runtime_minutes: Option<u32>,
     pub db: Option<Arc<Store>>,
 }
 
@@ -29,6 +35,32 @@ pub(crate) struct ReleaseFiles {
 
     /// What the plugin gets back to play a file: one per row, in the same order.
     pub handles: Arc<[SourceFile]>,
+}
+
+/// The only file of a title, whose place was never read because no release was opened.
+#[derive(Debug)]
+pub(crate) struct PlaceQuery {
+    pub registry: Arc<Registry>,
+    pub source: SourceId,
+    pub title: TitleId,
+    pub file: TorrentFileRow,
+    pub db: Option<Arc<Store>>,
+
+    /// What was watched last may be the same title.
+    pub history: WatchSaves,
+}
+
+/// Where the files of one release were left.
+struct Places<'a> {
+    title: TitleRef<'a>,
+
+    /// The database that torrents share.
+    db: Option<&'a Store>,
+
+    /// By the id of the file.
+    own: HashMap<String, Position>,
+
+    file_count: usize,
 }
 
 /// A file to ask the link of. `reason` says why the last link is not enough.
@@ -47,7 +79,8 @@ pub(crate) fn source_title(details: &MediaDetails) -> Title {
     let seasons = (1..=season_count).map(|number| Season { number });
 
     Title {
-        tmdb_id: details.id.get(),
+        id: None,
+        tmdb_id: Some(details.id.get()),
         imdb_id: details.imdb_id.clone(),
         title: details.title.clone(),
         original_title: details.original_title.clone(),
@@ -56,10 +89,18 @@ pub(crate) fn source_title(details: &MediaDetails) -> Title {
     }
 }
 
-/// Names a title for good in the database of the plugins.
+/// A card goes to its own plugin, which knows it by its id. Nobody can tell whether it is a series.
 #[must_use]
-pub(crate) fn card_key(kind: MediaKind, id: TmdbId) -> String {
-    media_cache_id(kind, id)
+pub(crate) fn card_title(card: &PluginCard) -> Title {
+    Title {
+        id: Some(card.item.clone()),
+        tmdb_id: None,
+        imdb_id: None,
+        title: card.title.clone(),
+        original_title: None,
+        year: None,
+        seasons: None,
+    }
 }
 
 pub(crate) async fn find_in_source(
@@ -76,6 +117,17 @@ pub(crate) async fn load_releases(
     found: FoundTitle,
 ) -> Result<Vec<Release>, JobError> {
     Ok(registry.releases(&source, &found).await?)
+}
+
+/// Both steps at once, for a title that the source was not asked about yet. `None` when it does not have the title.
+pub(crate) async fn find_releases(
+    registry: Arc<Registry>,
+    source: SourceId,
+    title: Title,
+) -> Result<Option<Vec<Release>>, JobError> {
+    let Some(found) = registry.find_title(&source, &title).await? else { return Ok(None) };
+
+    Ok(Some(registry.releases(&source, &found).await?))
 }
 
 /// The key torrents save the same film or episode under. `None` for a file that only its plugin can name, such as
@@ -105,7 +157,21 @@ async fn shared_timecode(db: Option<&Store>, key: WatchKey) -> f64 {
     }
 }
 
-fn file_row(index: usize, file: &SourceFile, runtime_minutes: Option<u32>) -> TorrentFileRow {
+impl Places<'_> {
+    async fn timecode(&self, row: &TorrentFileRow) -> f64 {
+        let media = self.title.tmdb();
+        let shared = media.and_then(|media| shared_key(media, row, self.file_count));
+
+        match shared {
+            Some(key) => shared_timecode(self.db, key).await,
+            None => self.own.get(&row.path).map_or(0.0, |position| position.time.as_secs_f64()),
+        }
+    }
+}
+
+/// The row at `index` of a file that nobody has begun to watch.
+#[must_use]
+pub(crate) fn file_row(index: usize, file: &SourceFile, runtime_minutes: Option<u32>) -> TorrentFileRow {
     let position = u32::try_from(index).unwrap_or(u32::MAX);
 
     TorrentFileRow {
@@ -124,24 +190,46 @@ fn file_row(index: usize, file: &SourceFile, runtime_minutes: Option<u32>) -> To
 }
 
 pub(crate) async fn open_release(request: OpenRelease) -> Result<ReleaseFiles, JobError> {
-    let OpenRelease { registry, source, release, target, db } = request;
+    let OpenRelease { registry, source, release, title, runtime_minutes, db } = request;
+    let title = TitleRef::from(&title);
     let files = registry.files(&source, &release).await?;
-    let own_positions = registry.positions(&source, &card_key(target.kind, target.id)).await?;
+    let own = registry.positions(&source, &card_key(title)).await?;
+    let places = Places { title, db: db.as_deref(), own, file_count: files.len() };
 
-    let title = MediaRef { kind: target.kind, id: target.id };
     let mut rows = Vec::with_capacity(files.len());
 
     for (index, file) in files.iter().enumerate() {
-        let row = file_row(index, file, target.runtime_minutes);
-        let timecode = match shared_key(title, &row, files.len()) {
-            Some(key) => shared_timecode(db.as_deref(), key).await,
-            None => own_positions.get(&file.id).map_or(0.0, |position| position.time.as_secs_f64()),
-        };
+        let row = file_row(index, file, runtime_minutes);
+        let timecode = places.timecode(&row).await;
 
         rows.push(TorrentFileRow { timecode, ..row });
     }
 
     Ok(ReleaseFiles { rows: ReadyFiles::from_rows(release.id, rows), handles: files.into() })
+}
+
+/// The seconds that the file goes on from. Zero for one that was never watched.
+pub(crate) async fn find_place(query: PlaceQuery) -> Result<f64, JobError> {
+    let PlaceQuery { registry, source, title, file, db, history } = query;
+    history.finish().await;
+
+    let title = TitleRef::from(&title);
+    let own = registry.positions(&source, &card_key(title)).await?;
+    let places = Places { title, db: db.as_deref(), own, file_count: 1 };
+
+    Ok(places.timecode(&file).await)
+}
+
+/// What the viewer has chosen for the release. The defaults when nothing was saved for it.
+pub(crate) async fn find_prefs(registry: Arc<Registry>, key: ReleaseKey) -> Result<TorrentPlaybackPrefs, JobError> {
+    let Some(stored) = registry.playback_prefs(&key).await? else { return Ok(TorrentPlaybackPrefs::default()) };
+
+    let prefs = serde_json::from_str(&stored).unwrap_or_else(|error| {
+        warn!(%error, "the playback prefs of a plugin's release are broken");
+        TorrentPlaybackPrefs::default()
+    });
+
+    Ok(prefs)
 }
 
 pub(crate) async fn open_stream(call: StreamCall) -> Result<Stream, JobError> {
@@ -150,21 +238,8 @@ pub(crate) async fn open_stream(call: StreamCall) -> Result<Stream, JobError> {
     Ok(registry.stream(&source, &file, reason).await?)
 }
 
-/// The source the title was last played from.
-pub(crate) async fn last_source(registry: Arc<Registry>, card: String) -> Result<Option<SourceId>, JobError> {
-    Ok(registry.last_source(&card).await?)
-}
-
-pub(crate) async fn remember_source(registry: Arc<Registry>, card: String, source: SourceId) -> Result<(), JobError> {
-    Ok(registry.set_last_source(&card, &source).await?)
-}
-
-pub(crate) async fn forget_last_source(registry: Arc<Registry>, card: String) -> Result<(), JobError> {
-    Ok(registry.forget_last_source(&card).await?)
-}
-
 #[cfg(test)]
-pub(crate) fn test_details(target: OpenTarget) -> MediaDetails {
+pub(crate) fn test_details(target: super::OpenTarget) -> MediaDetails {
     MediaDetails {
         id: target.id,
         kind: target.kind,
@@ -203,12 +278,15 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
+    use cinebox_core::TmdbId;
     use cinebox_net::NetConfig;
     use cinebox_plugins::{FileKey, Language, OldData, PluginId, Position};
 
     use super::*;
     use crate::screens::files::test_row;
     use crate::services::db_block_on;
+    use crate::services::jobs::OpenTarget;
+    use crate::title::plugin_card;
 
     const SERIES: OpenTarget = OpenTarget { kind: MediaKind::Tv, id: TmdbId::new(1399), runtime_minutes: Some(55) };
     const FILM: OpenTarget = OpenTarget { kind: MediaKind::Movie, id: TmdbId::new(603), runtime_minutes: Some(136) };
@@ -269,7 +347,9 @@ export default definePlugin({
             let release = releases.remove(0);
 
             let registry = Arc::clone(&self.registry);
-            let request = OpenRelease { registry, source: web(), release, target, db: Some(db) };
+            let runtime_minutes = target.runtime_minutes;
+            let id = TitleId::Tmdb { kind: target.kind, id: target.id };
+            let request = OpenRelease { registry, source: web(), release, title: id, runtime_minutes, db: Some(db) };
 
             db_block_on(open_release(request)).unwrap()
         }
@@ -301,7 +381,8 @@ export default definePlugin({
         let title = source_title(&test_details(FILM));
 
         let expected = Title {
-            tmdb_id: 603,
+            id: None,
+            tmdb_id: Some(603),
             imdb_id: Some(String::from("tt0133093")),
             title: String::from("Матрица"),
             original_title: Some(String::from("The Matrix")),
@@ -329,11 +410,18 @@ export default definePlugin({
 
     #[test]
     fn a_card_is_named_by_its_kind_and_id() {
-        let film = card_key(FILM.kind, FILM.id);
-        let series = card_key(SERIES.kind, SERIES.id);
+        let film = card_key(FILM_REF);
+        let series = card_key(SERIES_REF);
 
         assert_eq!(film, "movie:603");
         assert_eq!(series, "tv:1399");
+    }
+
+    #[test]
+    fn a_card_of_a_plugin_is_named_by_the_plugin_and_its_id() {
+        let card = card_key(&plugin_card("tv:1399"));
+
+        assert_eq!(card, "plugin:test.films:tv:1399");
     }
 
     #[test]
@@ -406,7 +494,7 @@ export default definePlugin({
     #[test]
     fn a_file_without_numbers_resumes_from_the_history_of_the_plugin() {
         let plugin = Installed::new("own");
-        let card = card_key(SERIES.kind, SERIES.id);
+        let card = card_key(SERIES_REF);
         let extra = FileKey { source: web(), card, file: String::from("extra") };
         let position = Position { time: Duration::from_secs(90), duration: Duration::from_mins(10) };
         db_block_on(plugin.registry.set_position(&extra, position)).unwrap();
