@@ -6,11 +6,12 @@ use egui_kittest::kittest::Queryable;
 use egui_material_icons::icons::ICON_LOCAL_MOVIES;
 use rust_i18n::t;
 
-use crate::app::nav::RailEntry;
+use crate::app::nav::{NavAction, RailEntry};
 use crate::theme::Theme;
 use crate::widgets::button::{self, ExpandingIcon};
+use crate::widgets::focus::Reach;
 use crate::widgets::lists::{self, MenuPick};
-use crate::widgets::rail;
+use crate::widgets::rail::{self, BackButton, Rail, SettingsButton};
 
 struct State<T> {
     theme: Theme,
@@ -45,18 +46,51 @@ fn harness<T: 'static>(
     )
 }
 
+/// The side menu on Home of a desktop.
+fn rail_harness(back: BackButton) -> Harness<'static, State<NavAction>> {
+    let home = Rail {
+        active: Some(RailEntry::Home),
+        origin: RailEntry::Home,
+        reach: Reach::Cone,
+        back,
+        settings: SettingsButton::Closed,
+    };
+
+    let mut harness = harness(move |ui, theme| rail::show(ui, ui.max_rect(), theme, home));
+    harness.run();
+
+    harness
+}
+
+fn click_on_rail(back: BackButton, label: &str) -> Option<NavAction> {
+    let mut harness = rail_harness(back);
+    harness.get_by_role_and_label(Role::Button, label).click();
+    harness.run();
+
+    harness.state().out.clone()
+}
+
 #[test]
 fn collapsed_rail_item_is_clickable_by_its_label() {
-    let mut harness = harness(|ui, theme| {
-        let body = ui.max_rect();
-        rail::show(ui, body, theme, Some(RailEntry::Home))
-    });
-    harness.run();
+    let anime = NavAction::OpenRail(RailEntry::Section(Section::Anime));
 
-    harness.get_by_role_and_label(Role::Button, t!("rail.anime").as_ref()).click();
-    harness.run();
+    assert_eq!(click_on_rail(BackButton::Idle, &t!("rail.anime")), Some(anime));
+}
 
-    assert_eq!(harness.state().out, Some(RailEntry::Section(Section::Anime)));
+#[test]
+fn the_rail_has_settings_and_back() {
+    assert_eq!(click_on_rail(BackButton::Ready, &t!("nav.settings")), Some(NavAction::OpenSettings));
+    assert_eq!(click_on_rail(BackButton::Ready, &t!("nav.back")), Some(NavAction::GoBack));
+}
+
+#[test]
+fn back_without_a_way_back_keeps_its_place_and_does_nothing() {
+    let home = t!("rail.home");
+    let top_of_home = |back| rail_harness(back).get_by_role_and_label(Role::Button, &home).rect().top();
+
+    assert_eq!(click_on_rail(BackButton::Idle, &t!("nav.back")), None);
+    assert!((top_of_home(BackButton::Idle) - top_of_home(BackButton::Ready)).abs() < f32::EPSILON);
+    assert!(top_of_home(BackButton::Absent) < top_of_home(BackButton::Idle));
 }
 
 #[test]

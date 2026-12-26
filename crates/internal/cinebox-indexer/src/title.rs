@@ -333,11 +333,11 @@ fn hdr(lower: &str) -> Option<Hdr> {
         return Some(Hdr::DolbyVision);
     }
 
-    if lower.contains("hdr") {
-        return Some(Hdr::Hdr);
-    }
+    // `HDRip` and `HDRezka` only begin with it; `HDR10+` is one too.
+    let mut marks = lower.match_indices("hdr");
+    let is_hdr = marks.any(|(at, mark)| is_word_end(&lower[at + mark.len()..]));
 
-    None
+    is_hdr.then_some(Hdr::Hdr)
 }
 
 /// `lower` is the release name already lowercased.
@@ -362,8 +362,13 @@ fn token_at(haystack: &str, needle: &str) -> bool {
     let Some(pos) = haystack.find(needle) else {
         return false;
     };
-    let rest = &haystack[pos + needle.len()..];
-    !rest.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+
+    is_word_end(&haystack[pos + needle.len()..])
+}
+
+/// `rest` is what follows a word: a digit or a sign may, a letter would make it another word.
+fn is_word_end(rest: &str) -> bool {
+    !rest.starts_with(|next: char| next.is_ascii_alphabetic())
 }
 
 /// IEC-ish size label (1024-based), same spirit as the JS helper.
@@ -514,6 +519,17 @@ mod tests {
 
         assert_eq!(info.seasons, vec![3, 4, 5]);
         assert_eq!(info.season_label(), "3-5");
+    }
+
+    #[test]
+    fn a_word_that_only_begins_with_hdr_is_not_hdr() {
+        for name in ["Dune 1080p WEB-DL | HDRezka Studio", "Dune (2021) HDRip", "Дюна HDRip-AVC | HDrezka"] {
+            assert_eq!(parse_title(name).hdr, None, "{name}");
+        }
+
+        for name in ["Dune HDRezka 2160p HDR", "Dune.2160p.HDR10+.HDRezka", "Dune 4KHDR HDRezka", "Dune [HDR]"] {
+            assert_eq!(parse_title(name).hdr, Some(Hdr::Hdr), "{name}");
+        }
     }
 
     #[test]

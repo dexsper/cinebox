@@ -184,6 +184,23 @@ fn announce(response: Response, label: &str) -> Response {
     response
 }
 
+/// Width of a button with nothing but an icon: the icon and both paddings.
+#[must_use]
+pub(crate) fn icon_width(ui: &Ui, theme: &Theme, icon: MaterialIcon) -> f32 {
+    let font = FontId::new(theme.text_icon, icon.font_family());
+    let glyph = ui.painter().layout_no_wrap(icon.codepoint.to_owned(), font, Color32::WHITE);
+
+    glyph.size().x + PAD_X * 2.0
+}
+
+/// What [`label`] takes before it is laid out. Its line and both paddings may outgrow `min_size.y`.
+#[must_use]
+pub(crate) fn label_size(ui: &Ui, theme: &Theme, label: &str, opts: Opts) -> Vec2 {
+    let text = ui.painter().layout_no_wrap(label.to_owned(), theme.ui_font(theme.text_body), Color32::WHITE);
+
+    (text.size() + 2.0 * vec2(PAD_X, opts.pad_y)).max(opts.min_size)
+}
+
 /// Width [`icon_label`] takes before it is laid out: both paddings, the icon,
 /// the label, and the gaps between its four atoms (two of them empty fillers).
 #[must_use]

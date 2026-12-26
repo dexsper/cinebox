@@ -24,7 +24,6 @@ use tracing::warn;
 use self::list::ListOutcome;
 use crate::app::nav::{MediaRef, NavAction, SettingsPage};
 use crate::i18n::errors::UserError;
-use crate::platform;
 use crate::screens::files::{FilesOutcome, files_modal, files_panel};
 use crate::screens::play::{PlayOrigin, PlaySource};
 use crate::screens::player::Played;
@@ -87,6 +86,12 @@ impl TorrentsScreen {
         self.filters.snap_shut();
     }
 
+    /// Whether the page is open for this title.
+    #[must_use]
+    pub(crate) fn is_for(&self, media: MediaRef) -> bool {
+        self.state.as_ref().is_some_and(|state| state.matches(media.kind, media.id))
+    }
+
     pub(crate) fn take_play(&mut self) -> Option<crate::screens::play::PlayRequest> {
         self.pending_play.take()
     }
@@ -101,6 +106,10 @@ impl TorrentsScreen {
 
         state.files.close();
         true
+    }
+
+    pub(crate) fn has_open_filters(&self) -> bool {
+        self.filters.is_open()
     }
 
     pub(crate) fn on_back(&mut self, now: f64) -> bool {
@@ -151,8 +160,7 @@ impl TorrentsScreen {
         let arriving = !self.on_screen;
         self.on_screen = true;
 
-        let matches = self.state.as_ref().is_some_and(|state| state.matches(media.kind, media.id));
-        if !matches {
+        if !self.is_for(media) {
             widgets::page_spinner(ui, theme);
             return None;
         }
@@ -171,11 +179,8 @@ impl TorrentsScreen {
         let mut listed = ListOutcome::default();
         let mut files = FilesOutcome::default();
 
-        let full = ui.available_rect_before_wrap();
-        ui.advance_cursor_after_rect(full);
-
-        let compact = platform::compact(ui.ctx());
-        let page = Page { full, compact, t };
+        let page = Page::fill(ui, theme, t);
+        let compact = page.compact;
         let panes = panes(theme, page);
         let look = Look { svc, theme };
 
@@ -198,9 +203,14 @@ impl TorrentsScreen {
 
         let mut overlay = std::mem::take(&mut self.filters);
         if let Some(state) = &mut self.state {
+            let mut is_close_pressed = false;
             overlay.paint(ui, theme, "cinebox-torrent-filters", |ui, theme| {
-                list::filters_drawer(ui, state, theme);
+                is_close_pressed |= list::filters_drawer(ui, state, theme);
             });
+
+            if is_close_pressed {
+                overlay.begin_close(now);
+            }
         }
         self.filters = overlay;
 

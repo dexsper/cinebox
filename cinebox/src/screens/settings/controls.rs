@@ -2,8 +2,7 @@
 
 use cinebox_core::SecretString;
 use egui::{
-    Align, Color32, FontId, Label, Layout, Rect, Response, Sense, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2,
-    vec2,
+    Align, Color32, FontId, Label, Layout, Rect, Response, Sense, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_async::Bind;
 use egui_material_icons::MaterialIcon;
@@ -23,17 +22,13 @@ use crate::theme::Theme;
 use crate::widgets::chips;
 use crate::widgets::combo::Choices;
 use crate::widgets::text;
+use crate::widgets::toggle::{self, HINT_GAP};
 use crate::widgets::{self, button, field};
 
 const CATEGORY_H: f32 = 72.0;
 const ICON_WELL: f32 = 40.0;
-const TOGGLE_W: f32 = 44.0;
-const TOGGLE_H: f32 = 26.0;
-const TOGGLE_GAP: f32 = 12.0;
-const HINT_GAP: f32 = 3.0;
 /// The switch beside a row that opens a page, with room around it for a finger.
-const SWITCH_COLUMN_W: f32 = TOGGLE_W + 2.0 * TOGGLE_GAP;
-const ROW_PAD_Y: f32 = 4.0;
+const SWITCH_COLUMN_W: f32 = toggle::SIZE.x + 2.0 * toggle::GAP;
 const ACTION_H: f32 = 36.0;
 const NAV_PAD: Vec2 = vec2(12.0, 10.0);
 const NAV_GAP: f32 = 12.0;
@@ -109,9 +104,9 @@ pub(super) fn nav_switch_row(ui: &mut Ui, theme: &Theme, nav: &NavRow<'_>, is_on
     let row = ui.scope(narrowed).inner;
 
     let column = Rect::from_min_size(row.rect.right_top(), vec2(SWITCH_COLUMN_W, row.rect.height()));
-    let switch_rect = Rect::from_center_size(column.center(), vec2(TOGGLE_W, TOGGLE_H));
+    let switch_rect = Rect::from_center_size(column.center(), toggle::SIZE);
     let mut knob = ui.new_child(UiBuilder::new().max_rect(switch_rect));
-    paint_switch(&mut knob, theme, is_on);
+    toggle::paint(&mut knob, theme, is_on);
 
     let switch = hit_on_top(ui, column, "switch");
     let is_enabled = switch.enabled();
@@ -228,81 +223,6 @@ pub(super) fn paint_errors(ui: &mut Ui, svc: &Services, theme: &Theme) {
     if let Some(error) = &svc.save_error {
         error_line(ui, theme, &format!("{} {error}", t!("settings.could_not_save")));
     }
-}
-
-pub(super) fn toggle_row(ui: &mut Ui, theme: &Theme, label: &str, hint: Option<&str>, value: &mut bool) -> bool {
-    let row_w = ui.available_width();
-    let text_w = (row_w - TOGGLE_W - TOGGLE_GAP).max(1.0);
-
-    let label_font = theme.ui_font(theme.text_label);
-    let label_galley = ui.painter().layout(label.to_owned(), label_font, theme.label, text_w);
-
-    let label_h = label_galley.size().y;
-    let hint_galley = hint.map(|hint| {
-        let font = theme.ui_font(theme.text_caption);
-        ui.painter().layout(hint.to_owned(), font, theme.muted, text_w)
-    });
-
-    let hint_h = hint_galley.as_ref().map(|galley| galley.size().y);
-    let text_h = toggle_text_height(label_h, hint_h);
-    let inner_h = toggle_inner_height(text_h);
-    let height = toggle_row_height(text_h);
-    let (rect, _) = ui.allocate_exact_size(vec2(row_w, height), Sense::hover());
-    let text_top = rect.top() + ROW_PAD_Y + (inner_h - text_h) * 0.5;
-
-    ui.painter().galley(pos2(rect.left(), text_top), label_galley, theme.label);
-
-    if let Some(hint_galley) = hint_galley {
-        let hint_y = text_top + label_h + HINT_GAP;
-        ui.painter().galley(pos2(rect.left(), hint_y), hint_galley, theme.muted);
-    }
-
-    let toggle_top = rect.top() + ROW_PAD_Y + (inner_h - TOGGLE_H) * 0.5;
-    let toggle_rect = Rect::from_min_size(pos2(rect.right() - TOGGLE_W, toggle_top), vec2(TOGGLE_W, TOGGLE_H));
-
-    let mut knob = ui.new_child(UiBuilder::new().max_rect(toggle_rect));
-    paint_switch(&mut knob, theme, *value);
-
-    if !hit_on_top(ui, rect, label).clicked() {
-        return false;
-    }
-
-    *value = !*value;
-    true
-}
-
-fn toggle_text_height(label_h: f32, hint_h: Option<f32>) -> f32 {
-    let Some(hint_h) = hint_h else {
-        return label_h;
-    };
-
-    label_h + HINT_GAP + hint_h
-}
-
-fn toggle_inner_height(text_h: f32) -> f32 {
-    text_h.max(TOGGLE_H)
-}
-
-fn toggle_row_height(text_h: f32) -> f32 {
-    toggle_inner_height(text_h) + ROW_PAD_Y * 2.0
-}
-
-fn paint_switch(ui: &mut Ui, theme: &Theme, on: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(TOGGLE_W, TOGGLE_H), Sense::hover());
-    let radius = theme.rounding(TOGGLE_H / 2.0);
-
-    let fill = if on { theme.btn_primary_bg } else { theme.toggle_off };
-
-    ui.painter().rect_filled(rect, radius, fill);
-
-    let pad = 3.0;
-    let knob_r = (TOGGLE_H - pad * 2.0) / 2.0;
-    let knob_x = if on { rect.right() - pad - knob_r } else { rect.left() + pad + knob_r };
-
-    let knob = if on { theme.btn_primary_fg } else { theme.title };
-
-    let knob_pos = pos2(knob_x, rect.center().y);
-    ui.painter().circle_filled(knob_pos, knob_r, knob);
 }
 
 /// Returns the raw draft once it commits (see [`field::committed_edit`]).

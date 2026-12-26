@@ -82,6 +82,10 @@ impl PluginPageScreen {
         self.intro.back_from_releases();
     }
 
+    pub(crate) fn has_open_lists(&self) -> bool {
+        self.lists_anchor.is_some()
+    }
+
     /// Closes what is open over the page. `false` when nothing is.
     pub(crate) fn on_back(&mut self) -> bool {
         if self.sources.close() {

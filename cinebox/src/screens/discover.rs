@@ -1,30 +1,36 @@
-//! Discover: a TMDB `discover` grid scoped to one section, with genre, decade, rating, and sort filters.
+//! Discover: a TMDB `discover` grid scoped to one section, with a sort and genre, decade, rating and status filters.
+
+pub(super) mod strip;
 
 use cinebox_core::{CatalogItem, MediaKind, Section, UiLanguage};
 use cinebox_plugins::CardShape;
-use cinebox_tmdb::{Date, DiscoverQuery, DiscoverSort, genres_for};
-use egui::{Align, Layout, RichText, Ui, vec2};
-use egui_material_icons::icons::{ICON_CLOSE, ICON_FILTER_LIST};
+use cinebox_tmdb::{Date, DiscoverQuery, DiscoverSort, SeriesStatus, genres_for};
+use egui::{Response, RichText, Ui};
 use rust_i18n::t;
 
 use super::gate;
 use crate::app::nav::NavAction;
-use crate::platform;
 use crate::screens::paged::{GridView, PagedGrid};
 use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
-use crate::widgets::button::{self, Opts};
 use crate::widgets::combo::Choices;
 use crate::widgets::drawer::Overlay;
-use crate::widgets::heading;
-use crate::widgets::text;
-use crate::widgets::{chips, combo, scroll};
+use crate::widgets::filters::{self, Status};
+use crate::widgets::{chips, focus, heading, text, toggle};
 
-const FILTERS_BTN_W: f32 = 152.0;
 const RATINGS: [u8; 3] = [6, 7, 8];
 /// Rating filters without a vote floor surface titles rated by a handful of people.
 const RATING_FILTER_MIN_VOTES: u32 = 50;
+
+/// What the grid opens with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiscoverEntry {
+    Titles,
+
+    /// The drawer over them, for the user to choose first.
+    Filters,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decade {
@@ -58,12 +64,39 @@ pub(crate) struct DiscoverFilters {
     pub genres: Vec<u32>,
     pub decade: Option<Decade>,
     pub min_vote: Option<u8>,
+    /// Only for series.
+    pub is_ended_only: bool,
     pub sort: DiscoverSort,
+}
+
+/// A filter that only the drawer sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrawerFilter {
+    Decade(Decade),
+    MinVote(u8),
+    EndedOnly,
+}
+
+impl DrawerFilter {
+    fn label(self) -> String {
+        match self {
+            Self::Decade(decade) => decade.label(),
+            Self::MinVote(vote) => vote_label(vote),
+            Self::EndedOnly => t!("discover.ended_only").into_owned(),
+        }
+    }
 }
 
 impl DiscoverFilters {
     pub(crate) fn new(kind: MediaKind) -> Self {
-        Self { kind, genres: Vec::new(), decade: None, min_vote: None, sort: DiscoverSort::Popular }
+        Self {
+            kind,
+            genres: Vec::new(),
+            decade: None,
+            min_vote: None,
+            is_ended_only: false,
+            sort: DiscoverSort::Popular,
+        }
     }
 
     pub(crate) fn with_genre(kind: MediaKind, genre: u32) -> Self {
@@ -84,17 +117,36 @@ impl DiscoverFilters {
             query.vote_count_min = Some(RATING_FILTER_MIN_VOTES);
         }
 
+        if self.is_ended_only && self.kind == MediaKind::Tv {
+            query.status = Some(SeriesStatus::Ended);
+        }
+
         query
     }
 
-    /// Filters that live only in the drawer, for the button badge.
-    fn drawer_count(&self) -> usize {
-        usize::from(self.decade.is_some())
-            + usize::from(self.min_vote.is_some())
-            + usize::from(self.sort != DiscoverSort::Popular)
+    /// The ones that are set, in the order of the drawer.
+    fn in_drawer(&self) -> impl Iterator<Item = DrawerFilter> {
+        let decade = self.decade.map(DrawerFilter::Decade);
+        let min_vote = self.min_vote.map(DrawerFilter::MinVote);
+        let ended_only = self.is_ended_only.then_some(DrawerFilter::EndedOnly);
+
+        [decade, min_vote, ended_only].into_iter().flatten()
     }
 
-    /// Drop choices the current kind cannot use (TV genres differ; TV has no box office).
+    fn remove(&mut self, filter: DrawerFilter) {
+        match filter {
+            DrawerFilter::Decade(_) => self.decade = None,
+            DrawerFilter::MinVote(_) => self.min_vote = None,
+            DrawerFilter::EndedOnly => self.is_ended_only = false,
+        }
+    }
+
+    /// What Reset leaves: the kind and the sort are no filters.
+    fn cleared(&self) -> Self {
+        Self { sort: self.sort, ..Self::new(self.kind) }
+    }
+
+    /// Drop choices the current kind cannot use (TV genres differ; TV has no box office; films have no end).
     fn fit_kind(&mut self) {
         let offered = genres_for(self.kind);
         self.genres.retain(|genre| offered.contains(genre));
@@ -102,6 +154,8 @@ impl DiscoverFilters {
         if !DiscoverSort::available(self.kind).contains(&self.sort) {
             self.sort = DiscoverSort::Popular;
         }
+
+        self.is_ended_only &= self.kind == MediaKind::Tv;
     }
 }
 
@@ -128,12 +182,24 @@ impl Default for DiscoverScreen {
 }
 
 impl DiscoverScreen {
-    pub(crate) fn seed(&mut self, section: Section, filters: DiscoverFilters) {
+    pub(crate) fn open(&mut self, section: Section, filters: DiscoverFilters, entry: DiscoverEntry, now: f64) {
+        self.seed(section, filters);
+
+        if entry == DiscoverEntry::Filters {
+            self.drawer.begin_open(now);
+        }
+    }
+
+    fn seed(&mut self, section: Section, filters: DiscoverFilters) {
         self.section = Some(section);
         self.filters = filters;
         self.grid.reset();
         self.drawer.snap_shut();
         self.is_scroll_reset = true;
+    }
+
+    pub(crate) fn has_open_filters(&self) -> bool {
+        self.drawer.is_open()
     }
 
     /// Escape / Back closes the filter drawer first.
@@ -171,9 +237,14 @@ impl DiscoverScreen {
         let out = self.grid.ui(ui, svc, theme, view);
         let mut overlay = std::mem::take(&mut self.drawer);
 
+        let mut is_close_pressed = false;
         overlay.paint(ui, theme, "cinebox-discover-filters", |ui, theme| {
-            filters_drawer(ui, section, &mut self.filters, theme);
+            is_close_pressed |= filters_drawer(ui, section, &mut self.filters, theme);
         });
+
+        if is_close_pressed {
+            overlay.begin_close(ui.input(|i| i.time));
+        }
 
         self.drawer = overlay;
         if self.filters != before {
@@ -200,11 +271,7 @@ impl super::LiveTmdb for DiscoverScreen {
     }
 }
 
-/// The filters button sits at the title's right end; on a phone, where the
-/// title takes the width, it leads the chip strip instead.
 fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: &mut Overlay, theme: &Theme) {
-    let is_compact = platform::compact(ui.ctx()).is_some();
-
     ui.add_space(heading::PAGE_TOP);
     ui.horizontal(|ui| {
         ui.label(text::title(theme, t!("discover.title").as_ref(), theme.text_heading));
@@ -213,41 +280,42 @@ fn header(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, drawer: 
                 .font(theme.title_font(theme.text_heading))
                 .color(theme.muted),
         );
-
-        if is_compact {
-            return;
-        }
-
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let count = filters.drawer_count();
-            if filters_button(ui, theme, drawer.is_open(), count, FILTERS_BTN_W) {
-                drawer.toggle(ui.input(|i| i.time));
-            }
-        });
     });
 
     ui.add_space(10.0);
-    scroll::horizontal(ui, ("discover-strip", section.as_key()), |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if is_compact {
-                if filters_button(ui, theme, drawer.is_open(), filters.drawer_count(), button::CHIP_MIN_W) {
-                    drawer.toggle(ui.input(|i| i.time));
-                }
+    let opener = strip::show(ui, theme, ("discover-strip", section.as_key()), |ui| {
+        let sort = strip::sort_box(ui, theme, filters.kind, Some(filters.sort));
+        filters.sort = sort.unwrap_or(filters.sort);
 
-                ui.separator();
-            }
+        let opener = drawer_opener(ui, filters, drawer, theme);
+        ui.separator();
 
-            if section.kinds().len() > 1 {
-                kind_chips(ui, theme, section, &mut filters.kind);
-                ui.separator();
-            }
-            genre_chips(ui, theme, filters);
-        });
+        if section.kinds().len() > 1 {
+            kind_chips(ui, theme, section, &mut filters.kind);
+            ui.separator();
+        }
+        genre_chips(ui, theme, filters);
+
+        opener
     });
 
-    active_filters(ui, filters, theme);
+    active_filters(ui, filters, &opener, theme);
     ui.add_space(12.0);
+}
+
+fn drawer_opener(ui: &mut Ui, filters: &DiscoverFilters, drawer: &mut Overlay, theme: &Theme) -> Response {
+    let status = Status { is_open: drawer.is_open(), count: filters.in_drawer().count() };
+    let opener = strip::filters_button(ui, theme, status);
+    if opener.clicked() {
+        drawer.toggle(ui.input(|i| i.time));
+    }
+
+    // It may be open from the first frame on, and then nothing on this page has had the focus to give it back to.
+    if drawer.is_open() {
+        focus::return_behind_popup(&opener);
+    }
+
+    opener
 }
 
 fn kind_chips(ui: &mut Ui, theme: &Theme, section: Section, kind: &mut MediaKind) {
@@ -276,106 +344,61 @@ fn genre_chips(ui: &mut Ui, theme: &Theme, filters: &mut DiscoverFilters) {
 }
 
 /// Removable chips for filters set in the drawer, so they stay visible with it closed.
-fn active_filters(ui: &mut Ui, filters: &mut DiscoverFilters, theme: &Theme) {
-    if filters.drawer_count() == 0 {
+fn active_filters(ui: &mut Ui, filters: &mut DiscoverFilters, opener: &Response, theme: &Theme) {
+    let active: Vec<DrawerFilter> = filters.in_drawer().collect();
+    if active.is_empty() {
         return;
     }
 
     ui.add_space(6.0);
-    chips::row(ui, |ui| {
-        if let Some(decade) = filters.decade
-            && removable_chip(ui, theme, &decade.label())
-        {
-            filters.decade = None;
-        }
-
-        if let Some(vote) = filters.min_vote
-            && removable_chip(ui, theme, &format!("{vote}+"))
-        {
-            filters.min_vote = None;
-        }
-
-        if filters.sort != DiscoverSort::Popular
-            && removable_chip(ui, theme, &crate::i18n::discover_sort_label(filters.sort))
-        {
-            filters.sort = DiscoverSort::Popular;
-        }
-    });
+    let labels: Vec<String> = active.iter().map(|filter| filter.label()).collect();
+    if let Some(index) = chips::removable_row(ui, theme, &labels, opener) {
+        filters.remove(active[index]);
+    }
 }
 
-fn removable_chip(ui: &mut Ui, theme: &Theme, label: &str) -> bool {
-    let pad_y = button::icon_label_pad_y(ui, theme, ICON_CLOSE, button::CHIP_H);
-    let opts = Opts::chip(true).pad_y(pad_y);
-
-    button::icon_label(ui, theme, ICON_CLOSE, label, opts)
+fn vote_label(vote: u8) -> String {
+    format!("{vote}+")
 }
 
-fn filters_button(ui: &mut Ui, theme: &Theme, open: bool, count: usize, min_w: f32) -> bool {
-    let title = t!("discover.filters");
-    let label = if count > 0 { format!("{title} ({count})") } else { title.into_owned() };
+/// `true` when the cross in it was pressed.
+fn filters_drawer(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, theme: &Theme) -> bool {
+    let cleared = filters.cleared();
+    let is_close_pressed = filters::header(ui, theme, filters, cleared);
 
-    let size = vec2(min_w, combo::HEIGHT);
-    let pad_y = button::icon_label_pad_y(ui, theme, ICON_FILTER_LIST, combo::HEIGHT);
-    let opts = Opts::secondary(size).selected(open || count > 0).pad_y(pad_y);
-
-    button::icon_label(ui, theme, ICON_FILTER_LIST, &label, opts)
-}
-
-fn filters_drawer(ui: &mut Ui, section: Section, filters: &mut DiscoverFilters, theme: &Theme) {
-    ui.horizontal(|ui| {
-        heading::drawer(ui, theme, t!("discover.filters").as_ref());
-
-        let defaults = DiscoverFilters::new(filters.kind);
-        if *filters == defaults {
-            return;
-        }
-
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if chips::chip(ui, theme, t!("discover.reset").as_ref(), false) {
-                *filters = defaults;
-            }
-        });
-    });
-
-    ui.add_space(12.0);
-    scroll::vertical(ui, "discover-filters", |ui| {
+    filters::groups(ui, "discover-filters", |ui| {
         if section.kinds().len() > 1 {
-            section_label(ui, theme, t!("discover.type").as_ref());
+            filters::group_label(ui, theme, t!("discover.type").as_ref());
             chips::row(ui, |ui| kind_chips(ui, theme, section, &mut filters.kind));
+            filters::rule(ui, theme);
         }
 
-        section_label(ui, theme, t!("discover.genres").as_ref());
+        filters::group_label(ui, theme, t!("discover.genres").as_ref());
         chips::row(ui, |ui| genre_chips(ui, theme, filters));
 
-        section_label(ui, theme, t!("discover.decade").as_ref());
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("discover.decade").as_ref());
         let all_years = t!("discover.all_years");
         chips::row(ui, |ui| {
             let decades = Choices { options: &Decade::ALL, label: Decade::label };
             optional_chips(ui, theme, &mut filters.decade, &all_years, &decades);
         });
 
-        section_label(ui, theme, t!("discover.rating").as_ref());
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("discover.rating").as_ref());
         let any = t!("discover.any");
         chips::row(ui, |ui| {
-            let ratings = Choices { options: &RATINGS, label: |vote| format!("{vote}+") };
+            let ratings = Choices { options: &RATINGS, label: vote_label };
             optional_chips(ui, theme, &mut filters.min_vote, &any, &ratings);
         });
 
-        section_label(ui, theme, t!("discover.sort").as_ref());
-        chips::row(ui, |ui| {
-            for sort in DiscoverSort::available(filters.kind) {
-                let label = crate::i18n::discover_sort_label(*sort);
-                if chips::chip(ui, theme, label.as_ref(), filters.sort == *sort) {
-                    filters.sort = *sort;
-                }
-            }
-        });
+        if filters.kind == MediaKind::Tv {
+            filters::rule(ui, theme);
+            toggle::row(ui, theme, &t!("discover.ended_only"), None, &mut filters.is_ended_only);
+        }
     });
-}
 
-fn section_label(ui: &mut Ui, theme: &Theme, label: &str) {
-    ui.add_space(14.0);
-    ui.label(text::field_label(theme, label));
+    is_close_pressed
 }
 
 /// "Any" (`any_label`) or one of `options`.
@@ -426,6 +449,39 @@ mod tests {
 
             assert_eq!(filters.sort, DiscoverSort::Popular);
         }
+
+        #[test]
+        fn drops_the_status_of_series_for_films() {
+            let mut filters = DiscoverFilters { is_ended_only: true, ..DiscoverFilters::new(MediaKind::Tv) };
+            filters.kind = MediaKind::Movie;
+
+            filters.fit_kind();
+
+            assert!(!filters.is_ended_only);
+        }
+    }
+
+    #[test]
+    fn the_sort_is_no_filter() {
+        let filters = DiscoverFilters { sort: DiscoverSort::Rating, ..DiscoverFilters::new(MediaKind::Tv) };
+
+        assert_eq!(filters.in_drawer().count(), 0);
+        assert_eq!(filters.cleared(), filters);
+    }
+
+    #[test]
+    fn reset_leaves_the_kind_and_the_sort() {
+        let sorted = DiscoverFilters { sort: DiscoverSort::Newest, ..DiscoverFilters::new(MediaKind::Tv) };
+        let filters = DiscoverFilters {
+            genres: vec![genre::COMEDY],
+            decade: Some(Decade::Before1980),
+            min_vote: Some(8),
+            is_ended_only: true,
+            ..sorted
+        };
+
+        assert_eq!(filters.in_drawer().count(), 3);
+        assert_eq!(filters.cleared(), sorted);
     }
 
     mod query {
@@ -458,6 +514,22 @@ mod tests {
             let query = filters.query(Section::Movies);
 
             assert_eq!(query.vote_count_min, Some(RATING_FILTER_MIN_VOTES));
+        }
+
+        #[test]
+        fn ended_series_are_asked_for_in_every_section_with_series() {
+            let filters = DiscoverFilters { is_ended_only: true, ..DiscoverFilters::new(MediaKind::Tv) };
+
+            for section in [Section::Tv, Section::Cartoons, Section::Anime] {
+                assert_eq!(filters.query(section).status, Some(SeriesStatus::Ended), "{section:?}");
+            }
+        }
+
+        #[test]
+        fn films_are_asked_for_whatever_their_status() {
+            let filters = DiscoverFilters { is_ended_only: true, ..DiscoverFilters::new(MediaKind::Movie) };
+
+            assert_eq!(filters.query(Section::Cartoons).status, None);
         }
     }
 }

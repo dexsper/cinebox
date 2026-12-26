@@ -5,12 +5,14 @@ use cinebox_player::VideoOutput;
 use egui::{CentralPanel, Color32, Context, Frame, Margin, Rect, Ui, UiBuilder, pos2};
 
 use super::App;
-use super::nav::{MediaRef, NavAction, RailEntry, Screen};
-use crate::platform::{self, Compact};
+use super::nav::{MediaRef, NavAction, Screen};
+use crate::platform::{self, Compact, Profile};
 use crate::services::Services;
 use crate::services::images::ImageSlot;
 use crate::theme::{self, Theme};
-use crate::widgets::{backdrop, chrome, compact_nav, focus, rail};
+use crate::widgets::focus::{self, Reach};
+use crate::widgets::rail::{self, BackButton, Rail, SettingsButton};
+use crate::widgets::{backdrop, chrome, compact_nav};
 
 /// Navigation the window asked for this frame.
 pub(super) struct WindowActions {
@@ -48,7 +50,7 @@ impl App {
         let fill = self.page_fill(on_player);
         CentralPanel::default().frame(Frame::new().fill(fill)).show(ui, |ui| {
             self.paint_backdrop(ui);
-            let with_rail = screen.shows_rail() && !is_video_only;
+            let with_rail = has_navigation(screen, profile);
 
             // Inside the window outline, starting at the title bar's bottom edge.
             let window = ui.max_rect();
@@ -58,17 +60,15 @@ impl App {
                 pos2(window.right(), window.bottom() - outline),
             );
 
-            let rail_column = rail::column_center(ui.ctx(), rail_body.left());
-            let back_x = with_rail.then_some(rail_column);
-
             let header = if is_video_only {
                 None
             } else {
-                let bar = chrome::Header { screen, is_settings_open: self.settings_screen.is_open(), back_x };
+                let is_settings_open = self.settings_screen.is_open();
+                let bar = chrome::Header { has_settings: profile.is_handheld() || on_player, is_settings_open };
                 chrome::header(ui, theme, bar, &mut self.search_bar)
             };
 
-            let rail = if with_rail { navigation(ui, rail_body, theme, screen.rail_entry()) } else { None };
+            let rail = if with_rail { navigation(ui, rail_body, theme, self.rail(profile)) } else { None };
             let content = self.content(ui, screen, theme, with_rail);
 
             focus::set_content(ui.ctx(), content.rect);
@@ -78,12 +78,39 @@ impl App {
             }
 
             let settings = self.settings_screen.ui(ui, &mut self.services, theme);
-            let rail = rail.map(NavAction::OpenRail);
 
             actions = WindowActions { chrome: settings.or(rail).or(header), screen: content.action };
         });
 
         actions
+    }
+
+    /// The side menu for the current screen.
+    fn rail(&self, profile: Profile) -> Rail {
+        let screen = self.nav.current();
+        let has_own_chips = screen.is_browse() && !matches!(screen, Screen::PluginSection { .. });
+
+        let back = match (profile.has_system_back(), self.nav.is_root()) {
+            (true, _) => BackButton::Absent,
+            (false, true) => BackButton::Idle,
+            (false, false) => BackButton::Ready,
+        };
+
+        let settings = match (profile.is_handheld(), self.settings_screen.is_open()) {
+            (true, _) => SettingsButton::Absent,
+            (false, true) => SettingsButton::Open,
+            (false, false) => SettingsButton::Closed,
+        };
+
+        Rail {
+            active: screen.rail_entry(),
+            origin: self.nav.rail_origin(),
+            // The app's own rows are beside the chips that its own pages begin with. Elsewhere the cone would lead into
+            // the middle of a row of cards, or to the title bar.
+            reach: if has_own_chips { Reach::Cone } else { Reach::Level },
+            back,
+            settings,
+        }
     }
 
     /// The current screen inside the page margins.
@@ -172,13 +199,21 @@ fn content_margin(ctx: &Context, screen: Screen, theme: &Theme, with_rail: bool)
     }
 }
 
+/// The TV and the desktop have the side menu everywhere but in the player. In hand the page of a title takes the whole
+/// screen.
+fn has_navigation(screen: Screen, profile: Profile) -> bool {
+    !screen.is_player() && (screen.is_browse() || !profile.is_handheld())
+}
+
 /// The TV and desktop side rail, or on a phone its bottom bar or slim rail.
-fn navigation(ui: &Ui, body: Rect, theme: &Theme, active: Option<RailEntry>) -> Option<RailEntry> {
-    match platform::compact(ui.ctx()) {
-        None => rail::show(ui, body, theme, active),
-        Some(Compact::Narrow) => compact_nav::bottom_bar(ui, theme, active),
-        Some(Compact::Short) => compact_nav::slim_rail(ui, body, theme, active),
-    }
+fn navigation(ui: &Ui, body: Rect, theme: &Theme, rail: Rail) -> Option<NavAction> {
+    let entry = match platform::compact(ui.ctx()) {
+        None => return rail::show(ui, body, theme, rail),
+        Some(Compact::Narrow) => compact_nav::bottom_bar(ui, theme, rail.active),
+        Some(Compact::Short) => compact_nav::slim_rail(ui, body, theme, rail.active),
+    };
+
+    entry.map(NavAction::OpenRail)
 }
 
 /// A phone's page keeps the small side padding, clears the slim rail or the

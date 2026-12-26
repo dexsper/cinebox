@@ -187,6 +187,11 @@ fn the_settings_drawer_keeps_the_dpad_and_gives_it_back() -> Result<(), StoreErr
     assert!(!tv.is_closed);
     assert_eq!(tv.focused(), Some(settings), "closing the drawer returns to its button");
 
+    tv.back();
+    let entry = focus::entry_of(&tv.harness.ctx, settings);
+    assert_eq!(tv.focused(), entry, "Back goes on to the menu's current item");
+    assert!(!tv.is_closed, "and only then leaves the app");
+
     Ok(())
 }
 

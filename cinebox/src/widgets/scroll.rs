@@ -445,8 +445,8 @@ fn pass_reveal_out(ui: &Ui, enabled: Vec2b, heading_top: Option<f32>) {
 }
 
 /// Horizontal shelf: height follows content.
-pub(crate) fn horizontal(ui: &mut Ui, id: impl AsIdSalt, add: impl FnOnce(&mut Ui)) {
-    show(ui, id, AreaOptions::horizontal(None), add);
+pub(crate) fn horizontal<R>(ui: &mut Ui, id: impl AsIdSalt, add: impl FnOnce(&mut Ui) -> R) -> R {
+    show(ui, id, AreaOptions::horizontal(None), add)
 }
 
 /// Like [`horizontal`], under a heading that starts at `heading_top`: when the
@@ -455,7 +455,7 @@ pub(crate) fn headed(ui: &mut Ui, id: impl AsIdSalt, heading_top: f32, add: impl
     show(ui, id, AreaOptions::horizontal(Some(heading_top)), add);
 }
 
-fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce(&mut Ui)) {
+fn show<R>(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce(&mut Ui) -> R) -> R {
     let AreaOptions { enabled, auto_shrink, max_height, start, heading_top } = options;
     let coast_id = ui.id().with(("coast", &salt));
     let mut coast: Coast = ui.ctx().data(|d| d.get_temp(coast_id)).unwrap_or_default();
@@ -510,15 +510,15 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     let ctx = ui.ctx().clone();
     let output = inside_area(&ctx, coast_id, || {
         area.show(ui, |ui| {
-            add(ui);
+            let added = add(ui);
             if glide_top {
                 scroll_to_content_top(ui);
             }
-            ui.min_rect().top()
+            (ui.min_rect().top(), added)
         })
     });
 
-    let content_top = output.inner;
+    let (content_top, added) = output.inner;
     let revealed_inside = !revealed_outside && revealed_this_pass(ui.ctx()).is_some();
     if !revealed_outside {
         pass_reveal_out(ui, enabled, heading_top);
@@ -572,6 +572,8 @@ fn show(ui: &mut Ui, salt: impl AsIdSalt, options: AreaOptions, add: impl FnOnce
     }
 
     ui.ctx().data_mut(|d| d.insert_temp(coast_id, coast));
+
+    added
 }
 
 /// egui pulls a nested area's bar up into view when the area ends below the

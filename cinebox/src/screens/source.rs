@@ -13,7 +13,6 @@ use self::list::{ListOutcome, Releases, release_list};
 use self::state::SourceState;
 use crate::app::nav::NavAction;
 use crate::i18n::errors::UserError;
-use crate::platform;
 use crate::screens::files::{FilesOutcome, FilesPane, files_modal, files_panel};
 use crate::screens::play::{PlayRequest, PlaySource};
 use crate::screens::player::Played;
@@ -290,12 +289,9 @@ impl SourceScreen {
     fn page(&mut self, ui: &mut Ui, look: Look<'_>) -> Shown {
         let Some(state) = &mut self.state else { return Shown::default() };
 
-        let full = ui.available_rect_before_wrap();
-        ui.advance_cursor_after_rect(full);
-
-        let compact = platform::compact(ui.ctx());
         let progress = intro::t(self.intro_at, ui.input(|input| input.time));
-        let page = Page { full, compact, t: progress };
+        let page = Page::fill(ui, look.theme, progress);
+        let compact = page.compact;
         let panes = panes(look.theme, page);
         let mut shown = Shown::default();
 

@@ -1,14 +1,12 @@
-//! Section hub: themed shelves for movies, cartoons, TV, or anime, plus genre shortcuts.
+//! Section hub: themed shelves for movies, cartoons, TV, or anime, plus shortcuts to its Discover grid.
 
 use std::collections::HashMap;
 
 use cinebox_core::Section;
 use cinebox_tmdb::{ShelfRow, genres_for};
 use egui::Ui;
-use egui_material_icons::icons::ICON_TUNE;
-use rust_i18n::t;
 
-use super::discover::DiscoverFilters;
+use super::discover::{DiscoverEntry, DiscoverFilters, strip};
 use super::gate;
 use super::shelf::{Shelf, shelf};
 use super::swr::{Cached, Swr};
@@ -18,6 +16,7 @@ use crate::services::Services;
 use crate::services::jobs;
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
+use crate::widgets::filters::Status;
 use crate::widgets::heading;
 use crate::widgets::page_state::{ErrorChoice, error_page};
 use crate::widgets::{self, scroll};
@@ -105,25 +104,26 @@ fn header(ui: &mut Ui, section: Section, theme: &Theme) -> Option<NavAction> {
 
     heading::page(ui, theme, crate::i18n::section_title(section).as_ref());
 
-    scroll::horizontal(ui, ("section-genres", section.as_key()), |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+    strip::show(ui, theme, ("section-genres", section.as_key()), |ui| {
+        if let Some(sort) = strip::sort_box(ui, theme, kind, None) {
+            let filters = DiscoverFilters { sort, ..DiscoverFilters::new(kind) };
+            action = Some(NavAction::OpenDiscover { section, filters, entry: DiscoverEntry::Titles });
+        }
 
-            let discover = t!("discover.title");
-            let pad_y = button::icon_label_pad_y(ui, theme, ICON_TUNE, button::CHIP_H);
-            let opts = Opts::chip(true).pad_y(pad_y);
-            if button::icon_label(ui, theme, ICON_TUNE, discover.as_ref(), opts) {
-                action = Some(NavAction::OpenDiscover { section, filters: DiscoverFilters::new(kind) });
-            }
+        if strip::filters_button(ui, theme, Status::default()).clicked() {
+            let filters = DiscoverFilters::new(kind);
+            action = Some(NavAction::OpenDiscover { section, filters, entry: DiscoverEntry::Filters });
+        }
 
-            for genre in genres_for(kind) {
-                let name = crate::i18n::genre_name(*genre);
-                if button::label(ui, theme, name.as_ref(), Opts::chip(false)) {
-                    let filters = DiscoverFilters::with_genre(kind, *genre);
-                    action = Some(NavAction::OpenDiscover { section, filters });
-                }
+        ui.separator();
+
+        for genre in genres_for(kind) {
+            let name = crate::i18n::genre_name(*genre);
+            if button::label(ui, theme, name.as_ref(), Opts::chip(false)) {
+                let filters = DiscoverFilters::with_genre(kind, *genre);
+                action = Some(NavAction::OpenDiscover { section, filters, entry: DiscoverEntry::Titles });
             }
-        });
+        }
     });
 
     action

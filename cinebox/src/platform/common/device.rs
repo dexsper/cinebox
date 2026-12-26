@@ -219,6 +219,8 @@ pub enum DeviceEvent {
     Text(TextInputEvent),
     /// The OS Back (a gesture or a key) when it does not arrive as a key event.
     Back,
+    /// The mouse's Forward button.
+    Forward,
     File(FilePick),
 }
 

@@ -20,10 +20,10 @@ use crate::services::plugins::SectionEntry;
 use crate::widgets::icon::{Icon, PLUGIN_ICON};
 use crate::widgets::scroll;
 
-pub(crate) use row::{ACCENT_LEN, ACCENT_W, Look, item_fill, paint};
+pub(crate) use row::{ACCENT_LEN, ACCENT_W, Button, Look, item_fill, paint, paint_button};
 
 /// Between two rows. A rule takes three of these more.
-const GAP: f32 = 4.0;
+pub(crate) const GAP: f32 = 4.0;
 /// With fewer sections than this a plugin needs no group.
 const GROUP_FROM: usize = 2;
 

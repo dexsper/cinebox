@@ -11,6 +11,7 @@
 
 mod cards;
 mod changes;
+mod filters;
 mod home;
 mod lost;
 mod menu;

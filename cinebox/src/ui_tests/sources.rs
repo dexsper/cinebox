@@ -4,20 +4,23 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cinebox_core::{
-    CacheKey, CatalogItem, HomeRow, HomeRowId, KIND_HOME, KIND_MEDIA, MediaDetails, Store, UiLanguage, VideoScale,
-    language_key, media_cache_id,
+    CacheKey, CatalogItem, HomeRow, HomeRowId, KIND_HOME, KIND_MEDIA, MediaDetails, Store, TmdbId, UiLanguage,
+    VideoScale, language_key, media_cache_id,
 };
 use cinebox_player::{Error, Features, Media, Player, Snapshot, Track, VideoDecoder, VideoOutput};
 use cinebox_plugins::{OldData, PluginId, SourceId};
-use egui::{Key, Shape};
+use egui::{Key, Shape, vec2};
 use egui_kittest::kittest::Queryable;
+use httpmock::MockServer;
 use rust_i18n::t;
+use serde_json::json;
 
 use super::dpad::Tv;
-use super::dpad::plugins::{PATIENCE, choose, go_to, place_of, stop_at, wait_for};
+use super::dpad::plugins::{PATIENCE, choose, go_to, place_of, stop_at, tap, wait_for};
 use super::plugins::Folder;
 use super::tv::{DUNE, dune};
-use crate::app::nav::Screen;
+use crate::app::nav::{NavAction, Screen};
+use crate::platform::Profile;
 use crate::services::plugins::{Addition, Change, Plugins, change, look_at};
 use crate::services::{Services, db_block_on};
 use crate::title::card_key;
@@ -353,6 +356,12 @@ pub(super) fn install_plugin(tv: &mut Tv, code: &str) {
     db_block_on(change(registry, install)).unwrap();
 }
 
+fn act(tv: &mut Tv, action: NavAction) {
+    let ctx = tv.harness.ctx.clone();
+    tv.app().act(action, &ctx);
+    tv.settle();
+}
+
 fn open_popup(tv: &mut Tv) {
     choose(tv, &t!("media.watch"));
     wait_for(tv, &t!("sources.title"));
@@ -384,6 +393,109 @@ fn without_plugins_watch_opens_the_torrents() {
     choose(&mut tv, &t!("media.watch"));
 
     assert_eq!(tv.app().screen(), Screen::Torrents { kind: DUNE.kind, id: DUNE.id });
+}
+
+/// Keeps the page of another title in the database of `services`.
+fn heat(services: &Services) -> CatalogItem {
+    let details = MediaDetails { id: TmdbId::new(2), title: String::from("Heat"), ..dune() };
+    let language = language_key(Some(UiLanguage::English.tmdb_code()));
+    let id = media_cache_id(details.kind, details.id);
+    let key = CacheKey { language, kind: KIND_MEDIA, id: &id };
+    db_block_on(services.db.as_ref().unwrap().put_json(key, &details, &[])).unwrap();
+
+    CatalogItem {
+        id: details.id,
+        kind: details.kind,
+        title: details.title,
+        year: details.year,
+        vote: details.vote,
+        poster_path: details.poster_path,
+    }
+}
+
+#[test]
+fn torrents_that_others_have_replaced_are_not_on_the_way_back() {
+    let services = services();
+    let item = heat(&services);
+    let (kind, id) = (item.kind, item.id);
+    let mut tv = Tv::new(services);
+
+    choose(&mut tv, "Dune");
+    choose(&mut tv, &t!("media.watch"));
+    act(&mut tv, NavAction::OpenSearch { query: String::from("Heat") });
+    act(&mut tv, NavAction::OpenMedia { item });
+    choose(&mut tv, &t!("media.watch"));
+    assert_eq!(tv.app().screen(), Screen::Torrents { kind, id });
+
+    tv.back();
+    assert_eq!(tv.app().screen(), Screen::Media { kind, id });
+    tv.back();
+    assert_eq!(tv.app().screen(), Screen::Search);
+    tv.back();
+
+    assert_eq!(tv.app().screen(), CARD);
+    choose(&mut tv, &t!("media.watch"));
+    wait_for(&mut tv, &t!("torrents.need_parser"));
+}
+
+#[test]
+fn back_to_a_title_that_loads_again_lands_where_the_remote_was() {
+    let services = services();
+    let item = heat(&services);
+    let mut tv = Tv::new(services);
+
+    choose(&mut tv, "Dune");
+    wait_for(&mut tv, &t!("media.watch"));
+    go_to(&mut tv, Key::ArrowDown, &t!("media.watch"));
+
+    act(&mut tv, NavAction::OpenSearch { query: String::from("Heat") });
+    act(&mut tv, NavAction::OpenMedia { item });
+    wait_for(&mut tv, &t!("media.watch"));
+
+    tv.back();
+    tv.back();
+    wait_for(&mut tv, &t!("media.watch"));
+
+    assert_eq!(tv.app().screen(), CARD);
+    assert_eq!(tv.focused(), stop_at(&tv, &t!("media.watch")));
+}
+
+#[test]
+fn files_left_open_do_not_take_back_from_another_page() {
+    let tracker = MockServer::start();
+    let magnet = format!("magnet:?xt=urn:btih:{}", "d".repeat(40));
+    let release = json!({ "Title": "Dune Part One 1080p", "MagnetUri": magnet, "Size": 1, "Seeders": 3 });
+
+    tracker.mock(|_, then| {
+        then.status(200).json_body(json!({ "Results": [release] }));
+    });
+
+    let mut services = services();
+    services.settings.parser.url = tracker.base_url();
+    services.settings.torrserver.url.clear();
+    let mut phone = Tv::on(services, Profile::handheld(), vec2(390.0, 844.0));
+
+    tap(&mut phone, "Dune");
+    wait_for(&mut phone, &t!("media.watch"));
+
+    tap(&mut phone, &t!("media.watch"));
+    tap(&mut phone, "Dune Part One");
+
+    let torrents = phone.app().screen();
+    // No server to read the files from, and the page of the files says so.
+    wait_for(&mut phone, &t!("torrents.need_torrserver"));
+
+    act(&mut phone, NavAction::OpenSearch { query: String::from("Heat") });
+    act(&mut phone, NavAction::GoBack);
+
+    assert_eq!(phone.app().screen(), torrents);
+    assert!(place_of(&phone, &t!("torrents.need_torrserver")).is_some(), "the files are as they were left");
+
+    act(&mut phone, NavAction::GoBack);
+    assert_eq!(phone.app().screen(), torrents, "Back closes the files first");
+
+    act(&mut phone, NavAction::GoBack);
+    assert_eq!(phone.app().screen(), CARD);
 }
 
 #[test]

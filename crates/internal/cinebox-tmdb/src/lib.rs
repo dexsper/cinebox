@@ -22,7 +22,7 @@ use cinebox_net::NetConfig;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-pub use discover::{Date, DiscoverQuery, DiscoverSort};
+pub use discover::{Date, DiscoverQuery, DiscoverSort, SeriesStatus};
 pub use genres::{classify, company, genre, genres_for, keyword};
 pub use home::{CatalogPage, MAX_ROW_ITEMS};
 pub use search::{SearchKind, SearchQuery, TitleMatch};

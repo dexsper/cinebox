@@ -84,6 +84,8 @@ pub(crate) fn in_load_window(ui: &Ui, rect: Rect) -> bool {
 /// their existing fixed size and are not part of the responsive grid/shelf
 /// scaling driven by [`card_scale`].
 pub(crate) const UNSCALED: f32 = 1.0;
+/// On a title's own picture narrower than this, the marks shrink with it, or they would cover each other.
+const MARKS_W: f32 = 94.0;
 
 /// Multiplier for card sizes, driven by the width available to the current
 /// row/grid. Today's tile size is the floor: cards never shrink below it,
@@ -603,7 +605,7 @@ pub(crate) fn fitted_image<'a>(
 pub(crate) fn marked_image(ui: &mut Ui, theme: &Theme, posters: Posters<'_>, picture: OwnPicture<'_>) -> Rect {
     let OwnPicture { title, poster, shape, size, marks } = picture;
     let rect = fitted_image(ui, theme, size, Fit::of(title).in_shape(shape), || posters.slot(poster));
-    paint_marks(ui, rect, marks, theme, UNSCALED);
+    paint_marks(ui, rect, marks, theme, (size.x / MARKS_W).min(UNSCALED));
 
     rect
 }

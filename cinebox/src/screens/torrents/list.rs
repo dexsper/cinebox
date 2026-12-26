@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use cinebox_core::{MediaKind, QualityBand};
 use cinebox_indexer::{
-    AudioLang, SortMode, TriChoice, VoiceFilter, hit_bitrate_mbps, season_options, voice_filter_options, year_options,
+    AudioLang, SortMode, TorrentFilter, TriChoice, VoiceFilter, hit_bitrate_mbps, season_options, voice_filter_options,
+    year_options,
 };
 use egui::{
     Align, Color32, Direction, FontId, Frame, Galley, Layout, Margin, Rect, Response, Sense, Stroke, StrokeKind, Ui,
@@ -20,12 +21,11 @@ use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
 use crate::widgets::combo::{Choices, Closed};
 use crate::widgets::drawer::Overlay;
-use crate::widgets::heading;
+use crate::widgets::filters::{self, Status};
 use crate::widgets::page_state::{ErrorChoice, error_page};
 use crate::widgets::text;
 use crate::widgets::{self, chips, combo, focus, multiselect, scroll};
 
-const FILTERS_BTN_W: f32 = 152.0;
 const TOOLBAR_GAP: f32 = 8.0;
 /// How far the intro runs, from 0 to 1, before the list appears.
 pub(crate) const LIST_APPEARS_AT: f32 = 0.22;
@@ -126,7 +126,8 @@ fn toolbar(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters: &mut O
     let is_loading = matches!(state.hits, TorrentHits::Loading);
     let sort_labels = SortMode::ALL.iter().map(|&mode| sort_label(mode).into_owned());
     let sort_size = vec2(combo::fit_width(ui, sort_labels), combo::HEIGHT);
-    let refresh_size = vec2(refresh_width(ui, theme), combo::HEIGHT);
+    // Never less than what the button needs.
+    let refresh_size = vec2(button::icon_width(ui, theme, ICON_REFRESH), combo::HEIGHT);
 
     // The list's own insets, so the toolbar edges line up with the rows: focus ring room and scrollbar gutter.
     let edges = Margin { left: RING_INSET, right: scroll::SCROLL_GUTTER, ..Margin::ZERO };
@@ -275,14 +276,6 @@ fn count_text(shown: usize, total: usize) -> String {
     t!("torrents.shown", shown = shown, total = total).into_owned()
 }
 
-/// The icon and the button padding on both sides, which is never less than what the button needs.
-fn refresh_width(ui: &Ui, theme: &Theme) -> f32 {
-    let font = FontId::new(theme.text_icon, ICON_REFRESH.font_family());
-    let icon = ui.painter().layout_no_wrap(ICON_REFRESH.codepoint.to_owned(), font, theme.title);
-
-    icon.size().x + (2.0 * button::PAD_X)
-}
-
 fn refresh_button(ui: &mut Ui, theme: &Theme, height: f32) -> bool {
     let label = t!("torrents.refresh");
     let icon_font = FontId::new(theme.text_icon, ICON_REFRESH.font_family());
@@ -296,12 +289,12 @@ fn refresh_button(ui: &mut Ui, theme: &Theme, height: f32) -> bool {
 }
 
 /// Filters with the count of active ones, as on the discover page, and a chip that clears them.
-fn filter_buttons(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters: &mut Overlay) {
+fn filter_buttons(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, drawer: &mut Overlay) {
     let count = state.filter.active_count();
-    let open = filters.is_open();
-    let filters_response = filters_button(ui, theme, open, count);
+    let status = Status { is_open: drawer.is_open(), count };
+    let filters_response = filters::open_button(ui, theme, vec2(filters::BUTTON_W, combo::HEIGHT), status);
     if filters_response.clicked() {
-        filters.toggle(ui.input(|i| i.time));
+        drawer.toggle(ui.input(|i| i.time));
     }
 
     if count == 0 {
@@ -318,18 +311,7 @@ fn filter_buttons(ui: &mut Ui, state: &mut TorrentState, theme: &Theme, filters:
         filters_response.request_focus();
     }
 
-    state.filter = cinebox_indexer::TorrentFilter::default();
-}
-
-fn filters_button(ui: &mut Ui, theme: &Theme, open: bool, count: usize) -> Response {
-    let title = t!("filter.filters");
-    let label = if count > 0 { format!("{title} ({count})") } else { title.into_owned() };
-
-    let size = vec2(FILTERS_BTN_W, combo::HEIGHT);
-    let pad_y = button::icon_label_pad_y(ui, theme, ICON_FILTER_LIST, combo::HEIGHT);
-    let opts = Opts::secondary(size).selected(open || count > 0).pad_y(pad_y);
-
-    button::icon_label_response(ui, theme, ICON_FILTER_LIST, &label, opts)
+    state.filter = TorrentFilter::default();
 }
 
 fn reset_chip(ui: &mut Ui, theme: &Theme) -> Response {
@@ -339,25 +321,24 @@ fn reset_chip(ui: &mut Ui, theme: &Theme) -> Response {
     button::icon_label_response(ui, theme, ICON_CLOSE, t!("filter.reset").as_ref(), opts)
 }
 
-pub(super) fn filters_drawer(ui: &mut Ui, state: &mut TorrentState, theme: &Theme) {
-    heading::drawer(ui, theme, t!("filter.filters").as_ref());
+/// `true` when the cross in it was pressed.
+pub(super) fn filters_drawer(ui: &mut Ui, state: &mut TorrentState, theme: &Theme) -> bool {
+    let is_close_pressed = filters::header(ui, theme, &mut state.filter, TorrentFilter::default());
 
-    ui.add_space(12.0);
-    if reset_button(ui, theme) {
-        state.filter = cinebox_indexer::TorrentFilter::default();
-    }
-
-    ui.add_space(8.0);
-    scroll::vertical(ui, "torrent-filters", |ui| {
-        ui.spacing_mut().item_spacing.y = 10.0;
-        section_label(ui, theme, t!("filter.quality").as_ref());
+    filters::groups(ui, "torrent-filters", |ui| {
+        filters::group_label(ui, theme, t!("filter.quality").as_ref());
         chips::multi_row(ui, theme, &mut state.filter.quality, QualityBand::ALL, |band| band.label().to_owned());
 
-        section_label(ui, theme, t!("filter.hdr").as_ref());
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("filter.hdr").as_ref());
         tri_row(ui, theme, &mut state.filter.hdr);
-        section_label(ui, theme, t!("filter.dolby").as_ref());
+
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("filter.dolby").as_ref());
         tri_row(ui, theme, &mut state.filter.dolby);
-        section_label(ui, theme, t!("filter.subs").as_ref());
+
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("filter.subs").as_ref());
         tri_row(ui, theme, &mut state.filter.subs);
 
         let hits = match &state.hits {
@@ -367,17 +348,20 @@ pub(super) fn filters_drawer(ui: &mut Ui, state: &mut TorrentState, theme: &Them
 
         let voices = voice_filter_options(hits, &state.filter.voice);
         let voice_choices = Choices { options: &voices, label: |voice| voice_label(voice).into_owned() };
-        section_label(ui, theme, t!("filter.translation").as_ref());
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("filter.translation").as_ref());
         multiselect::show_with(ui, theme, "torrent-voice", &mut state.filter.voice, voice_choices);
 
         let lang_choices = Choices { options: AudioLang::ALL, label: |lang| audio_lang_label(lang).into_owned() };
-        section_label(ui, theme, t!("filter.language").as_ref());
+        filters::rule(ui, theme);
+        filters::group_label(ui, theme, t!("filter.language").as_ref());
         multiselect::show_with(ui, theme, "torrent-lang", &mut state.filter.lang, lang_choices);
 
         let years = year_options(hits, state.year, &state.filter.year);
         if years.len() > 1 {
             let year_choices = Choices { options: &years, label: |year: u16| year.to_string() };
-            section_label(ui, theme, t!("filter.year").as_ref());
+            filters::rule(ui, theme);
+            filters::group_label(ui, theme, t!("filter.year").as_ref());
             multiselect::show_with(ui, theme, "torrent-year", &mut state.filter.year, year_choices);
         }
 
@@ -385,17 +369,15 @@ pub(super) fn filters_drawer(ui: &mut Ui, state: &mut TorrentState, theme: &Them
         if !seasons.is_empty() {
             let season_label = |season| format!("{} {season}", t!("media.season"));
             let season_choices = Choices { options: &seasons, label: season_label };
-            section_label(ui, theme, t!("media.season").as_ref());
+            filters::rule(ui, theme);
+            filters::group_label(ui, theme, t!("media.season").as_ref());
             multiselect::show_with(ui, theme, "torrent-season", &mut state.filter.season, season_choices);
         }
     });
 
     state.apply_filter_sort();
-}
 
-fn section_label(ui: &mut Ui, theme: &Theme, label: &str) {
-    ui.add_space(4.0);
-    ui.label(text::field_label(theme, label));
+    is_close_pressed
 }
 
 fn tri_row(ui: &mut Ui, theme: &Theme, value: &mut TriChoice) {
@@ -439,12 +421,6 @@ fn audio_lang_label(lang: AudioLang) -> std::borrow::Cow<'static, str> {
         AudioLang::De => t!("lang.de"),
         AudioLang::Fr => t!("lang.fr"),
     }
-}
-
-fn reset_button(ui: &mut Ui, theme: &Theme) -> bool {
-    let width = ui.available_width();
-    let height = if platform::compact(ui.ctx()).is_some() { button::TOUCH_H } else { 36.0 };
-    button::icon_label(ui, theme, ICON_CLOSE, t!("filter.reset").as_ref(), Opts::secondary(vec2(width, height)))
 }
 
 /// What every row needs from the title the list is for.

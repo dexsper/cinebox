@@ -37,6 +37,7 @@ impl App {
                 self.onboarding.open(&self.services, now);
             }
             NavAction::GoBack => self.go_back(now, ctx),
+            NavAction::GoForward => self.nav.forward(),
             NavAction::OpenRail(entry) => {
                 let screen = match entry {
                     RailEntry::Home => Screen::Home,
@@ -50,9 +51,9 @@ impl App {
                 self.nav.push(Screen::Category { id });
                 self.category.seed(id, items);
             }
-            NavAction::OpenDiscover { section, filters } => {
+            NavAction::OpenDiscover { section, filters, entry } => {
                 self.nav.push(Screen::Discover { section });
-                self.discover.seed(section, filters);
+                self.discover.open(section, filters, entry, now);
             }
             NavAction::OpenLibrary { list } => {
                 self.nav.push(Screen::Library);
@@ -67,9 +68,7 @@ impl App {
                 }
 
                 self.search.seed(&query);
-                if !matches!(self.nav.current(), Screen::Search) {
-                    self.nav.push(Screen::Search);
-                }
+                self.nav.push(Screen::Search);
             }
             NavAction::OpenMedia { item } => self.open_media(item),
             NavAction::OpenCard { plugin, card } => self.open_card(plugin, *card, ctx),
@@ -86,6 +85,7 @@ impl App {
                 };
 
                 self.torrents.ensure_open(details, &self.services.settings.parser.default_quality);
+                self.drop_lost_screens();
                 self.nav.push(Screen::Torrents { kind, id });
             }
             NavAction::WatchSource(picked) => self.open_source(*picked),
@@ -149,7 +149,8 @@ impl App {
             return;
         }
 
-        if !is_on_source && self.torrents.on_back(now) {
+        let is_on_torrents = matches!(self.nav.current(), Screen::Torrents { .. });
+        if is_on_torrents && self.torrents.on_back(now) {
             return;
         }
 
@@ -198,7 +199,43 @@ impl App {
         }
     }
 
-    /// Escape (Back on TV) goes back unless something on screen takes it first.
+    /// Does nothing over what Back would close first, for that belongs to the page it was opened on.
+    pub(super) fn step_forward(&mut self, ctx: &Context) {
+        if self.is_page_covered(ctx) {
+            return;
+        }
+
+        self.apply_nav(NavAction::GoForward, ctx.input(|input| input.time), ctx);
+    }
+
+    fn is_page_covered(&self, ctx: &Context) -> bool {
+        let has_dialog = ctx.memory(|memory| memory.top_modal_layer().is_some());
+        let has_popup = egui::Popup::is_any_open(ctx) || ctx.text_edit_focused();
+        let has_panel = self.onboarding.is_open() || self.settings_screen.is_open();
+
+        if has_dialog || has_popup || has_panel {
+            return true;
+        }
+
+        match self.nav.current() {
+            Screen::Player { .. } | Screen::PluginPlayer { .. } => true,
+            Screen::Discover { .. } => self.discover.has_open_filters(),
+            Screen::Torrents { .. } => self.torrents.has_open_filters(),
+            Screen::Media { .. } => self.media.has_open_lists(),
+            Screen::PluginPage { .. } => self.plugin_page.has_open_lists(),
+            Screen::Home
+            | Screen::Section { .. }
+            | Screen::PluginSection { .. }
+            | Screen::Category { .. }
+            | Screen::Library
+            | Screen::Search
+            | Screen::Person { .. }
+            | Screen::Source { .. }
+            | Screen::PluginSource { .. } => false,
+        }
+    }
+
+    /// Escape (Back on TV and on a mouse) goes back unless something on screen takes it first.
     pub(super) fn back_on_escape(&mut self, ui: &Ui) -> Option<NavAction> {
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
 

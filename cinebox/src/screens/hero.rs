@@ -85,6 +85,8 @@ struct PageSize {
     compact: Option<Compact>,
     /// Height of the page on screen.
     height: f32,
+    /// Of the title's pane on the page of its releases, from which the hero grows back.
+    releases_pane_w: f32,
 }
 
 /// Poster and text sizes of the hero at a point of its intro.
@@ -165,7 +167,8 @@ impl Intro {
         }
 
         let compact = platform::compact(ui.ctx());
-        let page = PageSize { compact, height: ui.available_height() };
+        let releases_pane_w = title_pane::pane_width(ui.ctx(), theme, ui.available_width());
+        let page = PageSize { compact, height: ui.available_height(), releases_pane_w };
         let sizes = HeroSizes::at(theme, self.from, page, intro::t(self.started_at, now));
 
         PageLayout { sizes, is_scroll_reset: self.is_scroll_reset, compact }
@@ -175,7 +178,7 @@ impl Intro {
 impl HeroSizes {
     #[must_use]
     fn at(theme: &Theme, from: IntroFrom, page: PageSize, t: f32) -> Self {
-        let start = Self::start(theme, from, page.compact);
+        let start = Self::start(theme, from, page);
         let end = Self::end(theme, page);
         let poster_width = intro::lerp(start.poster.x, end.poster.x, t);
         let poster_height = intro::lerp(start.poster.y, end.poster.y, t);
@@ -194,14 +197,16 @@ impl HeroSizes {
         }
     }
 
-    fn start(theme: &Theme, from: IntroFrom, compact: Option<Compact>) -> Self {
+    fn start(theme: &Theme, from: IntroFrom, page: PageSize) -> Self {
         match from {
             IntroFrom::Tile => {
                 Self { poster: vec2(theme.tile_w, theme.tile_h), title: theme.text_small, head: theme.text_caption }
             }
             IntroFrom::Releases => {
-                let head = title_pane::head_sizes(theme, compact);
-                Self { poster: head.poster, title: head.title, head: head.head }
+                let poster = title_pane::poster_at_rest(theme, page.compact, page.releases_pane_w);
+                let head = title_pane::head_sizes(theme, page.compact);
+
+                Self { poster, title: head.title, head: head.head }
             }
         }
     }

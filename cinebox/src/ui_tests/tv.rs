@@ -21,9 +21,11 @@ use crate::screens::torrents::TorrentsScreen;
 use crate::services::{Services, db_block_on};
 use crate::theme::Theme;
 use crate::widgets::button::{self, Opts};
+use crate::widgets::focus::Reach;
 use crate::widgets::lazy_rows::LazyRows;
+use crate::widgets::rail::{self, BackButton, Rail, SettingsButton};
 use crate::widgets::search::{self, SearchBar};
-use crate::widgets::{chrome, field, focus, rail, scroll};
+use crate::widgets::{chrome, field, focus, scroll};
 
 /// Records what the app asks of the OS and replays queued OS events.
 #[derive(Default)]
@@ -1185,13 +1187,61 @@ fn rail_and_page_ui(ui: &mut egui::Ui, state: &mut TvState) {
 
     let body = Rect::from_min_max(pos2(0.0, 40.0), pos2(640.0, 360.0));
     let movies = RailEntry::Section(cinebox_core::Section::Movies);
-    let _ = rail::show(ui, body, &theme, Some(movies));
+    let menu = Rail {
+        active: Some(movies),
+        origin: movies,
+        reach: Reach::Cone,
+        back: BackButton::Absent,
+        settings: SettingsButton::Closed,
+    };
+    drop(rail::show(ui, body, &theme, menu));
 
     let tile = Rect::from_min_size(pos2(260.0, 120.0), vec2(120.0, 80.0));
     ui.put(tile, |ui: &mut egui::Ui| button::add(ui, &theme, "Tile", Opts::secondary(vec2(120.0, 80.0))));
 
     let page = Rect::from_min_max(pos2(200.0, 40.0), pos2(640.0, 360.0));
     focus::set_content(ui.ctx(), page);
+}
+
+/// The whole menu of a window beside a page with nothing to stop at, the search field above.
+fn rail_and_empty_page_ui(ui: &mut egui::Ui, state: &mut TvState) {
+    let Some(theme) = state.theme.clone() else {
+        return;
+    };
+
+    state.search.show(ui, &theme, Rect::from_min_size(pos2(170.0, 8.0), vec2(300.0, 28.0)));
+
+    let body = Rect::from_min_max(pos2(0.0, 40.0), pos2(640.0, 360.0));
+    let menu = Rail {
+        active: None,
+        origin: RailEntry::Home,
+        reach: Reach::Level,
+        back: BackButton::Ready,
+        settings: SettingsButton::Closed,
+    };
+    drop(rail::show(ui, body, &theme, menu));
+
+    let page = Rect::from_min_max(pos2(200.0, 40.0), pos2(640.0, 360.0));
+    focus::set_content(ui.ctx(), page);
+}
+
+#[test]
+fn right_of_back_and_of_settings_is_the_search_field_on_an_empty_page() {
+    for to_the_end in [Key::ArrowUp, Key::ArrowDown] {
+        let mut harness = harness(rail_and_empty_page_ui);
+        press(&mut harness, Key::ArrowDown);
+        assert!(search_focused(&harness));
+        press(&mut harness, Key::ArrowLeft);
+        assert!(rail::focused(&harness.ctx));
+
+        for _ in 0..10 {
+            press(&mut harness, to_the_end);
+            assert!(rail::focused(&harness.ctx));
+        }
+
+        press(&mut harness, Key::ArrowRight);
+        assert!(search_focused(&harness), "{to_the_end:?}");
+    }
 }
 
 /// [`rail_and_page_ui`] with the app's handling of Back on Movies.
@@ -1450,8 +1500,7 @@ fn draw_torrents(ui: &mut egui::Ui, state: &mut TorrentsTv) {
         return;
     }
 
-    let screen = Screen::Torrents { kind: DUNE.kind, id: DUNE.id };
-    let bar = chrome::Header { screen, is_settings_open: false, back_x: None };
+    let bar = chrome::Header { has_settings: false, is_settings_open: false };
     drop(chrome::header(ui, &state.theme, bar, &mut state.search));
 
     let margin = egui::Margin::same(24);
@@ -1497,7 +1546,7 @@ pub(super) fn dune() -> MediaDetails {
 }
 
 #[test]
-fn right_along_the_header_over_torrents_reaches_settings() {
+fn right_along_the_header_over_torrents_stays_in_it() {
     let mut harness = torrents_harness();
 
     press(&mut harness, Key::ArrowDown);
@@ -1508,6 +1557,5 @@ fn right_along_the_header_over_torrents_reaches_settings() {
     assert!(focused(&harness, t!("search.voice").as_ref()), "the microphone is next to the field");
 
     press(&mut harness, Key::ArrowRight);
-    let settings = t!("nav.settings");
-    assert!(focused(&harness, settings.as_ref()), "the header goes on to settings, not down into the toolbar");
+    assert!(focused(&harness, t!("search.voice").as_ref()), "the header ends there, not down in the toolbar");
 }

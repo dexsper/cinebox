@@ -1,9 +1,11 @@
 //! Chips and the rows they wrap in: tabs, filters, toggles.
 
-use egui::{Ui, Vec2};
+use egui::{Response, Ui, Vec2};
+use egui_material_icons::icons::ICON_CLOSE;
 use rust_i18n::t;
 
 use super::button::{self, Opts};
+use super::focus;
 use crate::theme::Theme;
 
 /// Between chips in a row.
@@ -31,6 +33,45 @@ pub(crate) fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// A text chip, filled while `active`; `true` when clicked.
 pub(crate) fn chip(ui: &mut Ui, theme: &Theme, label: &str, active: bool) -> bool {
     button::label(ui, theme, label, Opts::chip(active))
+}
+
+/// A chip with a cross for each of `labels`, what is chosen in `owner`. Returns the position of the one pressed, for
+/// the caller to take it out. Then the focus goes to the chip after it, else to the one before it, else to `owner`.
+pub(crate) fn removable_row(ui: &mut Ui, theme: &Theme, labels: &[String], owner: &Response) -> Option<usize> {
+    if labels.is_empty() {
+        return None;
+    }
+
+    row(ui, |ui| {
+        let mut pressed = None;
+        let mut before = None;
+
+        for (index, label) in labels.iter().enumerate() {
+            let chip = removable(ui, theme, label);
+            let is_last = index + 1 == labels.len();
+
+            if chip.clicked() {
+                pressed = Some(index);
+                focus::reveal_again(ui.ctx());
+
+                // The ids go by position: a chip that comes after the pressed one gets its id, and the focus with it.
+                if is_last && chip.has_focus() {
+                    before.as_ref().unwrap_or(owner).request_focus();
+                }
+            }
+
+            before = Some(chip);
+        }
+
+        pressed
+    })
+}
+
+fn removable(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
+    let pad_y = button::icon_label_pad_y(ui, theme, ICON_CLOSE, button::CHIP_H);
+    let opts = Opts::chip(true).pad_y(pad_y);
+
+    button::icon_label_response(ui, theme, ICON_CLOSE, label, opts)
 }
 
 /// One chip per option, the current one filled; `true` when the choice changed.

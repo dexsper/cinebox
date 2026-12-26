@@ -37,6 +37,8 @@ pub(crate) fn begin_frame(ctx: &Context, raw_input: &mut RawInput) {
 
     if let Some(stop) = last.return_to {
         ctx.memory_mut(|mem| mem.request_focus(stop));
+        // A page that still loads has no such stop yet: it counts as vanished until the page builds it.
+        next.focused_before_input = Some(stop);
     }
 
     if let Some(stop) = next.vanished.filter(|stop| is_stop(&last, *stop)) {

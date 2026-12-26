@@ -7,6 +7,7 @@ pub(crate) mod compact_nav;
 pub(crate) mod dialog;
 pub(crate) mod drawer;
 pub(crate) mod field;
+pub(crate) mod filters;
 pub(crate) mod flyout;
 pub(crate) mod focus;
 pub(crate) mod heading;
@@ -27,6 +28,7 @@ pub(crate) mod scroll;
 pub(crate) mod search;
 pub(crate) mod skeleton;
 pub(crate) mod text;
+pub(crate) mod toggle;
 
 use egui::{Align, Direction, Layout, RichText, Sense, Ui, UiBuilder, Vec2, vec2};
 

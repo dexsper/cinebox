@@ -104,6 +104,10 @@ impl MediaScreen {
         self.trailers.take_play()
     }
 
+    pub(crate) fn has_open_lists(&self) -> bool {
+        self.lists_anchor.is_some()
+    }
+
     pub(crate) fn on_back(&mut self) -> bool {
         if self.sources.close() {
             return true;

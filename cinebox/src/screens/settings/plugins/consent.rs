@@ -7,10 +7,9 @@ use rust_i18n::t;
 
 use super::Step;
 use super::parts::{self, Status};
-use crate::screens::settings::controls::toggle_row;
 use crate::services::plugins::Change;
 use crate::theme::Theme;
-use crate::widgets::{scroll, text};
+use crate::widgets::{scroll, text, toggle};
 
 const GAP: f32 = 10.0;
 
@@ -168,7 +167,7 @@ fn relation(ui: &mut Ui, theme: &Theme, relation: &Relation) {
 fn answer(ui: &mut Ui, theme: &Theme, consent: &mut Consent) -> Option<Step> {
     if consent.asks_about_data() {
         let hint = t!("plugins.keep_data_hint");
-        toggle_row(ui, theme, &t!("plugins.keep_data"), Some(&hint), &mut consent.is_data_kept);
+        toggle::row(ui, theme, &t!("plugins.keep_data"), Some(&hint), &mut consent.is_data_kept);
     }
 
     let accept = match &consent.offer {

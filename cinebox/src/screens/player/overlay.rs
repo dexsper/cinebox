@@ -7,9 +7,9 @@ use egui::{
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
-    ICON_BEDTIME, ICON_FORWARD_10, ICON_FULLSCREEN, ICON_FULLSCREEN_EXIT, ICON_PAUSE, ICON_PICTURE_IN_PICTURE_ALT,
-    ICON_PLAY_ARROW, ICON_PLAYLIST_PLAY, ICON_REPLAY_10, ICON_SETTINGS, ICON_SKIP_NEXT, ICON_SKIP_PREVIOUS,
-    ICON_VOLUME_MUTE, ICON_VOLUME_OFF, ICON_VOLUME_UP,
+    ICON_ARROW_BACK, ICON_BEDTIME, ICON_FORWARD_10, ICON_FULLSCREEN, ICON_FULLSCREEN_EXIT, ICON_PAUSE,
+    ICON_PICTURE_IN_PICTURE_ALT, ICON_PLAY_ARROW, ICON_PLAYLIST_PLAY, ICON_REPLAY_10, ICON_SETTINGS, ICON_SKIP_NEXT,
+    ICON_SKIP_PREVIOUS, ICON_VOLUME_MUTE, ICON_VOLUME_OFF, ICON_VOLUME_UP,
 };
 use rust_i18n::t;
 
@@ -31,6 +31,9 @@ const SEEK_TRACK_H: f32 = 4.0;
 /// In hand: buttons and the seek bar's grip sized for a finger, the track as thin.
 const TOUCH_BTN: f32 = 48.0;
 const TOUCH_SEEK_H: f32 = 32.0;
+const BACK_BTN: f32 = 32.0;
+/// Around Back, so that the title stands in a frame about as tall as without it.
+const BACK_INSET: i8 = 6;
 /// The footer grows by what the touch sizes add.
 const TOUCH_FOOTER_H: f32 = FOOTER_H + (TOUCH_BTN - BTN) + (TOUCH_SEEK_H - SEEK_H);
 /// The seek indicator of a double tap: its distance from the video's side.
@@ -214,29 +217,49 @@ impl FooterOut {
 }
 
 /// Title over a scrim, top-left of the video.
-pub(super) fn header(ctx: &egui::Context, theme: &Theme, video: Rect, title: &str, alpha: f32) {
+///
+/// `true` when Back beside it was clicked, which only a window without a Back of the system's has.
+pub(super) fn header(ctx: &egui::Context, theme: &Theme, video: Rect, title: &str, alpha: f32) -> bool {
     if alpha <= 0.01 {
-        return;
+        return false;
     }
 
     let safe = video - crate::platform::edge_inset(ctx);
     let max_w = (safe.width() - 48.0).max(280.0);
-    Area::new(Id::new("player-header"))
-        .order(Order::Foreground)
-        .fixed_pos(safe.left_top() + vec2(16.0, 16.0))
-        .constrain(false)
-        .show(ctx, |ui| {
-            ui.set_opacity(alpha);
-            ui.set_max_width(max_w);
-            Frame::new()
-                .fill(theme.badge_bg)
-                .corner_radius(theme.rounding(theme.radius_card))
-                .inner_margin(Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_max_width(max_w - 28.0);
-                    ui.add(Label::new(text::title(theme, title, theme.text_subtitle)).wrap());
-                });
+    let has_back = !crate::platform::profile(ctx).has_system_back();
+    let with_back = Margin { left: BACK_INSET, right: 14, top: BACK_INSET, bottom: BACK_INSET };
+    let margin = if has_back { with_back } else { Margin::symmetric(14, 10) };
+
+    let area = Area::new(Id::new("player-header")).order(Order::Foreground);
+    let shown = area.fixed_pos(safe.left_top() + vec2(16.0, 16.0)).constrain(false).show(ctx, |ui| {
+        ui.set_opacity(alpha);
+        ui.set_max_width(max_w);
+        let frame = Frame::new().fill(theme.badge_bg).corner_radius(theme.rounding(theme.radius_card));
+
+        let framed = frame.inner_margin(margin).show(ui, |ui| {
+            ui.set_max_width(max_w - margin.sum().x);
+            let label = Label::new(text::title(theme, title, theme.text_subtitle)).wrap();
+            if !has_back {
+                ui.add(label);
+                return false;
+            }
+
+            let row = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = BTN_GAP;
+                let look = BtnLook { size: Vec2::splat(BACK_BTN), is_enabled: true, is_active: false };
+                let back = icon_btn(ui, theme, ICON_ARROW_BACK, t!("nav.back").as_ref(), look);
+                ui.add(label);
+
+                back.clicked()
+            });
+
+            row.inner
         });
+
+        framed.inner
+    });
+
+    shown.inner
 }
 
 /// Transport bar over the bottom of the video.

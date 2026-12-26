@@ -1,14 +1,14 @@
 start: Now playing
 
-Settings            ↑ ·  ↓ S1-07  ← Unknown  → ·
-Unknown             ↑ ·  ↓ S1-04  ← Home  → Settings
+Unknown             ↑ ·  ↓ S1-03  ← Home  → ·
 Home                ↑ ·  ↓ Movies  ← ·  → Now playing
-Movies              ↑ Home  ↓ Cartoons  ← ·  → S1-02
-Cartoons            ↑ Movies  ↓ Series  ← ·  → S1-02
-Series              ↑ Cartoons  ↓ Anime  ← ·  → S1-02
-Anime               ↑ Series  ↓ My lists  ← ·  → S1-02
-My lists            ↑ Anime  ↓ ·  ← ·  → S1-02
-Now playing         ↑ Unknown  ↓ S1-02  ← Home  → S1-03
+Movies              ↑ Home  ↓ Cartoons  ← ·  → S1-01
+Cartoons            ↑ Movies  ↓ Series  ← ·  → S1-01
+Series              ↑ Cartoons  ↓ Anime  ← ·  → S1-01
+Anime               ↑ Series  ↓ My lists  ← ·  → S1-01
+My lists            ↑ Anime  ↓ Settings  ← ·  → S1-01
+Settings            ↑ My lists  ↓ ·  ← ·  → S2-01
+Now playing         ↑ Unknown  ↓ S1-01  ← Home  → S1-02
 S1-01               ↑ Now playing  ↓ Trending today  ← Home  → S1-02
 S1-02               ↑ Now playing  ↓ S2-02  ← S1-01  → S1-03
 S1-03               ↑ Now playing  ↓ S2-03  ← S1-02  → S1-04
@@ -61,7 +61,6 @@ S7-04               ↑ S6-01  ↓ ·  ← S7-03  → S7-05
 S7-05               ↑ S6-01  ↓ ·  ← S7-04  → ·
 
 one way, the opposite arrow goes elsewhere:
-Settings            ↓ S7-05  ↑ S6-01
 Unknown             ↓ S7-03  ↑ Top rated movies
 Unknown             ← Home  → Top rated movies
 Movies              → S6-01  ← Home
@@ -69,6 +68,7 @@ Cartoons            → S6-01  ← Home
 Series              → S6-01  ← Home
 Anime               → S6-01  ← Home
 My lists            → S6-01  ← Home
+Settings            → S7-01  ← Home
 Now playing         ↑ Unknown  ↓ S1-07
 Now playing         → S1-06  ← S1-05
 S1-01               ← Home  → Now playing

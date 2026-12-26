@@ -29,7 +29,12 @@ pub(super) fn keep_in_modal(ctx: &Context, last: &State, next: &mut State) {
     }
 
     if let Some(id) = focused.filter(|id| allowed(ctx, *id)) {
-        next.last_allowed = Some(id);
+        // A dropdown that just opened over a drawer has the focus one frame before it is the modal layer. What the
+        // drawer gets back after it is still the stop that opened it.
+        if ctx.read_response(id).is_some_and(|response| response.layer_id == layer) {
+            next.last_allowed = Some(id);
+        }
+
         return;
     }
 
@@ -119,7 +124,8 @@ fn is_nav_press(event: &egui::Event) -> bool {
 /// The spot the screen or popup asked for, else its first widget inside
 /// `area`, else the first one at all.
 pub(super) fn starting_point(ctx: &Context, last: &State, area: Option<Rect>) -> Option<Id> {
-    let preferred = last.preferred.filter(|id| allowed(ctx, *id));
+    let next = last.preferred_at.and_then(|index| last.candidates.get(index)).map(|stop| stop.id);
+    let preferred = last.preferred.or(next).filter(|id| allowed(ctx, *id));
     if preferred.is_some() {
         return preferred;
     }

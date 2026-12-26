@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use cinebox_core::{ListStatus, MediaKind, TmdbId};
 use cinebox_plugins::{Card, CardId, CardShape, Origin, TitleKind};
-use egui::{Id, Key, Rect, Shape};
+use egui::{Event, Id, Key, Modifiers, PointerButton, Rect, Shape, pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::ICON_PLAY_ARROW;
@@ -23,6 +23,7 @@ use crate::ui_tests::sources::{install_plugin, is_painted, services, wait_until}
 use crate::ui_tests::support::{DESKTOP, Device, PHONE, PHONE_ON_ITS_SIDE, TV};
 use crate::ui_tests::tv::DUNE;
 use crate::widgets::lists::status_icon;
+use crate::widgets::rail;
 
 /// Enough to be scrolled past on the way to the cards after them.
 const FILMS: u32 = 10;
@@ -152,6 +153,19 @@ impl Viewer {
         self.press(name);
 
         spot
+    }
+
+    fn click_side(&mut self, button: PointerButton) {
+        let tv = &mut self.cards.tv;
+        let pos = tv.harness.ctx.content_rect().center();
+
+        for pressed in [true, false] {
+            let click = Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+            tv.harness.input_mut().events.push(click);
+        }
+
+        tv.settle();
+        tv.settle_fully();
     }
 
     /// Back once, with the time for a page to be there again.
@@ -317,6 +331,51 @@ fn back_from_the_player_lands_on_the_tile_that_played() {
 }
 
 #[test]
+fn a_window_has_back_beside_the_title_in_the_player() {
+    let mut viewer = Viewer::at(&DESKTOP, Place::Section, ONE_SOURCE);
+    viewer.press_tile("On air");
+    viewer.cards.wait_for_player();
+    let tv = &mut viewer.cards.tv;
+    // The controls show for a while once the mouse moves.
+    tv.point_at(pos2(300.0, 300.0));
+
+    tv.harness.get_by_label(&t!("nav.back")).click();
+    tv.settle();
+
+    viewer.check(Place::Section);
+}
+
+#[test]
+fn a_remote_has_no_back_on_screen() {
+    let mut viewer = Viewer::at(&TV, Place::Section, ONE_SOURCE);
+    assert_eq!(place_of(&viewer.cards.tv, &t!("nav.back")), None);
+
+    viewer.press_tile("On air");
+    viewer.cards.wait_for_player();
+    assert_eq!(place_of(&viewer.cards.tv, &t!("nav.back")), None);
+}
+
+#[test]
+fn the_side_buttons_of_a_mouse_go_back_and_forward() {
+    let mut viewer = Viewer::at(&DESKTOP, Place::Section, ONE_SOURCE);
+    viewer.press_tile("Evening news");
+
+    viewer.click_side(PointerButton::Extra1);
+    viewer.check(Place::Section);
+
+    // What is open over the page comes first.
+    viewer.press(&t!("nav.settings"));
+    viewer.click_side(PointerButton::Extra2);
+    viewer.check(Place::Section);
+
+    viewer.click_side(PointerButton::Extra1);
+    viewer.check(Place::Section);
+
+    viewer.click_side(PointerButton::Extra2);
+    assert!(matches!(viewer.screen(), Screen::PluginPage { .. }));
+}
+
+#[test]
 fn a_card_with_one_source_is_watched_from_every_place() {
     for device in &DEVICES {
         for place in Place::ALL {
@@ -347,6 +406,49 @@ fn a_title_of_tmdb_in_a_section_opens_its_page_or_plays() {
         viewer.cards.wait_for_player();
         assert_eq!(viewer.screen(), Screen::Player { kind: HEAT.kind, id: HEAT.id }, "{}", device.name);
         viewer.back_to(Place::Section, "Heat", &heat);
+    }
+}
+
+#[test]
+fn left_of_the_page_of_a_card_is_the_menu_at_the_section_it_was_opened_from() {
+    let mut viewer = Viewer::at(&TV, Place::Section, ONE_SOURCE);
+    viewer.press_tile("Evening news");
+    let tv = &mut viewer.cards.tv;
+    // The first press on a new page only shows where the D-pad is.
+    tv.press(Key::ArrowLeft);
+    let on_page = tv.focused();
+
+    tv.press(Key::ArrowLeft);
+    tv.settle_fully();
+    assert_eq!(tv.focused_name(), "Films");
+
+    tv.press(Key::ArrowRight);
+    assert_eq!(tv.focused(), on_page);
+    assert!(matches!(viewer.screen(), Screen::PluginPage { .. }));
+}
+
+#[test]
+fn up_and_down_a_short_page_do_not_lead_into_the_menu() {
+    // The search field in the middle of a wide window is far from the page's only button.
+    let wide = Device { size: vec2(1920.0, 1080.0), ..DESKTOP };
+
+    for device in [TV, DESKTOP, wide] {
+        let mut viewer = Viewer::at(&device, Place::Section, ONE_SOURCE);
+        viewer.press_tile("Evening news");
+        let tv = &mut viewer.cards.tv;
+        let mut press = |arrow| {
+            tv.press(arrow);
+            tv.settle_fully();
+            assert!(!rail::focused(&tv.harness.ctx), "{} {:?} {arrow:?}", device.name, device.size);
+
+            tv.focused()
+        };
+
+        // The first press on a new page only shows where the D-pad is.
+        let on_page = press(Key::ArrowDown);
+        assert_eq!(press(Key::ArrowDown), on_page);
+        assert_ne!(press(Key::ArrowUp), on_page, "to the search field");
+        assert_eq!(press(Key::ArrowDown), on_page);
     }
 }
 

@@ -216,7 +216,9 @@ fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: D
 
         !is_off_line && !turns_into_another_row(target, from, areas, direction)
     };
-    let ahead = settled.iter().filter(reachable).cloned().collect::<Vec<_>>();
+    let passes_menu = matches!(direction, Direction::Up | Direction::Down) && state.reach_of(focused).is_none();
+    let ahead = settled.iter().filter(reachable).cloned();
+    let (menu, ahead) = ahead.partition::<Vec<_>, _>(|target| passes_menu && target.reach.is_some());
     let candidates = within_next_row(ctx, focused, direction, ahead);
 
     if let Some(found) = nearest_in_group(ctx, from, direction, &candidates, mates) {
@@ -228,6 +230,12 @@ fn next_stop(ctx: &Context, state: &State, focused: Id, from: Rect, direction: D
     }
 
     if let Some(found) = nearest_past(ctx, from, direction, &candidates) {
+        return Some(found);
+    }
+
+    // Up or Down with nothing left that way on the page nor in the title bar.
+    let own_rows = menu.iter().filter(|row| row.reach == Some(Reach::Cone));
+    if let Some(found) = nearest_past(ctx, from, direction, own_rows) {
         return Some(found);
     }
 
@@ -244,7 +252,13 @@ fn enter_page(ctx: &Context, state: &State, from: Rect, reach: Reach) -> Option<
 
     let Some(first) = on_page.first() else {
         // Nothing to enter yet. The title bar is within the cone, but not level with any row.
-        return nearest_within(ctx, from, reach, settled.iter());
+        let found = nearest_within(ctx, from, reach, settled.iter());
+        if found.is_some() || reach != Reach::LevelOrBar {
+            return found;
+        }
+
+        let bar = settled.iter().filter(|stop| stop.reach.is_none());
+        return nearest_past(ctx, from, Direction::Up, bar);
     };
 
     let last = state.page_stop.filter(|last| on_page.iter().any(|stop| stop.id == *last));
@@ -260,7 +274,7 @@ fn nearest_within<'a>(
 ) -> Option<Id> {
     match reach {
         Reach::Cone => nearest(ctx, from, Direction::Right, candidates),
-        Reach::Level => first_level(from, candidates),
+        Reach::Level | Reach::LevelOrBar => first_level(from, candidates),
     }
 }
 
@@ -575,8 +589,9 @@ fn nearest_past<'a>(
 }
 
 /// Stops one above another, like the side menu, not side by side like the header.
+/// A lone one is no column: the header may have nothing but the search field.
 fn is_column(members: &[&Candidate]) -> bool {
-    let Some(first) = members.first() else {
+    let [first, _, ..] = members else {
         return false;
     };
 

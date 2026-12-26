@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Native movie theater for desktop and Android TV"
 
 [dependencies]
@@ -22,7 +21,6 @@ cinebox-youtube.workspace = true
 rust-i18n = "4.2.4"
 egui.workspace = true
 eframe.workspace = true
-egui_extras.workspace = true
 egui_glow.workspace = true
 egui_material_icons.workspace = true
 egui-async.workspace = true

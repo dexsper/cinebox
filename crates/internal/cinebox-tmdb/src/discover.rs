@@ -106,6 +106,22 @@ impl DiscoverSort {
     }
 }
 
+/// Where a series is in its run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SeriesStatus {
+    /// Came to its end. A series that was cancelled did not.
+    Ended,
+}
+
+impl SeriesStatus {
+    /// Its number in `with_status`.
+    const fn number(self) -> u8 {
+        match self {
+            Self::Ended => 3,
+        }
+    }
+}
+
 /// Minimum votes applied to rating sorts so single-vote titles do not top the list.
 const RATING_SORT_MIN_VOTES: u32 = 300;
 
@@ -130,6 +146,8 @@ pub struct DiscoverQuery {
     pub airing_to: Option<Date>,
     pub vote_min: Option<f32>,
     pub vote_count_min: Option<u32>,
+    /// Left out of queries for films, which have no such filter.
+    pub status: Option<SeriesStatus>,
     pub sort: DiscoverSort,
 }
 
@@ -152,6 +170,7 @@ impl DiscoverQuery {
             airing_to: None,
             vote_min: None,
             vote_count_min: None,
+            status: None,
             sort: DiscoverSort::Popular,
         }
     }
@@ -224,6 +243,10 @@ impl DiscoverQuery {
 
         if let Some(count) = vote_count {
             out.push(("vote_count.gte", count.to_string()));
+        }
+
+        if let Some(status) = self.status.filter(|_| tv) {
+            out.push(("with_status", status.number().to_string()));
         }
 
         out
@@ -353,6 +376,22 @@ mod tests {
             query.sort = DiscoverSort::Newest;
 
             assert_eq!(param(&query.params(TODAY), "primary_release_date.lte"), Some("2026-09-26"));
+        }
+
+        #[test]
+        fn ended_status_is_sent_by_its_number() {
+            let mut query = DiscoverQuery::new(MediaKind::Tv);
+            query.status = Some(SeriesStatus::Ended);
+
+            assert_eq!(param(&query.params(TODAY), "with_status"), Some("3"));
+        }
+
+        #[test]
+        fn status_is_not_sent_for_films() {
+            let mut query = DiscoverQuery::new(MediaKind::Movie);
+            query.status = Some(SeriesStatus::Ended);
+
+            assert_eq!(param(&query.params(TODAY), "with_status"), None);
         }
 
         #[test]

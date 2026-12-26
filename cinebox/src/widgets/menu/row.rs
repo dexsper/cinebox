@@ -1,6 +1,7 @@
 //! How a row of the menu looks, on the side rail and on a phone.
 
 use egui::{Align2, Color32, Pos2, Rect, Response, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_EXPAND_LESS, ICON_EXPAND_MORE};
 
 use super::Row;
@@ -39,6 +40,31 @@ pub(crate) struct Look {
     pub full_w: f32,
 }
 
+/// A button that stands in line with the rows, though it leads to no entry of the menu.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Button<'a> {
+    pub icon: MaterialIcon,
+
+    pub title: &'a str,
+}
+
+/// What [`paint_item`] draws on a line of the menu.
+struct Face<'a> {
+    icon: Icon<'a>,
+
+    title: &'a str,
+
+    /// How far it stands in once its label is shown in full.
+    indent: f32,
+
+    /// At the end of the line.
+    arrow: Option<MaterialIcon>,
+
+    fill: Color32,
+
+    foreground: Color32,
+}
+
 /// The fill of a menu item: lit under the focus mark, raised while it is the current page.
 pub(crate) fn item_fill(response: &Response, is_active: bool, theme: &Theme) -> Color32 {
     if focus::own_mark(response) {
@@ -50,12 +76,48 @@ pub(crate) fn item_fill(response: &Response, is_active: bool, theme: &Theme) -> 
 
 /// Paints `row` where `response` is.
 pub(crate) fn paint(ui: &Ui, theme: &Theme, response: &Response, row: &Row, look: Look) {
-    let Look { is_active, is_open, reveal, full_w } = look;
-    let rect = response.rect;
     let title = row.title();
     response.widget_info(|| describe(row, look, &title));
 
-    let fill = item_fill(response, is_active, theme);
+    let arrow = if look.is_open { ICON_EXPAND_LESS } else { ICON_EXPAND_MORE };
+    let face = Face {
+        icon: row.icon(),
+        title: &title,
+        indent: if row.is_nested() { NESTED_INDENT } else { 0.0 },
+        arrow: row.is_header().then_some(arrow),
+        fill: item_fill(response, look.is_active, theme),
+        foreground: foreground(theme, look),
+    };
+
+    paint_item(ui, theme, response, &face, look);
+}
+
+/// Paints `button` where `response` is. One that takes no clicks is faded and never lights up.
+pub(crate) fn paint_button(ui: &Ui, theme: &Theme, response: &Response, button: Button<'_>, look: Look) {
+    let Button { icon, title } = button;
+    let is_enabled = response.sense.senses_click();
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, is_enabled, look.is_active, title));
+
+    let icon = Icon::Known(icon);
+    let color = foreground(theme, look);
+    let (fill, foreground) = if is_enabled {
+        (item_fill(response, look.is_active, theme), color)
+    } else {
+        (Color32::TRANSPARENT, color.gamma_multiply(ui.visuals().disabled_alpha()))
+    };
+
+    let face = Face { icon, title, indent: 0.0, arrow: None, fill, foreground };
+    paint_item(ui, theme, response, &face, look);
+}
+
+fn foreground(theme: &Theme, look: Look) -> Color32 {
+    if look.is_active { theme.title } else { theme.muted_bright }
+}
+
+fn paint_item(ui: &Ui, theme: &Theme, response: &Response, face: &Face<'_>, look: Look) {
+    let &Face { icon, title, indent, arrow, fill, foreground } = face;
+    let Look { is_active, reveal, full_w, .. } = look;
+    let rect = response.rect;
 
     // Scrolled out of view, the row is still there for the D-pad.
     if !ui.is_rect_visible(rect) {
@@ -71,26 +133,23 @@ pub(crate) fn paint(ui: &Ui, theme: &Theme, response: &Response, row: &Row, look
         painter.rect_filled(accent, theme.rounding(ACCENT_W), theme.title);
     }
 
-    let foreground = if is_active { theme.title } else { theme.muted_bright };
-    let full_indent = if row.is_nested() { NESTED_INDENT } else { 0.0 };
-    let left = rect.left() + full_indent * reveal;
+    let left = rect.left() + indent * reveal;
     let middle = rect.center().y;
-    paint_icon(ui, pos2(left + ICON_X, middle), row.icon(), theme.text_icon_lg, foreground);
+    paint_icon(ui, pos2(left + ICON_X, middle), icon, theme.text_icon_lg, foreground);
 
     if reveal <= 0.0 {
         return;
     }
 
     let color = foreground.gamma_multiply(reveal);
-    let end = if row.is_header() { HEADER_LABEL_END } else { LABEL_END };
-    let label_w = full_w - full_indent - LABEL_X - end;
+    let end = if arrow.is_some() { HEADER_LABEL_END } else { LABEL_END };
+    let label_w = full_w - indent - LABEL_X - end;
     let wrap = Wrap { color, font_size: theme.text_label, width: label_w, max_rows: 1 };
-    let label = poster::wrap_lines(ui, theme, &title, wrap);
+    let label = poster::wrap_lines(ui, theme, title, wrap);
     let label_rect = Align2::LEFT_CENTER.anchor_size(pos2(left + LABEL_X, middle), label.size());
     painter.with_clip_rect(rect.intersect(ui.clip_rect())).galley(label_rect.min, label, color);
 
-    if row.is_header() {
-        let arrow = if is_open { ICON_EXPAND_LESS } else { ICON_EXPAND_MORE };
+    if let Some(arrow) = arrow {
         paint_icon(ui, pos2(rect.right() - ARROW_X, middle), Icon::Known(arrow), theme.text_icon_md, color);
     }
 }

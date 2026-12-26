@@ -3,12 +3,12 @@
 use cinebox_core::{SecretString, Settings};
 use egui::Ui;
 
-use super::controls::{Labeled, TextRow, secret_row, text_row, toggle_row};
+use super::controls::{Labeled, TextRow, secret_row, text_row};
 use crate::i18n::tr;
 use crate::services::Services;
 use crate::services::settings_input::{InputKind, changed_value};
 use crate::theme::Theme;
-use crate::widgets::field;
+use crate::widgets::{field, toggle};
 
 /// Returns the i18n key of a warning shown under the committed value.
 pub(super) type Check = fn(&str) -> Option<&'static str>;
@@ -71,13 +71,13 @@ fn paint_field(ui: &mut Ui, svc: &mut Services, theme: &Theme, field: &Field) ->
 
             if forced.is_some_and(|forced| forced(&svc.settings)) {
                 let mut shown = true;
-                ui.add_enabled_ui(false, |ui| toggle_row(ui, theme, &label_text, hint_text.as_deref(), &mut shown));
+                ui.add_enabled_ui(false, |ui| toggle::row(ui, theme, &label_text, hint_text.as_deref(), &mut shown));
                 return false;
             }
 
             let mut value = get(&svc.settings);
 
-            if !toggle_row(ui, theme, &label_text, hint_text.as_deref(), &mut value) {
+            if !toggle::row(ui, theme, &label_text, hint_text.as_deref(), &mut value) {
                 return false;
             }
 

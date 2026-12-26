@@ -1,11 +1,12 @@
-//! Leaving what the user cannot come back to: screens of a plugin that was removed or turned off.
+//! Leaving what the user cannot come back to: screens of a plugin that was removed or turned off, and the releases of a
+//! title once those of another are open.
 
 use egui::Context;
 
 use super::App;
-use crate::app::nav::{RailEntry, Screen};
+use crate::app::nav::{MediaRef, RailEntry, Screen};
 use crate::app::pages::Pages;
-use crate::screens::SourceScreen;
+use crate::screens::{SourceScreen, TorrentsScreen};
 use crate::services::plugins::Plugins;
 use crate::title::TitleRef;
 use crate::widgets::{focus, menu};
@@ -15,6 +16,7 @@ struct Holdings<'app> {
     plugins: &'app Plugins,
     pages: &'app Pages,
     source: &'app SourceScreen,
+    torrents: &'app TorrentsScreen,
 }
 
 impl App {
@@ -38,11 +40,11 @@ impl App {
         focus::return_to(ctx, self.nav.focus_mark());
     }
 
-    /// Wherever in the stack they are. The pages of sources share one state, so one that was opened later replaces the
-    /// others, and they are lost too.
+    /// Wherever in the stack they are. The pages of sources share one state, and so do those of torrents, so one that was
+    /// opened later replaces the others, and they are lost too.
     pub(super) fn drop_lost_screens(&mut self) {
-        let Self { nav, services, pages, source, .. } = self;
-        let holdings = Holdings { plugins: &services.plugins, pages, source };
+        let Self { nav, services, pages, source, torrents, .. } = self;
+        let holdings = Holdings { plugins: &services.plugins, pages, source, torrents };
 
         for lost in nav.drop_lost(|screen| holdings.has_lost(screen)) {
             // It may have been opened from its row in the menu, which is gone with it.
@@ -75,6 +77,7 @@ impl Holdings<'_> {
 
                 card.is_none_or(|card| self.has_lost_source(TitleRef::from(card)))
             }
+            Screen::Torrents { kind, id } => !self.torrents.is_for(MediaRef { kind, id }),
             Screen::Home
             | Screen::Section { .. }
             | Screen::Category { .. }
@@ -83,7 +86,6 @@ impl Holdings<'_> {
             | Screen::Search
             | Screen::Media { .. }
             | Screen::Person { .. }
-            | Screen::Torrents { .. }
             | Screen::Player { .. }
             | Screen::PluginPage { .. }
             | Screen::PluginPlayer { .. } => false,

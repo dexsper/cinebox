@@ -40,8 +40,11 @@ pub(crate) enum Reach {
     /// As far as an arrow does anywhere: 45 degrees.
     Cone,
 
-    /// Only to what is level with the row.
+    /// Only to what is level with the row. Up and Down never lead into the menu to it.
     Level,
+
+    /// As [`Reach::Level`], and to the title bar while the page has nothing to stop at.
+    LevelOrBar,
 }
 
 /// A widget that takes some arrows itself while focused (see [`hold_arrows`]).
@@ -64,6 +67,8 @@ struct State {
     /// Filled while the frame is built; [`begin_frame`] keeps last frame's for its decisions.
     candidates: Vec<Candidate>,
     preferred: Option<Id>,
+    /// A position in `candidates`, see [`prefer_next`].
+    preferred_at: Option<usize>,
     holds: Vec<Hold>,
     groups: Vec<Group>,
     own_marks: Vec<Id>,
@@ -333,6 +338,21 @@ pub(crate) fn prefer(response: &Response) {
     with_state(&response.ctx, |state| {
         state.preferred.get_or_insert(id);
     });
+}
+
+/// [`prefer`] for the next stop to be built, whatever it is.
+pub(crate) fn prefer_next(ctx: &Context) {
+    if directional(ctx) {
+        with_state(ctx, |state| state.preferred_at = Some(state.candidates.len()));
+    }
+}
+
+/// Once the popup that is open now closes, the D-pad goes to this stop, even if it was built for the first time under
+/// the popup.
+pub(crate) fn return_behind_popup(response: &Response) {
+    if directional(&response.ctx) {
+        with_state(&response.ctx, |state| state.behind_popup = Some(response.id));
+    }
 }
 
 /// Stops entered as one, like a side menu: arriving from outside lands on

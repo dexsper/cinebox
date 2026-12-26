@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT"
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Rust port of typograf (https://github.com/typograf/typograf) for ru and en-US"
 
 [dependencies]

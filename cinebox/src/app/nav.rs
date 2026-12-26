@@ -3,7 +3,7 @@ use cinebox_plugins::{Card, PluginId};
 use cinebox_tmdb::ShelfId;
 
 use super::pages::PageId;
-use crate::screens::discover::DiscoverFilters;
+use crate::screens::discover::{DiscoverEntry, DiscoverFilters};
 use crate::screens::source_popup::PickedSource;
 use crate::title::TitleCard;
 use crate::widgets::focus::FocusMark;
@@ -46,9 +46,9 @@ pub(crate) enum RailEntry {
 }
 
 impl Screen {
-    /// Browse screens get the side rail; detail and playback screens do not.
+    /// Lists titles to choose from; the pages of one title or person and the player do not.
     #[must_use]
-    pub(crate) const fn shows_rail(self) -> bool {
+    pub(crate) const fn is_browse(self) -> bool {
         matches!(
             self,
             Self::Home
@@ -140,6 +140,8 @@ pub(crate) enum NavAction {
     OpenSettingsAt(SettingsPage),
     OpenOnboarding,
     GoBack,
+    /// To the screen that the last Back left.
+    GoForward,
     OpenRail(RailEntry),
     OpenCategory {
         id: ShelfId,
@@ -148,6 +150,7 @@ pub(crate) enum NavAction {
     OpenDiscover {
         section: Section,
         filters: DiscoverFilters,
+        entry: DiscoverEntry,
     },
     OpenLibrary {
         list: LibraryList,
@@ -170,21 +173,45 @@ pub(crate) enum NavAction {
     WatchSource(Box<PickedSource>),
 }
 
+/// A screen in the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Visit {
+    screen: Screen,
+
+    /// Where the focus was on the screen when it was left, so that whoever returns goes on from there.
+    focus: FocusMark,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Nav {
-    stack: Vec<Screen>,
-    /// Where the focus was on each stacked screen when the next one opened, so
-    /// Back on a remote lands where the user left off.
-    focus: Vec<FocusMark>,
+    /// Home, then what was opened over it. The last one is on screen.
+    stack: Vec<Visit>,
+
+    /// What Back has left since the last new screen, the one that Forward returns to last.
+    ahead: Vec<Visit>,
+}
+
+impl Visit {
+    fn new(screen: Screen) -> Self {
+        Self { screen, focus: FocusMark::default() }
+    }
 }
 
 impl Nav {
     pub(crate) fn new() -> Self {
-        Self { stack: vec![Screen::Home], focus: vec![FocusMark::default()] }
+        Self { stack: vec![Visit::new(Screen::Home)], ahead: Vec::new() }
     }
 
     pub(crate) fn current(&self) -> Screen {
-        self.stack.last().copied().unwrap_or(Screen::Home)
+        self.stack.last().map_or(Screen::Home, |visit| visit.screen)
+    }
+
+    /// The entry of the side menu that led to the current screen, which may have none of its own.
+    #[must_use]
+    pub(crate) fn rail_origin(&self) -> RailEntry {
+        let entry = self.stack.iter().rev().find_map(|visit| visit.screen.rail_entry());
+
+        entry.unwrap_or(RailEntry::Home)
     }
 
     /// Nothing to go back to.
@@ -192,71 +219,113 @@ impl Nav {
         self.stack.len() <= 1
     }
 
+    /// Opens `screen`. Whatever Forward could return to is forgotten, also when the screen is open already and only
+    /// shows something else from now on.
     pub(crate) fn push(&mut self, screen: Screen) {
+        self.ahead.clear();
+
         if self.current() != screen {
-            self.stack.push(screen);
-            self.focus.push(FocusMark::default());
+            self.stack.push(Visit::new(screen));
         }
     }
 
+    /// Goes back. Forward never returns to the player, which has stopped by then.
     pub(crate) fn pop(&mut self) {
-        if self.stack.len() > 1 {
-            self.stack.pop();
-            self.focus.pop();
+        if self.is_root() {
+            return;
         }
+
+        let left = self.stack.pop().filter(|visit| !visit.screen.is_player());
+        self.ahead.extend(left);
+    }
+
+    /// Returns to the screen that Back has left last, if any.
+    pub(crate) fn forward(&mut self) {
+        let next = self.ahead.pop();
+
+        self.stack.extend(next);
     }
 
     /// Jump to a top-level screen: the stack becomes `[Home, screen]`, so Back returns Home.
     pub(crate) fn switch_top(&mut self, screen: Screen) {
         self.stack.truncate(1);
-        self.focus.truncate(1);
         self.push(screen);
     }
 
     /// Takes the screens out that `is_lost` tells, wherever they are, and returns them. Home always stays.
     pub(crate) fn drop_lost(&mut self, is_lost: impl Fn(Screen) -> bool) -> Vec<Screen> {
         let mut lost = Vec::new();
-        let marks = std::mem::take(&mut self.focus);
-        let screens = std::mem::take(&mut self.stack);
+        let behind = std::mem::take(&mut self.stack);
 
-        for (index, (screen, mark)) in screens.into_iter().zip(marks).enumerate() {
-            if index > 0 && is_lost(screen) {
-                lost.push(screen);
+        for (index, visit) in behind.into_iter().enumerate() {
+            if index > 0 && is_lost(visit.screen) {
+                lost.push(visit.screen);
                 continue;
             }
 
+            let before = self.stack.last().map(|kept| kept.screen);
             // Only a lost screen was between the two, and Back would lead from the page to the same page.
-            if self.stack.last() == Some(&screen) {
-                self.mark_focus(mark);
+            if before == Some(visit.screen) {
+                self.mark_focus(visit.focus);
                 continue;
             }
 
-            self.stack.push(screen);
-            self.focus.push(mark);
+            self.stack.push(visit);
         }
+
+        lost.extend(self.drop_lost_ahead(is_lost));
+
+        lost
+    }
+
+    /// The same for what Forward returns to.
+    fn drop_lost_ahead(&mut self, is_lost: impl Fn(Screen) -> bool) -> Vec<Screen> {
+        let mut lost = Vec::new();
+        let mut kept: Vec<Visit> = Vec::with_capacity(self.ahead.len());
+        let mut before = self.current();
+
+        for visit in self.ahead.drain(..).rev() {
+            if is_lost(visit.screen) {
+                lost.push(visit.screen);
+                continue;
+            }
+
+            if visit.screen != before {
+                kept.push(visit);
+                before = visit.screen;
+            }
+        }
+
+        kept.reverse();
+        self.ahead = kept;
 
         lost
     }
 
     /// Wherever the focus was on `from`, it will be on `to`.
     pub(crate) fn move_focus(&mut self, from: egui::Id, to: egui::Id) {
-        for mark in &mut self.focus {
-            if mark.focused == Some(from) {
-                mark.focused = Some(to);
+        for visit in self.stack.iter_mut().chain(&mut self.ahead) {
+            if visit.focus.focused == Some(from) {
+                visit.focus.focused = Some(to);
             }
         }
     }
 
     /// Remember where the focus is on the current screen.
     pub(crate) fn mark_focus(&mut self, mark: FocusMark) {
-        if let Some(slot) = self.focus.last_mut() {
-            *slot = mark;
+        if let Some(visit) = self.stack.last_mut() {
+            visit.focus = mark;
         }
     }
 
     /// Focus remembered for the current screen.
     pub(crate) fn focus_mark(&self) -> FocusMark {
-        self.focus.last().copied().unwrap_or_default()
+        self.stack.last().map(|visit| visit.focus).unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn screens(&self) -> Vec<Screen> {
+        self.stack.iter().map(|visit| visit.screen).collect()
     }
 }
 
@@ -371,11 +440,21 @@ mod tests {
     }
 
     #[test]
-    fn source_shows_no_side_menu() {
+    fn a_source_is_no_place_of_the_side_menu() {
         let source = Screen::Source { kind: MediaKind::Movie, id: TmdbId::new(1) };
 
-        assert!(!source.shows_rail());
+        assert!(!source.is_browse());
         assert_eq!(source.rail_entry(), None);
+    }
+
+    #[test]
+    fn a_title_is_entered_from_the_menu_where_it_was_found() {
+        let mut nav = Nav::new();
+        nav.switch_top(Screen::Section { section: Section::Tv });
+        nav.push(Screen::Search);
+        nav.push(Screen::Media { kind: MediaKind::Tv, id: TmdbId::new(1) });
+
+        assert_eq!(nav.rail_origin(), RailEntry::Section(Section::Tv));
     }
 
     #[test]
@@ -383,7 +462,7 @@ mod tests {
         let page = PageId::new(7);
         let section = Screen::PluginSection { page };
 
-        assert!(section.shows_rail());
+        assert!(section.is_browse());
         assert!(section.is_rail_destination());
         assert_eq!(section.rail_entry(), Some(RailEntry::Plugin(page)));
     }
@@ -398,7 +477,7 @@ mod tests {
         let page = PageId::new(7);
 
         for screen in [Screen::PluginPage { page }, Screen::PluginSource { page }, Screen::PluginPlayer { page }] {
-            assert!(!screen.shows_rail(), "{screen:?}");
+            assert!(!screen.is_browse(), "{screen:?}");
             assert!(!screen.is_rail_destination(), "{screen:?}");
             assert_eq!(screen.rail_entry(), None, "{screen:?}");
         }
@@ -430,6 +509,10 @@ mod tests {
             FocusMark { focused: Some(egui::Id::new(widget)), ..FocusMark::default() }
         }
 
+        fn marks(nav: &Nav) -> Vec<FocusMark> {
+            nav.stack.iter().map(|visit| visit.focus).collect()
+        }
+
         /// Each screen has the focus on a widget named by its place in the stack.
         fn nav_of(screens: &[Screen]) -> Nav {
             let mut nav = Nav::new();
@@ -450,8 +533,8 @@ mod tests {
             let lost = nav.drop_lost(|screen| screen == SECTION);
 
             assert_eq!(lost, [SECTION]);
-            assert_eq!(nav.stack, [Screen::Home, CARD]);
-            assert_eq!(nav.focus, [on("0"), on("2")]);
+            assert_eq!(nav.screens(), [Screen::Home, CARD]);
+            assert_eq!(marks(&nav), [on("0"), on("2")]);
         }
 
         #[test]
@@ -460,8 +543,8 @@ mod tests {
 
             nav.drop_lost(|screen| screen == SOURCE);
 
-            assert_eq!(nav.stack, [Screen::Home, MOVIE]);
-            assert_eq!(nav.focus, [on("0"), on("3")]);
+            assert_eq!(nav.screens(), [Screen::Home, MOVIE]);
+            assert_eq!(marks(&nav), [on("0"), on("3")]);
         }
 
         #[test]
@@ -470,8 +553,96 @@ mod tests {
 
             nav.drop_lost(|_| true);
 
-            assert_eq!(nav.stack, [Screen::Home]);
-            assert_eq!(nav.focus, [on("0")]);
+            assert_eq!(nav.screens(), [Screen::Home]);
+            assert_eq!(marks(&nav), [on("0")]);
+        }
+
+        #[test]
+        fn forward_skips_a_lost_screen() {
+            let mut nav = nav_of(&[MOVIE, SOURCE]);
+            nav.pop();
+            nav.pop();
+
+            let lost = nav.drop_lost(|screen| screen == SOURCE);
+            nav.forward();
+            nav.forward();
+
+            assert_eq!(lost, [SOURCE]);
+            assert_eq!(nav.screens(), [Screen::Home, MOVIE]);
+        }
+
+        #[test]
+        fn forward_never_leads_from_a_page_to_the_same_page() {
+            let mut nav = nav_of(&[MOVIE, SOURCE, MOVIE]);
+            nav.pop();
+            nav.pop();
+
+            nav.drop_lost(|screen| screen == SOURCE);
+            nav.forward();
+
+            assert_eq!(nav.screens(), [Screen::Home, MOVIE]);
+        }
+    }
+
+    mod forward {
+        use super::*;
+
+        const FIRST: Screen = Screen::Media { kind: MediaKind::Movie, id: TmdbId::new(1) };
+        const SECOND: Screen = Screen::Media { kind: MediaKind::Movie, id: TmdbId::new(2) };
+
+        #[test]
+        fn returns_to_what_back_has_left_one_by_one() {
+            let mut nav = Nav::new();
+            nav.push(FIRST);
+            nav.push(SECOND);
+            nav.pop();
+            nav.pop();
+
+            nav.forward();
+            assert_eq!(nav.current(), FIRST);
+
+            nav.forward();
+            assert_eq!(nav.current(), SECOND);
+
+            nav.forward();
+            assert_eq!(nav.screens(), [Screen::Home, FIRST, SECOND]);
+        }
+
+        #[test]
+        fn brings_the_focus_back() {
+            let poster = FocusMark { focused: Some(egui::Id::new("poster")), ..FocusMark::default() };
+            let mut nav = Nav::new();
+            nav.push(Screen::Library);
+            nav.mark_focus(poster);
+            nav.pop();
+
+            nav.forward();
+
+            assert_eq!(nav.focus_mark(), poster);
+        }
+
+        #[test]
+        fn a_new_screen_takes_the_place_of_what_was_left() {
+            let mut nav = Nav::new();
+            nav.push(FIRST);
+            nav.pop();
+
+            nav.push(SECOND);
+            nav.forward();
+
+            assert_eq!(nav.screens(), [Screen::Home, SECOND]);
+        }
+
+        #[test]
+        fn never_returns_to_the_player() {
+            let mut nav = Nav::new();
+            nav.push(FIRST);
+            nav.push(Screen::Player { kind: MediaKind::Movie, id: TmdbId::new(1) });
+
+            nav.pop();
+            nav.forward();
+
+            assert_eq!(nav.current(), FIRST);
         }
     }
 
@@ -510,7 +681,7 @@ mod tests {
             nav.push(Screen::Library);
             nav.switch_top(Screen::Home);
 
-            assert_eq!(nav.stack, vec![Screen::Home]);
+            assert_eq!(nav.screens(), [Screen::Home]);
         }
     }
 

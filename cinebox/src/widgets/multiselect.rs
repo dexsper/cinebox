@@ -1,6 +1,7 @@
 //! `ComboBox` that keeps several values checked.
 
-use egui::{ComboBox, PopupCloseBehavior, RichText, Ui};
+use egui::{Align2, Atom, Button, ComboBox, FontId, Id, PopupCloseBehavior, Response, RichText, Ui, vec2};
+use egui_material_icons::icons::ICON_CHECK;
 use rust_i18n::t;
 
 use super::button;
@@ -9,6 +10,7 @@ use super::combo;
 use crate::theme::Theme;
 use crate::widgets::focus;
 
+/// The box, and under it a chip for each value that is chosen, to take it out.
 pub(crate) fn show_with<T: Copy + PartialEq>(
     ui: &mut Ui,
     theme: &Theme,
@@ -22,7 +24,7 @@ pub(crate) fn show_with<T: Copy + PartialEq>(
     let text = closed_label(selected, &label);
     let selected_text = RichText::new(text).color(theme.label);
 
-    ui.scope(|ui| {
+    let shown = ui.scope(|ui| {
         combo::apply_visuals(ui, theme);
         // Several values: picking one keeps the list open for the next.
         let closing = PopupCloseBehavior::CloseOnClickOutside;
@@ -34,7 +36,7 @@ pub(crate) fn show_with<T: Copy + PartialEq>(
             let entry = first_on.unwrap_or(0);
             for (index, opt) in options.iter().enumerate() {
                 let on = selected.contains(opt);
-                let row = ui.selectable_label(on, label(*opt));
+                let row = option_row(ui, theme, &label(*opt), on);
                 focus::track(&row);
                 if opening && index == entry {
                     focus::enter_popup(&row);
@@ -48,10 +50,31 @@ pub(crate) fn show_with<T: Copy + PartialEq>(
                 changed = true;
             }
         });
-        button::pointing(combo.response);
+        button::pointing(combo.response)
     });
 
+    let labels: Vec<String> = selected.iter().map(|value| label(*value)).collect();
+    if let Some(index) = chips::removable_row(ui, theme, &labels, &shown.inner) {
+        selected.remove(index);
+        changed = true;
+    }
+
     changed
+}
+
+/// A line of the open list, with room for the check mark whether it has one or not.
+fn option_row(ui: &mut Ui, theme: &Theme, label: &str, is_on: bool) -> Response {
+    let mark = Id::new("multiselect-check");
+    // Without a height the mark, which is taller than the text, does not make the line taller.
+    let atoms = (label, Atom::grow(), Atom::custom(mark, vec2(theme.text_icon, 0.0)));
+    let row = Button::selectable(is_on, atoms).atom_ui(ui);
+
+    if let Some(place) = row.rect(mark).filter(|_| is_on) {
+        let font = FontId::new(theme.text_icon, ICON_CHECK.font_family());
+        ui.painter().text(place.center(), Align2::CENTER_CENTER, ICON_CHECK.codepoint, font, theme.title);
+    }
+
+    row.response
 }
 
 fn closed_label<T: Copy>(selected: &[T], label: &impl Fn(T) -> String) -> String {

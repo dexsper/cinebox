@@ -163,8 +163,9 @@ impl PlayerScreen {
         let video = ui.available_rect_before_wrap();
         let choice = preparing::paint(ui, Look { svc, theme }, preparing);
 
-        if !is_floating {
-            overlay::header(ui.ctx(), theme, video, &preparing.title, 1.0);
+        let is_back_clicked = !is_floating && overlay::header(ui.ctx(), theme, video, &preparing.title, 1.0);
+        if is_back_clicked {
+            return Some(NavAction::GoBack);
         }
 
         if choice == Some(ErrorChoice::Retry) {

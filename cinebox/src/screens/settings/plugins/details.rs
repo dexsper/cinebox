@@ -12,12 +12,12 @@ use super::consent::{self, Consent};
 use super::parts::{self, Notice, Status};
 use super::{Page, Step, list};
 use crate::i18n::errors::UserError;
-use crate::screens::settings::controls::{Labeled, TextRow, secret_row, select_row_with, text_row, toggle_row};
+use crate::screens::settings::controls::{Labeled, TextRow, secret_row, select_row_with, text_row};
 use crate::services::plugins::Change;
 use crate::services::settings_input::{InputKind, changed_value};
 use crate::theme::Theme;
 use crate::widgets::combo::Choices;
-use crate::widgets::{scroll, text};
+use crate::widgets::{scroll, text, toggle};
 
 const FIELD_GAP: f32 = 10.0;
 const GROUP_GAP: f32 = 6.0;
@@ -57,7 +57,7 @@ fn body(ui: &mut Ui, theme: &Theme, status: Status<'_>, shown: Shown<'_>) -> Vec
 
     let mut is_on = installed.is_on();
 
-    if toggle_row(ui, theme, &t!("plugins.enabled"), None, &mut is_on) {
+    if toggle::row(ui, theme, &t!("plugins.enabled"), None, &mut is_on) {
         steps.push(Step::Change(list::switched(installed)));
     }
 
@@ -181,7 +181,7 @@ fn secret_field(ui: &mut Ui, theme: &Theme, shown: Shown<'_>, setting: &Setting)
 fn toggle_field(ui: &mut Ui, theme: &Theme, shown: Shown<'_>, setting: &Setting) -> Option<Step> {
     let stored = shown.installed.setting(&setting.key).and_then(SettingValue::as_toggle);
     let mut is_on = stored.unwrap_or(false);
-    let is_changed = toggle_row(ui, theme, setting.title.get(shown.language), None, &mut is_on);
+    let is_changed = toggle::row(ui, theme, setting.title.get(shown.language), None, &mut is_on);
 
     is_changed.then(|| set(shown.installed, setting, is_on.into()))
 }

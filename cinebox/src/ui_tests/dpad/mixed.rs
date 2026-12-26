@@ -280,10 +280,7 @@ fn my_lists_with_cards_keep_the_dpad_rules() {
     open_lists(&mut tv);
     assert!(place_of(&tv, "test.films").is_some());
 
-    let mut broken = tv.map().broken_rules();
-
-    // No list is so far to the right that it is under this button, with cards or without.
-    broken.retain(|rule| !rule.starts_with("Settings down"));
+    let broken = tv.map().broken_rules();
     assert!(broken.is_empty(), "{} broken:\n{}", broken.len(), broken.join("\n"));
 }
 

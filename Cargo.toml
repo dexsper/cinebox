@@ -24,7 +24,6 @@ rust-version = "1.95"
 license = "GPL-3.0-or-later"
 authors = ["dexsper <dexsperpro@gmail.com>"]
 repository = "https://github.com/dexsper/cinebox"
-homepage = "https://github.com/dexsper/cinebox"
 
 [workspace.dependencies]
 cinebox-core = { path = "crates/internal/cinebox-core" }
@@ -41,7 +40,6 @@ cinebox-plugins = { path = "crates/internal/cinebox-plugins" }
 egui = "0.36.2"
 egui_kittest = "0.36.2"
 eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts", "links"] }
-egui_extras = "0.36.2"
 # The path makes a version bump without a refreshed vendored copy an error.
 egui_glow = { version = "0.36.2", path = "crates/vendor/egui_glow" }
 egui_material_icons = "0.8.0"
